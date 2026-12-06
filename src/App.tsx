@@ -36,6 +36,7 @@ import { AdminPlansPricingPage } from './pages/admin/AdminPlansPricingPage';
 import { AdminAdministratorsPage } from './pages/admin/AdminAdministratorsPage';
 import { AdminSecurityPage } from './pages/admin/AdminSecurityPage';
 import { AdminIngestionPage } from './pages/admin/AdminIngestionPage';
+import { AdminTelegramBotPage } from './pages/admin/AdminTelegramBotPage';
 import { PurchaseModal } from './components/purchase/PurchaseModal';
 import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { WatchPassModal } from './components/watchpass/WatchPassModal';
@@ -552,6 +553,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-users' && <AdminUsersPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-payments' && <AdminPaymentsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-upi-settings' && <AdminUpiSettingsPage onNavigateTab={handleNavigate} />}
+          {currentTab === 'admin-telegram-bot' && <AdminTelegramBotPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-monetization' && <AdminMonetizationPage onNavigateTab={handleNavigate} />}
           {(currentTab === 'admin-analytics' || currentTab === 'admin-analytics-movie' || currentTab === 'admin-analytics-vip') && (
             <AdminAnalyticsPage
@@ -577,7 +579,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-free-content', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-free-content', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
         </AdminLayout>

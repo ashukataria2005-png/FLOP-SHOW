@@ -1779,6 +1779,68 @@ export const api = {
           body: JSON.stringify(data)
         });
       }
+    },
+
+    telegram: {
+      async getConfig() {
+        return request<{
+          success: boolean;
+          connected: boolean;
+          disabled: boolean;
+          source: 'database' | 'env' | 'disabled' | 'none';
+          maskedToken: string;
+          chatId: string;
+          webhookUrl: string;
+          telegramWebhookInfo: any;
+        }>('/admin/telegram/config');
+      },
+
+      async saveConfig(data: { botToken?: string; chatId: string; publicBaseUrl?: string }) {
+        return request<{
+          ok: boolean;
+          success: boolean;
+          message: string;
+          connected: boolean;
+          disabled: boolean;
+          source: 'database' | 'env' | 'disabled' | 'none';
+          maskedToken: string;
+          chatId: string;
+          webhookUrl: string;
+          telegramWebhookInfo: any;
+        }>('/admin/telegram/config', {
+          method: 'POST',
+          body: JSON.stringify(data)
+        });
+      },
+
+      async sendTest() {
+        return request<{
+          ok: boolean;
+          success: boolean;
+          message?: string;
+          messageId?: number;
+          error?: string;
+        }>('/admin/telegram/test', {
+          method: 'POST'
+        });
+      },
+
+      async disconnect() {
+        return request<{
+          ok: boolean;
+          success: boolean;
+          message: string;
+          connected: boolean;
+          disabled: boolean;
+          source: 'database' | 'env' | 'disabled' | 'none';
+          maskedToken: string;
+          chatId: string;
+          webhookUrl: string;
+          telegramWebhookInfo: any;
+        }>('/admin/telegram/config', {
+          method: 'DELETE'
+        });
+      }
     }
   },
 

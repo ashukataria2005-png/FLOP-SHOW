@@ -18,6 +18,7 @@ import { ALL_ADMIN_PERMISSIONS, isSuperAdminUser } from '../services/authService
 import { getAdapter } from '../db/adapter.js';
 import { ingestionService } from '../services/ingestionService.js';
 import { metadataCron } from '../jobs/metadataCron.js';
+import { telegramService } from '../services/telegramService.js';
 
 export const adminRouter = Router();
 
@@ -814,6 +815,121 @@ adminRouter.put('/settings', requireAnyPermission(['settings', 'payments', 'mone
     await adminService.updateSettings(settings);
     const updated = await adminService.getSettings();
     res.json({ success: true, message: 'Settings saved successfully.', settings: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ----------------------------------------------------------------------------
+// 6B. ADMIN TELEGRAM BOT MANAGEMENT API (/api/admin/telegram/*)
+// ----------------------------------------------------------------------------
+adminRouter.get('/telegram/config', requireAnyPermission(['payments', 'settings']), async (_req, res, next) => {
+  try {
+    const status = await telegramService.getAdminConfigStatus();
+    res.json({ success: true, ...status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/telegram/config', requireAnyPermission(['payments', 'settings']), async (req: Request, res: Response, next) => {
+  try {
+    const { botToken, chatId, publicBaseUrl } = req.body || {};
+    if (!chatId || !String(chatId).trim()) {
+      res.status(400).json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Admin Chat ID is required.' } });
+      return;
+    }
+
+    const hostHeader = req.get('host');
+    const derivedOrigin =
+      hostHeader && !hostHeader.includes('localhost') && !hostHeader.includes('127.0.0.1')
+        ? `${req.protocol}://${hostHeader}`
+        : undefined;
+
+    const reg = await telegramService.saveConfigAndConnect({
+      botToken: typeof botToken === 'string' ? botToken : undefined,
+      chatId: String(chatId),
+      publicBaseUrl: typeof publicBaseUrl === 'string' && publicBaseUrl.trim() ? publicBaseUrl.trim() : derivedOrigin,
+    });
+
+    const status = await telegramService.getAdminConfigStatus();
+    if (!reg.ok) {
+      res.status(400).json({
+        ...status,
+        ok: false,
+        success: false,
+        message: reg.description || 'Failed to bind Telegram webhook.',
+        webhookUrl: reg.webhookUrl || status.webhookUrl,
+      });
+      return;
+    }
+
+    res.json({
+      ...status,
+      ok: true,
+      success: true,
+      message: 'Telegram Bot credentials saved & webhook connected!',
+      webhookUrl: reg.webhookUrl || status.webhookUrl,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/telegram/test', requireAnyPermission(['payments', 'settings']), async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const result = await telegramService.sendPaymentAlert({
+      paymentId: `test_${Date.now()}`,
+      userId: req.user!.id,
+      userName: (req.user as any)?.name || 'Admin Tester',
+      userEmail: req.user!.email,
+      amountRupees: 99,
+      productType: 'SUBSCRIPTION',
+      planName: 'Monthly VIP Plan (Test Alert)',
+      utr: 'TEST1234567890',
+      submittedAt: new Date().toISOString(),
+    });
+
+    if (!result) {
+      res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'Telegram Bot is disconnected or missing Bot Token / Admin Chat ID.',
+      });
+      return;
+    }
+
+    if (!result.ok) {
+      res.status(400).json({
+        ok: false,
+        success: false,
+        error: result.error || 'Telegram API rejected the test message.',
+        response: result.response,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      success: true,
+      messageId: result.messageId,
+      message: 'Test payment alert sent to your Telegram Admin chat!',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.delete('/telegram/config', requireAnyPermission(['payments', 'settings']), async (_req, res, next) => {
+  try {
+    const result = await telegramService.disconnectBot();
+    const status = await telegramService.getAdminConfigStatus();
+    res.json({
+      ok: result.ok,
+      success: result.ok,
+      message: `Telegram Bot disconnected. ${result.description || ''}`.trim(),
+      ...status,
+    });
   } catch (err) {
     next(err);
   }

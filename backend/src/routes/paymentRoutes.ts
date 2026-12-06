@@ -158,10 +158,25 @@ paymentRouter.post('/admin/requests/:id/reject', requireAuth, requirePermission(
 // Endpoint: POST /api/payments/telegram-webhook
 // ============================================================================
 
-paymentRouter.post('/telegram-webhook', async (req: Request, res: Response) => {
+export async function telegramWebhookHandler(req: Request, res: Response): Promise<void> {
   // Always return 200 OK fast to acknowledge Telegram update delivery
   try {
     const update = req.body || {};
+
+    // Handle /start and plain text commands
+    if (update.message?.chat?.id && typeof update.message.text === 'string') {
+      const chatId = update.message.chat.id;
+      const text = update.message.text.trim();
+      if (text.startsWith('/start')) {
+        await telegramService.sendMessage(
+          chatId,
+          `✅ <b>FLOPSHOW Admin Bot Active!</b>\n\nYour Chat ID: <code>${chatId}</code>\n\nCopy this Chat ID into <b>Admin Panel → Purchases → Telegram Bot</b> to receive instant payment alerts.`
+        );
+      }
+      res.status(200).json({ ok: true });
+      return;
+    }
+
     const callbackQuery = update.callback_query;
 
     if (callbackQuery) {
@@ -179,9 +194,34 @@ paymentRouter.post('/telegram-webhook', async (req: Request, res: Response) => {
 
       console.log(`[Telegram Webhook] Received callback_query: ${data} from ${adminName} (${chatId})`);
 
-      if (data.startsWith('pay_approve:') || data.startsWith('pay_reject:')) {
+      if (
+        data.startsWith('approve_pay:') ||
+        data.startsWith('reject_pay:') ||
+        data.startsWith('pay_approve:') ||
+        data.startsWith('pay_reject:')
+      ) {
         const [actionKey, paymentId] = data.split(':');
-        const isApprove = actionKey === 'pay_approve';
+        const isApprove = actionKey === 'approve_pay' || actionKey === 'pay_approve';
+
+        if (paymentId.startsWith('test_')) {
+          await telegramService.answerCallbackQuery(
+            callbackQueryId,
+            isApprove ? '✅ Test Alert Approved (Preview)' : '❌ Test Alert Rejected (Preview)'
+          );
+          if (chatId && messageId) {
+            await telegramService.updateMessageStatus({
+              chatId,
+              messageId,
+              action: isApprove ? 'APPROVED' : 'REJECTED',
+              paymentId,
+              originalText,
+              isCaption,
+              adminName,
+            });
+          }
+          res.status(200).json({ ok: true });
+          return;
+        }
 
         // 1. Answer callback immediately to dismiss the Telegram client loading spinner
         await telegramService.answerCallbackQuery(
@@ -256,18 +296,21 @@ paymentRouter.post('/telegram-webhook', async (req: Request, res: Response) => {
     console.error('[Telegram Webhook] Error processing update:', err);
     res.status(200).json({ ok: false, error: err?.message || 'Internal error' });
   }
-});
+}
+
+paymentRouter.post('/telegram-webhook', telegramWebhookHandler);
 
 // Admin endpoint to manually trigger webhook registration
 paymentRouter.post('/admin/telegram/register-webhook', requireAuth, requirePermission('payments'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { overrideBaseUrl } = req.body || {};
-    const success = await telegramService.autoRegisterWebhook(overrideBaseUrl);
+    const reg = await telegramService.autoRegisterWebhook(overrideBaseUrl);
     res.json({
-      success,
-      message: success
+      success: reg.ok,
+      webhookUrl: reg.webhookUrl,
+      message: reg.ok
         ? 'Telegram webhook successfully registered with Telegram API.'
-        : 'Failed to register Telegram webhook. Check TELEGRAM_BOT_TOKEN and server logs.',
+        : (reg.description || 'Failed to register Telegram webhook.'),
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message });
@@ -279,6 +322,7 @@ paymentRouter.post('/admin/telegram/test-alert', requireAuth, requirePermission(
   try {
     const result = await telegramService.sendPaymentAlert({
       paymentId: `test_${Date.now()}`,
+      userId: req.user!.id,
       userName: (req.user as any)?.name || 'Admin Tester',
       userEmail: req.user!.email,
       amountRupees: 99,
@@ -293,7 +337,7 @@ paymentRouter.post('/admin/telegram/test-alert', requireAuth, requirePermission(
       result,
       message: result?.success
         ? 'Test alert sent to Telegram admin channel!'
-        : 'Failed to send test alert. Ensure TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are set.',
+        : (result?.error || 'Failed to send test alert. Check Bot Token and Admin Chat ID in Admin Settings.'),
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message });

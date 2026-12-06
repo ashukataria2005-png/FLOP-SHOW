@@ -29,7 +29,8 @@ import {
   RotateCcw,
   TrendingUp,
   Flame,
-  Share2
+  Share2,
+  Send
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -76,16 +77,16 @@ const navGroups: NavGroup[] = [
       { id: 'admin-security', label: 'Admin Security', icon: KeyRound, permission: 'SUPER_ADMIN' }
     ]
   },
-  // 3. Payments
+  // 3. Purchases & Payments
   {
     id: 'group-payments',
-    title: 'PAYMENTS',
+    title: 'PURCHASES',
     icon: QrCode,
     permission: 'payments',
     items: [
       { id: 'admin-payments', label: 'Verify Payments', icon: ShieldCheck, permission: 'payments' },
-
-      { id: 'admin-upi-settings', label: 'UPI Settings', icon: QrCode, permission: 'payments' }
+      { id: 'admin-upi-settings', label: 'UPI Settings', icon: QrCode, permission: 'payments' },
+      { id: 'admin-telegram-bot', label: 'Telegram Bot', icon: Send, permission: 'payments' }
     ]
   },
   // 4. Content Catalog

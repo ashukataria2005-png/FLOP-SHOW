@@ -32,9 +32,9 @@ async function start() {
       console.log(`  Content catalog: http://${displayHost}:${config.port}/api/content`);
       console.log('------------------------------------------------------------');
 
-      // Auto-register Telegram Instant Payment Alert Webhook (1-Click Bot)
-      telegramService.autoRegisterWebhook().catch(tgErr => {
-        console.warn('[Telegram Bot] Auto webhook registration warning:', tgErr?.message || tgErr);
+      // Seed default Telegram credentials if unset in app_settings and register webhook
+      telegramService.initDefaultTelegramSettings().catch(tgErr => {
+        console.warn('[Telegram Bot] Startup init warning:', tgErr?.message || tgErr);
       });
 
       // Auto-start Metadata Ingestion Cron Scheduler (every 6 hours)

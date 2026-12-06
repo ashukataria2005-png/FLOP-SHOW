@@ -10,7 +10,7 @@ import { walletRouter } from './routes/walletRoutes.js';
 import { libraryRouter } from './routes/libraryRoutes.js';
 import { adminRouter } from './routes/adminRoutes.js';
 import { mediaRouter } from './routes/mediaRoutes.js';
-import { paymentRouter } from './routes/paymentRoutes.js';
+import { paymentRouter, telegramWebhookHandler } from './routes/paymentRoutes.js';
 import { webhookRouter } from './routes/webhookRoutes.js';
 import { monetizationRouter } from './routes/monetizationRoutes.js';
 import { subscriptionRouter } from './routes/subscriptionRoutes.js';
@@ -271,9 +271,10 @@ export function createServer(): Express {
   app.use('/api/purchases', purchaseRouter);
   app.use('/api/wallet', walletRouter);
   app.use('/api/library', libraryRouter);
-  // Direct endpoints for admin login gateway (placed before adminRouter so auth middleware is not required)
+  // Direct endpoints for admin login & Telegram webhook (placed before authenticated routers)
   app.post('/api/admin/login', handleAdminLogin);
   app.post('/api/admin-login', handleAdminLogin);
+  app.post('/api/telegram/webhook', telegramWebhookHandler);
 
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentRouter);

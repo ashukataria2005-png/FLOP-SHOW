@@ -263,6 +263,7 @@ export const paymentRequestService = {
     // TRIGGER TELEGRAM INSTANT PAYMENT ALERT WITH 1-CLICK APPROVE/REJECT BOT
     telegramService.sendPaymentAlert({
       paymentId: created.id,
+      userId,
       userName: created.user_name || data.userName,
       userEmail: created.user_email || data.userEmail,
       amountRupees: Math.round(created.amount / 100),

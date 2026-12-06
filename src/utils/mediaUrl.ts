@@ -35,20 +35,42 @@ export const AUDIO_BOOST_STORAGE_KEY = 'flopshow_audio_boost_level';
 
 export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
   {
-    id: 'server1',
-    shortLabel: 'S1',
-    name: 'vidsrc.pm',
-    movieTemplate: 'https://vidsrc.pm/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}',
+    id: 'server2',
+    shortLabel: 'S2',
+    name: 'Server 2 • VidSrc',
+    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
     sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server3',
+    shortLabel: 'S3',
+    name: 'Server 3 • VidLink',
+    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
+    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
+    sandbox: false,
+    enabled: true,
+  },
+  {
+    id: 'server4',
+    shortLabel: 'S4',
+    name: 'Server 4 • VidFast',
+    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}?autoPlay=true',
+    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}?autoPlay=true',
+    sandbox: false,
     enabled: true,
   },
 ];
 
 /**
- * Strict sandbox rule: vidsrc.pm is always sandboxed to block popups/redirects
+ * Infers sandbox policy: vidsrc embeds are sandboxed; vidlink/vidfast can opt out
  */
-export function inferServerSandboxDefault(_urlOrName: string): boolean {
+export function inferServerSandboxDefault(urlOrName: string): boolean {
+  const lower = (urlOrName || '').toLowerCase();
+  if (lower.includes('vidlink.pro') || lower.includes('vidfast.pro')) {
+    return false;
+  }
   return true;
 }
 
@@ -87,29 +109,27 @@ export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
   if (!Array.isArray(rawList) || rawList.length === 0) {
     return DEFAULT_EMBED_SERVER_TEMPLATES;
   }
-  // Enforce vidsrc.pm-only policy (strip any legacy backup servers)
-  const vidsrcOnly = rawList.filter(item => {
+  const valid = rawList.filter(item => {
     if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
-    const combined = `${item.name || ''} ${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
-    return combined.includes('vidsrc.pm');
+    const combined = `${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
+    // Migrate legacy single-server vidsrc.pm placeholder to the 3-server embed fallback list
+    if (rawList.length === 1 && combined.includes('vidsrc.pm')) return false;
+    return true;
   });
 
-  if (vidsrcOnly.length === 0) {
+  if (valid.length === 0) {
     return DEFAULT_EMBED_SERVER_TEMPLATES;
   }
 
-  const primary = vidsrcOnly[0];
-  return [
-    {
-      id: 'server1',
-      shortLabel: 'S1',
-      name: String(primary.name || 'vidsrc.pm').trim() || 'vidsrc.pm',
-      movieTemplate: String(primary.movieTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].movieTemplate).trim(),
-      tvTemplate: String(primary.tvTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].tvTemplate).trim(),
-      sandbox: true,
-      enabled: true,
-    },
-  ];
+  return valid.map((item, idx) => ({
+    id: String(item.id || `server${idx + 2}`).trim(),
+    shortLabel: String(item.shortLabel || `S${idx + 2}`).trim(),
+    name: String(item.name || `Server ${idx + 2}`).trim(),
+    movieTemplate: String(item.movieTemplate || item.tvTemplate || '').trim(),
+    tvTemplate: String(item.tvTemplate || item.movieTemplate || '').trim(),
+    sandbox: typeof item.sandbox === 'boolean' ? item.sandbox : inferServerSandboxDefault(`${item.name || ''} ${item.movieTemplate || ''}`),
+    enabled: item.enabled !== false,
+  }));
 }
 
 /**
@@ -357,9 +377,9 @@ export function buildFallbackEmbedServers(
     const rawTpl = isSeries ? (tpl.tvTemplate || tpl.movieTemplate) : (tpl.movieTemplate || tpl.tvTemplate);
     const interpolated = interpolateEmbedTemplate(rawTpl, cleanId, s, e);
     return {
-      id: tpl.id || `server${idx + 1}`,
-      shortLabel: tpl.shortLabel || `S${idx + 1}`,
-      label: `Server ${idx + 1}`,
+      id: tpl.id || `server${idx + 2}`,
+      shortLabel: tpl.shortLabel || `S${idx + 2}`,
+      label: tpl.name || `Server ${idx + 2}`,
       provider: tpl.name,
       url: interpolated,
       mode: 'embed' as const,
@@ -437,7 +457,12 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     return true;
   }
 
-  if (lower.includes('vidsrc.pm')) {
+  if (
+    lower.includes('vidsrc.pm') ||
+    lower.includes('vidsrc.cc') ||
+    lower.includes('vidlink.pro') ||
+    lower.includes('vidfast.pro')
+  ) {
     return false;
   }
 
@@ -448,9 +473,6 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     'dood',
     'mixdrop',
     'filemoon',
-    'vidfast',
-    'vidlink',
-    'vidsrc.cc',
     'vidsrc.xyz',
     'vidsrc.me',
     'vidsrc.to',

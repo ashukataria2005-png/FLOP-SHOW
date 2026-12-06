@@ -16,8 +16,6 @@ import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
   buildFallbackEmbedServers,
-  saveEmbedTemplates,
-  DEFAULT_EMBED_SERVER_TEMPLATES,
   isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
@@ -693,9 +691,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   useEffect(() => {
-    // Lock embed config strictly to vidsrc.pm template
-    saveEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
-
     const token = tokenStorage.get();
 
     // Fire all startup requests in parallel with 4s abort timeout on non-critical secondary calls
@@ -1367,18 +1362,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             : await api.stream.extractMovie(lookupId);
 
         const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
-        const mappedServers: PlayerServerOption[] = Array.isArray(extractRes?.servers)
-          ? extractRes.servers.map((s, idx) => ({
-              id: s.id || `server${idx + 1}`,
-              shortLabel: s.shortLabel || `S${idx + 1}`,
-              label: s.name || `Server ${idx + 1}`,
-              provider: s.provider || 'vidsrc.pm',
-              url: s.embedUrl,
-              mode: 'embed' as const,
-              format: 'embed' as const,
-              sandbox: s.sandbox !== false,
-            }))
-          : buildFallbackEmbedServers(resolvedTmdb, mediaType, season, episodeNum).slice(0, 1);
+        const apiEmbedServers: PlayerServerOption[] = Array.isArray(extractRes?.servers)
+          ? extractRes.servers
+              .filter(s => s && s.id !== 'server1' && s.embedUrl)
+              .map((s, idx) => ({
+                id: s.id || `server${idx + 2}`,
+                shortLabel: s.shortLabel || `S${idx + 2}`,
+                label: s.name || `Server ${idx + 2}`,
+                provider: s.provider || s.name || 'Embed',
+                url: s.embedUrl,
+                mode: 'embed' as const,
+                format: 'embed' as const,
+                sandbox: s.sandbox !== false,
+              }))
+          : [];
+        const mappedServers: PlayerServerOption[] =
+          apiEmbedServers.length > 0
+            ? apiEmbedServers
+            : buildFallbackEmbedServers(resolvedTmdb, mediaType, season, episodeNum);
 
         const fallbackEmbed =
           extractRes?.fallbackEmbedUrl ||
@@ -1392,34 +1393,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           extractRes.streamUrl.trim() !== ''
         ) {
           const directHlsServer: PlayerServerOption = {
-            id: 'direct',
-            shortLabel: 'HLS',
-            label: extractRes.providerName || 'Multi-Audio HLS',
-            provider: extractRes.providerName || 'HLS',
+            id: 'server1',
+            shortLabel: 'S1',
+            label: 'Server 1 • Auto HLS',
+            provider: extractRes.providerName || 'Auto HLS',
             url: extractRes.streamUrl,
             mode: 'native',
             format: 'hls',
             sandbox: false,
           };
-          const combinedServers = fallbackEmbed
-            ? [
-                directHlsServer,
-                ...(mappedServers.length > 0
-                  ? mappedServers
-                  : [
-                      {
-                        id: 'server1',
-                        shortLabel: 'S1',
-                        label: 'Server 1',
-                        provider: 'vidsrc.pm',
-                        url: fallbackEmbed,
-                        mode: 'embed' as const,
-                        format: 'embed' as const,
-                        sandbox: true,
-                      },
-                    ]),
-              ]
-            : [directHlsServer];
+          const combinedServers = [directHlsServer, ...mappedServers];
 
           return {
             mode: 'hls',
@@ -1429,33 +1412,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             audioTracks: extractRes.audioTracks,
             subtitles: extractRes.subtitles,
             servers: combinedServers,
-            selectedId: 'direct',
+            selectedId: 'server1',
             selectedUrl: extractRes.streamUrl,
           };
         }
 
-        if (fallbackEmbed) {
+        if (fallbackEmbed || mappedServers.length > 0) {
+          const primaryServer = mappedServers[0];
           return {
             mode: 'embed',
             tmdbId: resolvedTmdb || undefined,
-            fallbackEmbedUrl: fallbackEmbed,
+            fallbackEmbedUrl: fallbackEmbed || primaryServer?.url,
             servers:
               mappedServers.length > 0
                 ? mappedServers
                 : [
                     {
-                      id: 'server1',
-                      shortLabel: 'S1',
-                      label: 'Server 1',
-                      provider: 'vidsrc.pm',
+                      id: 'server2',
+                      shortLabel: 'S2',
+                      label: 'Server 2 • VidSrc',
+                      provider: 'VidSrc',
                       url: fallbackEmbed,
                       mode: 'embed' as const,
                       format: 'embed' as const,
                       sandbox: true,
                     },
                   ],
-            selectedId: mappedServers[0]?.id || 'server1',
-            selectedUrl: fallbackEmbed,
+            selectedId: primaryServer?.id || 'server2',
+            selectedUrl: primaryServer?.url || fallbackEmbed,
           };
         }
       } catch {
@@ -1479,14 +1463,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      const servers = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum).slice(0, 1);
+      const servers = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum);
       const primary = servers[0];
       return {
         mode: 'embed',
         tmdbId: currentTmdb || undefined,
         fallbackEmbedUrl: primary?.url || undefined,
         servers,
-        selectedId: primary?.id || 'server1',
+        selectedId: primary?.id || 'server2',
         selectedUrl: primary?.url || '',
       };
     };

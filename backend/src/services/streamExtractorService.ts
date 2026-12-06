@@ -59,12 +59,30 @@ export interface ProbeResult {
 
 export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
   {
-    id: 'server1',
-    shortLabel: 'S1',
-    name: 'vidsrc.pm',
-    movieTemplate: 'https://vidsrc.pm/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}',
+    id: 'server2',
+    shortLabel: 'S2',
+    name: 'Server 2 • VidSrc',
+    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
     sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server3',
+    shortLabel: 'S3',
+    name: 'Server 3 • VidLink',
+    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
+    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
+    sandbox: false,
+    enabled: true,
+  },
+  {
+    id: 'server4',
+    shortLabel: 'S4',
+    name: 'Server 4 • VidFast',
+    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}?autoPlay=true',
+    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}?autoPlay=true',
+    sandbox: false,
     enabled: true,
   },
 ];
@@ -73,26 +91,25 @@ export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
   if (!Array.isArray(rawList) || rawList.length === 0) {
     return DEFAULT_EMBED_SERVER_TEMPLATES;
   }
-  const vidsrcOnly = rawList.filter(item => {
+  const valid = rawList.filter(item => {
     if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
-    const combined = `${item.name || ''} ${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
-    return combined.includes('vidsrc.pm');
+    const combined = `${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
+    // Skip old single-server vidsrc.pm-only placeholder if it was the only saved entry
+    if (rawList.length === 1 && combined.includes('vidsrc.pm')) return false;
+    return true;
   });
-  if (vidsrcOnly.length === 0) {
+  if (valid.length === 0) {
     return DEFAULT_EMBED_SERVER_TEMPLATES;
   }
-  const primary = vidsrcOnly[0];
-  return [
-    {
-      id: 'server1',
-      shortLabel: 'S1',
-      name: String(primary.name || 'vidsrc.pm').trim() || 'vidsrc.pm',
-      movieTemplate: String(primary.movieTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].movieTemplate).trim(),
-      tvTemplate: String(primary.tvTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].tvTemplate).trim(),
-      sandbox: true,
-      enabled: true,
-    },
-  ];
+  return valid.map((item, idx) => ({
+    id: String(item.id || `server${idx + 2}`).trim(),
+    shortLabel: String(item.shortLabel || `S${idx + 2}`).trim(),
+    name: String(item.name || `Server ${idx + 2}`).trim(),
+    movieTemplate: String(item.movieTemplate || item.tvTemplate || '').trim(),
+    tvTemplate: String(item.tvTemplate || item.movieTemplate || '').trim(),
+    sandbox: item.sandbox !== false,
+    enabled: item.enabled !== false,
+  }));
 }
 
 export async function getConfiguredEmbedTemplates(): Promise<EmbedServerTemplate[]> {
@@ -141,9 +158,9 @@ export function buildEmbedServers(
     .map((tpl, idx) => {
       const rawTpl = mediaType === 'tv' ? (tpl.tvTemplate || tpl.movieTemplate) : (tpl.movieTemplate || tpl.tvTemplate);
       return {
-        id: tpl.id || `server${idx + 1}`,
-        shortLabel: tpl.shortLabel || `S${idx + 1}`,
-        name: `Server ${idx + 1}`,
+        id: tpl.id || `server${idx + 2}`,
+        shortLabel: tpl.shortLabel || `S${idx + 2}`,
+        name: tpl.name || `Server ${idx + 2}`,
         provider: tpl.name,
         embedUrl: interpolateTemplate(rawTpl, cleanId, s, e),
         sandbox: tpl.sandbox,
@@ -330,7 +347,7 @@ export interface StreamExtractionResult {
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-const EXTRACTION_TIMEOUT_MS = 5000;
+const EXTRACTION_TIMEOUT_MS = 6000;
 
 const LANGUAGE_NAME_MAP: Record<string, string> = {
   hi: 'Hindi',
@@ -1343,23 +1360,28 @@ export async function resolveHybridStream(params: {
   }
 
   const controller = new AbortController();
+  const timeoutSignal = AbortSignal.timeout(EXTRACTION_TIMEOUT_MS);
+  const combinedSignal =
+    typeof (AbortSignal as any).any === 'function'
+      ? (AbortSignal as any).any([controller.signal, timeoutSignal])
+      : controller.signal;
   const timeoutTimer = setTimeout(() => controller.abort(), EXTRACTION_TIMEOUT_MS);
 
   try {
     const extractionPromise = Promise.any([
-      extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, controller.signal).then(res => {
+      extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, combinedSignal).then(res => {
         if (!res) throw new Error('No MovieWeb provider stream');
         return { ...res, providerName: res.providerName || 'MovieWeb HLS' };
       }),
-      extractFromAutoEmbed(tmdbId, mediaType, season, episode, controller.signal).then(res => {
+      extractFromAutoEmbed(tmdbId, mediaType, season, episode, combinedSignal).then(res => {
         if (!res) throw new Error('No AutoEmbed stream');
         return { ...res, providerName: 'AutoEmbed HLS' };
       }),
-      extractFromVidLink(tmdbId, mediaType, season, episode, controller.signal).then(res => {
+      extractFromVidLink(tmdbId, mediaType, season, episode, combinedSignal).then(res => {
         if (!res) throw new Error('No VidLink stream');
         return { ...res, providerName: 'VidLink HLS' };
       }),
-      extractFromVidSrc(tmdbId, mediaType, season, episode, controller.signal).then(res => {
+      extractFromVidSrc(tmdbId, mediaType, season, episode, combinedSignal).then(res => {
         if (!res) throw new Error('No VidSrc stream');
         return { ...res, providerName: 'VidSrc HLS' };
       }),
@@ -1388,6 +1410,15 @@ export async function resolveHybridStream(params: {
         ? winner.streamUrl
         : buildHlsProxyUrl(winner.streamUrl, winner.referer, winner.origin);
 
+      const hlsServerOption: EmbedServerOption = {
+        id: 'server1',
+        shortLabel: 'S1',
+        name: 'Server 1 • Auto HLS',
+        provider: winner.providerName || 'Auto HLS',
+        embedUrl: proxiedStreamUrl,
+        sandbox: false,
+      };
+
       return {
         success: true,
         fallback: false,
@@ -1404,7 +1435,7 @@ export async function resolveHybridStream(params: {
         providerName: winner.providerName,
         audioTracks: winner.audioTracks || [],
         subtitles: winner.subtitles || [],
-        servers,
+        servers: [hlsServerOption, ...servers],
       };
     }
 

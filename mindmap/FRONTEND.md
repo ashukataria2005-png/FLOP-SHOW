@@ -28,14 +28,14 @@
 - `src/components/cards/ContentCard.tsx` — Catalog poster card with badges
 
 ## Video Player (`src/components/player/`)
-- `src/components/player/MediaPlayer.tsx` — Primary full-screen player (HLS + MP4 + Embed + Pre-roll Ads + Multi-Audio + Orientation + Zoom + Cast)
-- `src/components/player/VideoPlayer.tsx` — Context-bound player overlay
+- `src/components/player/MediaPlayer.tsx` — Primary full-screen player (HLS + MP4 + Embed + Pre-roll Ads + Multi-Audio + Orientation + Zoom + Cast + top-right `Change Server` switcher & 7s stall auto-fallback)
+- `src/components/player/VideoPlayer.tsx` — Context-bound player overlay with `Change Server` switcher & multi-server embed fallback
 - `src/components/player/AdPreroll.tsx` — Pre-roll ad countdown & sponsor fallback
 - `src/components/player/core/MediaPlayerContainer.tsx` & `PlayerControls.tsx` — Core player container & control bar
 - `src/components/player/hooks/useHlsPlayer.ts` — `hls.js` + audio/quality track switching
 - `src/components/player/hooks/usePopupBlocker.ts` — Anti-popup guard + `togglePlayerOrientation` / `enterLandscapeFullscreen`
 - `src/utils/audioTracks.ts` — `formatAudioTrackLabel`, `mapHlsAudioTracks`, `mapNativeVideoAudioTracks`
-- `src/utils/mediaUrl.ts` — URL classification (`isHlsStreamUrl`, `parseEmbedUrl`, `parseYouTubeUrl`, `buildFallbackEmbedServers`)
+- `src/utils/mediaUrl.ts` — URL classification (`isHlsStreamUrl`, `parseEmbedUrl`, `parseYouTubeUrl`, `buildFallbackEmbedServers` for VidSrc / VidLink / VidFast)
 
 ## Admin Pages (`src/pages/admin/`)
 - `src/pages/admin/AdminLayout.tsx` — Admin sidebar / hamburger layout (`PURCHASES` includes `Verify Payments`, `UPI Settings`, `Telegram Bot`)

@@ -20,7 +20,7 @@
 - `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
 
 ## Services (`backend/src/services/`)
-- `streamExtractorService.ts` — `@movie-web/providers` + VidLink/VidSrc/CinePro extractors with 5s timeout & `vidsrc.pm` fallback
+- `streamExtractorService.ts` — `@movie-web/providers` + VidLink/VidSrc/CinePro extractors with strict 6s timeout (`AbortSignal.timeout(6000)`) & 4-server list (`Auto HLS` + `VidSrc` / `VidLink` / `VidFast`)
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

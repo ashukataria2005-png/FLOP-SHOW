@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { ContentItem } from '../types/content';
-import { Film, Zap, Compass, Clock, RotateCcw, Play, CheckCircle2, Layers, XCircle, Crown } from 'lucide-react';
+import { Film, Zap, Compass, Clock, RotateCcw, Play, CheckCircle2, Layers, XCircle, Crown, AlertTriangle } from 'lucide-react';
 
 interface LibraryPageProps {
   onSelectItem: (item: ContentItem) => void;
@@ -23,12 +23,26 @@ export function formatPassPlanName(p: any): string {
   return 'All-Access Watch Pass';
 }
 
-function resolveDeadlineLabel(planCode: string): string {
+function getUrgencyWindowMs(planCode: string): number {
   const code = planCode.toUpperCase();
-  if (code === 'PASS_24H' || code === '24H' || code === '1D') return '6h deadline';
-  if (code === 'PASS_3D' || code === '3D') return '1 day deadline';
-  if (code === 'PASS_7D' || code === '7D') return '2 days deadline';
-  return '48h deadline';
+  if (code === 'PASS_24H' || code === '24H' || code === '1D') return 6 * 60 * 60 * 1000;
+  if (code === 'PASS_3D' || code === '3D') return 24 * 60 * 60 * 1000;
+  return 48 * 60 * 60 * 1000;
+}
+
+function formatRemainingTime(remainingMs: number): string {
+  const totalMinutes = Math.max(1, Math.floor(remainingMs / 60000));
+  const totalHours = Math.floor(totalMinutes / 60);
+  if (totalHours >= 24) {
+    const days = Math.floor(totalHours / 24);
+    const hours = totalHours % 24;
+    return hours > 0 ? `${days}d ${hours}h left` : `${days}d left`;
+  }
+  if (totalHours >= 1) {
+    const mins = totalMinutes % 60;
+    return mins > 0 ? `${totalHours}h ${mins}m left` : `${totalHours}h left`;
+  }
+  return `${totalMinutes}m left`;
 }
 
 export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNavigate }) => {
@@ -273,9 +287,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
       {combinedPasses.map(pass => {
         const expMs = pass.expiresAt ? new Date(pass.expiresAt).getTime() : 0;
         const remainingMs = expMs > 0 ? expMs - nowMs : 0;
-        const remainingMins = Math.max(1, Math.floor(remainingMs / 60000));
-        const isFinalHour = !pass.isExpired && expMs > 0 && remainingMs > 0 && remainingMs <= 60 * 60 * 1000;
-        const deadlineLabel = resolveDeadlineLabel(pass.planCode);
+        const isActiveWithTime = !pass.isExpired && expMs > 0 && remainingMs > 0;
+        const isUrgent = isActiveWithTime && remainingMs <= getUrgencyWindowMs(pass.planCode);
+        const isFinalHour = isActiveWithTime && remainingMs <= 60 * 60 * 1000;
+        const remainingLabel = isActiveWithTime ? formatRemainingTime(remainingMs) : null;
 
         const formattedDate = pass.expiresAt
           ? new Date(pass.expiresAt).toLocaleString('en-IN', {
@@ -293,8 +308,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderRadius: '12px',
-              border: isFinalHour
-                ? '1px solid rgba(239, 68, 68, 0.65)'
+              border: isUrgent
+                ? '1px solid rgba(239, 68, 68, 0.45)'
                 : pass.isExpired
                 ? '1px solid rgba(255, 255, 255, 0.1)'
                 : '1px solid rgba(16, 185, 129, 0.4)',
@@ -328,35 +343,45 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
                 <span>{pass.isExpired ? 'Expired' : 'Active'}</span>
               </span>
 
-              {isFinalHour ? (
-                <span
-                  className="animate-pulse"
-                  style={{
-                    fontSize: '10.5px',
-                    fontWeight: 800,
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    backgroundColor: 'rgba(239, 68, 68, 0.22)',
-                    border: '1px solid rgba(239, 68, 68, 0.5)',
-                    color: '#FCA5A5',
-                  }}
-                >
-                  ⚡ {remainingMins}m left — Renew Now!
-                </span>
-              ) : (
-                <span
-                  style={{
-                    fontSize: '10.5px',
-                    fontWeight: 700,
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    backgroundColor: 'rgba(245, 197, 24, 0.12)',
-                    border: '1px solid rgba(245, 197, 24, 0.3)',
-                    color: '#FDE68A',
-                  }}
-                >
-                  {deadlineLabel}
-                </span>
+              {remainingLabel && (
+                isUrgent ? (
+                  <span
+                    className={isFinalHour ? 'animate-pulse' : undefined}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                      border: '1px solid rgba(239, 68, 68, 0.4)',
+                      color: '#F87171',
+                    }}
+                  >
+                    <AlertTriangle size={11} />
+                    <span>{remainingLabel}</span>
+                  </span>
+                ) : (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '10.5px',
+                      fontWeight: 600,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.07)',
+                      border: '1px solid rgba(255, 255, 255, 0.14)',
+                      color: '#D1D5DB',
+                    }}
+                  >
+                    <Clock size={11} />
+                    <span>{remainingLabel}</span>
+                  </span>
+                )
               )}
             </div>
 
@@ -379,9 +404,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
                   flexShrink: 0,
                   padding: '6px 10px',
                   borderRadius: '8px',
-                  backgroundColor: isFinalHour || pass.isExpired ? 'var(--brand-gold, #F5C518)' : 'rgba(255, 255, 255, 0.08)',
-                  color: isFinalHour || pass.isExpired ? '#0E0E12' : '#FFFFFF',
-                  border: isFinalHour || pass.isExpired ? 'none' : '1px solid rgba(255, 255, 255, 0.16)',
+                  backgroundColor: isUrgent || pass.isExpired ? 'var(--brand-gold, #F5C518)' : 'rgba(255, 255, 255, 0.08)',
+                  color: isUrgent || pass.isExpired ? '#0E0E12' : '#FFFFFF',
+                  border: isUrgent || pass.isExpired ? 'none' : '1px solid rgba(255, 255, 255, 0.16)',
                   fontSize: '11.5px',
                   fontWeight: 800,
                   cursor: 'pointer',

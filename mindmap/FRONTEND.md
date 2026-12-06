@@ -14,7 +14,7 @@
 - `src/pages/DetailsPage.tsx` — Movie/Series details, genre metadata, Audio & Language pills, Episodes drawer, Watch/Download/Watch Pass CTAs
 - `src/pages/SearchPage.tsx` — Search bar, filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
 - `src/pages/PlansPage.tsx` — 3 exclusive accordions (`Single Title` split Movies/Series, `Watch Pass`, `VIP Plans`) with compact cards
-- `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`) with `Renew` actions and tiered renewal deadline badges (`6h`, `1 day`, `2 days` / `48h` max + final 1-hour escalation)
+- `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`) with `Renew` actions and clean live remaining-time pills (`2d 14h left`, `5h 25m left`, `42m left`) with final-hours red alert (`<= 6h` for 24H, `<= 24h` for 3D, `<= 48h` for 7D+/VIP, pulsing when `<= 1h`)
 - `src/pages/ProfilePage.tsx` — Account profile, Saved List, `Promo Codes` shortcut (`bonus`), Preferences & Password Settings
 - `src/pages/BonusHubPage.tsx` — Promo Codes & Rewards (`Active`, `Expired`, `Used` tabs, compact Claimable Welcome Offers, Plan/Movie-Series selector → `Continue` → UPI Payment)
 

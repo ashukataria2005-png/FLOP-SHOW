@@ -337,7 +337,7 @@ export const mediaService = {
     let resolvedQuality: string | undefined = undefined;
     let mediaProvider = mainMedia?.media_provider || content.media_provider || 'LOCAL';
 
-    // Unified VidSrc.pm TMDB embed fallback when no valid direct stream exists
+    // Unified vidsrc.mov TMDB embed fallback when no valid direct stream exists
     if (!mainVideoUrl) {
       const resolvedTmdbId = await resolveTmdbIdForStream(content.id, 'movie');
       const vidsrcServers = buildEmbedServers(resolvedTmdbId, 'movie');
@@ -512,7 +512,7 @@ export const mediaService = {
       videoUrl = null;
     }
 
-    // Unified VidSrc.pm TMDB embed fallback when no valid direct stream exists
+    // Unified vidsrc.mov TMDB embed fallback when no valid direct stream exists
     if (!videoUrl) {
       const seriesContentId = episode.series_id || episode.content_id;
       const seasonNum = episode.season_number ?? 1;

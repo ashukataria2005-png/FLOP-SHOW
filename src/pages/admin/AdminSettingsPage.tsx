@@ -127,8 +127,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         id: `server-${Date.now()}`,
         shortLabel: `S${idx}`,
         name: `Server ${idx}`,
-        movieTemplate: 'https://vidsrc.pm/embed/movie/{tmdbId}',
-        tvTemplate: 'https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}',
+        movieTemplate: 'https://vidsrc.mov/embed/movie/{tmdbId}',
+        tvTemplate: 'https://vidsrc.mov/embed/tv/{tmdbId}/{season}/{episode}',
         sandbox: true,
         enabled: true,
       }
@@ -525,7 +525,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                 onClick={() => {
                   setEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
                   setProbeResults({});
-                  showToast('Reset to default vidsrc.pm embed configuration.', 'info');
+                  showToast('Reset to default vidsrc.mov embed configuration.', 'info');
                 }}
                 style={{
                   display: 'inline-flex',
@@ -637,7 +637,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                         type="text"
                         value={tpl.name}
                         onChange={e => handleUpdateTemplate(tpl.id, { name: e.target.value })}
-                        placeholder="Server Name (e.g. vidsrc.pm)"
+                        placeholder="Server Name (e.g. vidsrc.mov)"
                         style={{
                           padding: '6px 10px',
                           borderRadius: '6px',
@@ -773,7 +773,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                         type="text"
                         value={tpl.movieTemplate}
                         onChange={e => handleUpdateTemplate(tpl.id, { movieTemplate: e.target.value })}
-                        placeholder="https://vidsrc.pm/embed/movie/{tmdbId}"
+                        placeholder="https://vidsrc.mov/embed/movie/{tmdbId}"
                         style={{
                           width: '100%',
                           marginTop: '4px',
@@ -796,7 +796,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                         type="text"
                         value={tpl.tvTemplate}
                         onChange={e => handleUpdateTemplate(tpl.id, { tvTemplate: e.target.value })}
-                        placeholder="https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}"
+                        placeholder="https://vidsrc.mov/embed/tv/{tmdbId}/{season}/{episode}"
                         style={{
                           width: '100%',
                           marginTop: '4px',

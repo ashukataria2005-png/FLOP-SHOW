@@ -17,6 +17,6 @@ interface ServerSwitcherBarProps {
 
 /**
  * Intentionally hidden to keep the player top bar completely uncluttered
- * (minimalist top-right close button only, locked exclusively to vidsrc.pm).
+ * (minimalist top-right close button only, locked exclusively to vidsrc.mov).
  */
 export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = () => null;

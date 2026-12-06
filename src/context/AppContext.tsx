@@ -433,7 +433,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPlansEnabledState(enabled);
     try {
       localStorage.setItem('flopshow_plans_enabled_v1', String(enabled));
-    } catch {}
+    } catch { }
     if (!enabled) {
       setActiveModal(prev => (prev === 'plan_selector' || prev === 'subscription' || prev === 'watchpass' || prev === 'purchase' ? null : prev));
     }
@@ -446,10 +446,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     priceRupees: number;
     description: string;
   }> = [
-    { id: 'MONTHLY', name: 'Monthly Plan', durationDays: 30, priceRupees: 89, description: '30 days full catalog access with HD & 1080p playback.' },
-    { id: '3_MONTHS', name: '3 Months Plan', durationDays: 90, priceRupees: 189, description: '90 days full catalog access with HD & 1080p playback. Great quarterly value!' },
-    { id: 'YEARLY', name: '12 Months / Full Year', durationDays: 365, priceRupees: 449, description: 'Best value! 365 days of unlimited movies and webseries across all devices.' }
-  ];
+      { id: 'MONTHLY', name: 'Monthly Plan', durationDays: 30, priceRupees: 89, description: '30 days full catalog access with HD & 1080p playback.' },
+      { id: '3_MONTHS', name: '3 Months Plan', durationDays: 90, priceRupees: 189, description: '90 days full catalog access with HD & 1080p playback. Great quarterly value!' },
+      { id: 'YEARLY', name: '12 Months / Full Year', durationDays: 365, priceRupees: 449, description: 'Best value! 365 days of unlimited movies and webseries across all devices.' }
+    ];
 
   const [subscriptionPlans, setSubscriptionPlans] = useState<Array<{
     id: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
@@ -755,7 +755,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 syncPurchases(),
                 syncTransactions(),
                 syncProgressFromBackend(),
-              ]).catch(() => {});
+              ]).catch(() => { });
             }
           })
           .catch((err: any) => {
@@ -770,7 +770,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setSessionLoading(false);
     }
 
-    Promise.allSettled(startupTasks).catch(() => {});
+    Promise.allSettled(startupTasks).catch(() => { });
   }, []);
 
   // Synchronize subscription status and purchases whenever user authentication changes
@@ -825,9 +825,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (isAuthenticated) {
           const token = tokenStorage.get();
           if (token) {
-            api.auth.refresh().catch(() => {});
-            refreshSubscriptionStatus().catch(() => {});
-            syncPurchases().catch(() => {});
+            api.auth.refresh().catch(() => { });
+            refreshSubscriptionStatus().catch(() => { });
+            syncPurchases().catch(() => { });
           }
         }
       }
@@ -845,7 +845,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       interval = setInterval(() => {
         const token = tokenStorage.get();
         if (token) {
-          api.auth.refresh().catch(() => {});
+          api.auth.refresh().catch(() => { });
         }
       }, 4 * 60 * 60 * 1000);
     }
@@ -935,7 +935,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         localStorage.removeItem('user');
         localStorage.removeItem('flopshow_auth_token');
-      } catch {}
+      } catch { }
     }
 
     const newUser: User = {
@@ -1035,13 +1035,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             id: t.id,
             timestamp: t.created_at
               ? new Date(t.created_at).toLocaleString('en-IN', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: true,
-                })
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              })
               : formatCurrentDate(),
             title: t.description || (isCredit ? 'Wallet Recharge' : 'Content Purchase'),
             amount: amtRupees,
@@ -1364,17 +1364,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
         const apiEmbedServers: PlayerServerOption[] = Array.isArray(extractRes?.servers)
           ? extractRes.servers
-              .filter(s => s && s.id !== 'server1' && s.embedUrl)
-              .map((s, idx) => ({
-                id: s.id || `server${idx + 2}`,
-                shortLabel: s.shortLabel || `S${idx + 2}`,
-                label: s.name || `Server ${idx + 2}`,
-                provider: s.provider || s.name || 'Embed',
-                url: s.embedUrl,
-                mode: 'embed' as const,
-                format: 'embed' as const,
-                sandbox: s.sandbox !== false,
-              }))
+            .filter(s => s && s.id !== 'server1' && s.embedUrl)
+            .map((s, idx) => ({
+              id: s.id || `server${idx + 2}`,
+              shortLabel: s.shortLabel || `S${idx + 2}`,
+              label: s.name || `Server ${idx + 2}`,
+              provider: s.provider || s.name || 'Embed',
+              url: s.embedUrl,
+              mode: 'embed' as const,
+              format: 'embed' as const,
+              sandbox: s.sandbox !== false,
+            }))
           : [];
         const mappedServers: PlayerServerOption[] =
           apiEmbedServers.length > 0
@@ -1427,23 +1427,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               mappedServers.length > 0
                 ? mappedServers
                 : [
-                    {
-                      id: 'server2',
-                      shortLabel: 'S2',
-                      label: 'Server 2 • VidSrc',
-                      provider: 'VidSrc',
-                      url: fallbackEmbed,
-                      mode: 'embed' as const,
-                      format: 'embed' as const,
-                      sandbox: true,
-                    },
-                  ],
+                  {
+                    id: 'server2',
+                    shortLabel: 'S2',
+                    label: 'Server 2 • VidSrc',
+                    provider: 'VidSrc',
+                    url: fallbackEmbed,
+                    mode: 'embed' as const,
+                    format: 'embed' as const,
+                    sandbox: true,
+                  },
+                ],
             selectedId: primaryServer?.id || 'server2',
             selectedUrl: primaryServer?.url || fallbackEmbed,
           };
         }
       } catch {
-        // Fall through to probe / vidsrc.pm embed fallback
+        // Fall through to probe / vidsrc.mov embed fallback
       }
 
       let currentTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
@@ -1565,7 +1565,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.pm embed fallback
+      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.mov embed fallback
       if (!sourceUrl || sourceUrl.trim() === '') {
         const resolvedStream = await resolveHybridOrEmbedStream(
           content.id,
@@ -1648,7 +1648,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.pm embed fallback
+      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.mov embed fallback
       if (!sourceUrl || sourceUrl.trim() === '') {
         const resolvedStream = await resolveHybridOrEmbedStream(
           content.id,

@@ -62,8 +62,8 @@ export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
     id: 'server2',
     shortLabel: 'S2',
     name: 'Server 2 • VidSrc',
-    movieTemplate: 'https://vidsrc.pm/v2/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.pm/v2/embed/tv/{tmdbId}/{season}/{episode}',
+    movieTemplate: 'https://vidsrc.mov/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.mov/v2/embed/tv/{tmdbId}/{season}/{episode}',
     sandbox: true,
     enabled: true,
   },
@@ -94,8 +94,8 @@ export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
   const valid = rawList.filter(item => {
     if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
     const combined = `${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
-    // Skip old single-server vidsrc.pm-only placeholder if it was the only saved entry
-    if (rawList.length === 1 && combined.includes('vidsrc.pm')) return false;
+    // Skip old single-server vidsrc.mov-only placeholder if it was the only saved entry
+    if (rawList.length === 1 && combined.includes('vidsrc.mov')) return false;
     return true;
   });
   if (valid.length === 0) {
@@ -298,7 +298,7 @@ export async function probeUrlHealth(
 
 /**
  * Concurrently probes candidate embed servers and selects the FIRST healthy server
- * in priority order (Server 1 vidsrc.pm first).
+ * in priority order (Server 1 vidsrc.mov first).
  */
 export async function probeEmbedServerChain(
   candidates: Array<{ id: string; url: string }>
@@ -507,8 +507,8 @@ export function buildHlsProxyUrl(rawUrl: string, referer?: string, origin?: stri
 }
 
 /**
- * Detects legacy, broken, Telegram, local download, sample, or third-party non-vidsrc.pm embed URLs
- * that must be bypassed in favor of unified vidsrc.pm TMDB playback.
+ * Detects legacy, broken, Telegram, local download, sample, or third-party non-vidsrc.mov embed URLs
+ * that must be bypassed in favor of unified vidsrc.mov TMDB playback.
  */
 export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
@@ -544,8 +544,8 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     return true;
   }
 
-  // 4. Legacy / ad-heavy non-vidsrc.pm embed or filelocker hosts (e.g. voe.sx, vidfast, vidlink, etc.)
-  if (lower.includes('vidsrc.pm')) {
+  // 4. Legacy / ad-heavy non-vidsrc.mov embed or filelocker hosts (e.g. voe.sx, vidfast, vidlink, etc.)
+  if (lower.includes('vidsrc.mov')) {
     return false;
   }
 
@@ -558,7 +558,7 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     'filemoon',
     'vidfast',
     'vidlink',
-    'vidsrc.pm',
+    'vidsrc.mov',
     'vidsrc.xyz',
     'vidsrc.me',
     'vidsrc.to',
@@ -572,7 +572,7 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
   }
 
   // If URL does not look like a clean direct playable media stream (.mp4/.m3u8/.webm/.mkv or our HLS proxy),
-  // ignore it so unified vidsrc.pm playback handles the title.
+  // ignore it so unified vidsrc.mov playback handles the title.
   const isDirectStream =
     lower.includes('.m3u8') ||
     lower.includes('.mp4') ||
@@ -1170,7 +1170,7 @@ async function extractFromVidSrc(
   origin: string;
   quality?: string;
 } | null> {
-  const hosts = ['https://vidsrc.pm', 'https://vidsrc.xyz'];
+  const hosts = ['https://vidsrc.mov', 'https://vidsrc.xyz'];
 
   for (const host of hosts) {
     try {
@@ -1327,7 +1327,7 @@ async function extractFromCinepro(
  * - Queries @movie-web/providers + VidLink + AutoEmbed + VidSrc + CinePro in parallel (5s timeout).
  * - Validates and parses multi-audio #EXT-X-MEDIA:TYPE=AUDIO & subtitle tracks from .m3u8 playlists.
  * - Proxies extracted .m3u8 through /api/proxy/hls so CORS and Referer never fail.
- * - Gracefully returns { mode: 'embed', embedUrl: 'https://vidsrc.pm/...' } on timeout or failure.
+ * - Gracefully returns { mode: 'embed', embedUrl: 'https://vidsrc.mov/...' } on timeout or failure.
  */
 export async function resolveHybridStream(params: {
   idOrTmdbId: string;

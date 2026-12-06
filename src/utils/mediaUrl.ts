@@ -38,8 +38,8 @@ export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
     id: 'server2',
     shortLabel: 'S2',
     name: 'Server 2 • VidSrc',
-    movieTemplate: 'https://vidsrc.pm/v2/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.pm/v2/embed/tv/{tmdbId}/{season}/{episode}',
+    movieTemplate: 'https://vidsrc.mov/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.mov/v2/embed/tv/{tmdbId}/{season}/{episode}',
     sandbox: true,
     enabled: true,
   },
@@ -75,7 +75,7 @@ export function inferServerSandboxDefault(urlOrName: string): boolean {
 }
 
 /**
- * Loads saved Embed Server Templates locked exclusively to vidsrc.pm
+ * Loads saved Embed Server Templates locked exclusively to vidsrc.mov
  */
 export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
   if (typeof window === 'undefined') return DEFAULT_EMBED_SERVER_TEMPLATES;
@@ -87,7 +87,7 @@ export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
       return normalizeEmbedTemplates(parsed);
     }
   } catch {
-    // Fallback to default vidsrc.pm template
+    // Fallback to default vidsrc.mov template
   }
   return DEFAULT_EMBED_SERVER_TEMPLATES;
 }
@@ -112,8 +112,8 @@ export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
   const valid = rawList.filter(item => {
     if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
     const combined = `${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
-    // Migrate legacy single-server vidsrc.pm placeholder to the 3-server embed fallback list
-    if (rawList.length === 1 && combined.includes('vidsrc.pm')) return false;
+    // Migrate legacy single-server vidsrc.mov placeholder to the 3-server embed fallback list
+    if (rawList.length === 1 && combined.includes('vidsrc.mov')) return false;
     return true;
   });
 
@@ -300,7 +300,7 @@ export interface ParsedEmbedUrl {
  * Universal media source classifier:
  * - Direct video files (.mp4, .webm, .mkv, .m3u8) and internal HLS proxies -> Native Player (isEmbed = false)
  * - YouTube URLs -> YouTube Player (handled separately via parseYouTubeUrl)
- * - Streamtape, vidsrc.pm, vidsrc.pm, vidsrc.xyz, vidfast.pro, vidlink.pro, 2embed, /embed/,
+ * - Streamtape, vidsrc.mov, vidsrc.mov, vidsrc.xyz, vidfast.pro, vidlink.pro, 2embed, /embed/,
  *   and ALL other HTTP/HTTPS URLs -> Secured Embed Iframe Player (isEmbed = true)
  */
 export function parseEmbedUrl(rawUrl: string): ParsedEmbedUrl {
@@ -423,8 +423,8 @@ export function detectSourceType(urlString: string): 'YOUTUBE' | 'EMBED' | 'DIRE
 }
 
 /**
- * Detects legacy, broken, Telegram, local download, sample, or third-party non-vidsrc.pm URLs
- * that must be bypassed in favor of unified vidsrc.pm TMDB playback.
+ * Detects legacy, broken, Telegram, local download, sample, or third-party non-vidsrc.mov URLs
+ * that must be bypassed in favor of unified vidsrc.mov TMDB playback.
  */
 export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
@@ -458,8 +458,8 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
   }
 
   if (
-    lower.includes('vidsrc.pm') ||
-    lower.includes('vidsrc.pm') ||
+    lower.includes('vidsrc.mov') ||
+    lower.includes('vidsrc.mov') ||
     lower.includes('vidlink.pro') ||
     lower.includes('vidfast.pro')
   ) {

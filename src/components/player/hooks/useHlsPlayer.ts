@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import Hls from 'hls.js';
 import { QualityLevel } from '../../../types/mediaPlayer';
+import {
+  PlayerAudioTrack,
+  mapHlsAudioTracks,
+  mapNativeVideoAudioTracks,
+} from '../../../utils/audioTracks';
 
 interface UseHlsPlayerOptions {
   sourceUrl: string;
@@ -20,6 +25,8 @@ export function useHlsPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const [qualities, setQualities] = useState<QualityLevel[]>([]);
   const [currentQuality, setCurrentQuality] = useState<number>(-1); // -1 = Auto
+  const [audioTracks, setAudioTracks] = useState<PlayerAudioTrack[]>([]);
+  const [currentAudioTrack, setCurrentAudioTrack] = useState<number>(0);
 
   // Quality switcher function
   const setQuality = useCallback((qualityIndex: number) => {
@@ -27,6 +34,33 @@ export function useHlsPlayer({
     hlsRef.current.currentLevel = qualityIndex;
     setCurrentQuality(qualityIndex);
   }, []);
+
+  // Multi-audio track switcher (preserves playback timestamp)
+  const setAudioTrack = useCallback((trackIndex: number) => {
+    const video = videoRef.current;
+    const savedTime = video ? video.currentTime : null;
+
+    if (hlsRef.current) {
+      hlsRef.current.audioTrack = trackIndex;
+      setCurrentAudioTrack(trackIndex);
+      if (video && savedTime !== null && !Number.isNaN(savedTime) && Math.abs(video.currentTime - savedTime) > 0.5) {
+        try {
+          video.currentTime = savedTime;
+        } catch {
+          // Ignore seek errors
+        }
+      }
+      return;
+    }
+
+    const nativeList = (video as any)?.audioTracks;
+    if (nativeList && typeof nativeList.length === 'number') {
+      for (let i = 0; i < nativeList.length; i++) {
+        nativeList[i].enabled = i === trackIndex;
+      }
+      setCurrentAudioTrack(trackIndex);
+    }
+  }, [videoRef]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -81,8 +115,24 @@ export function useHlsPlayer({
 
         setQualities(parsedQualities);
         setCurrentQuality(-1); // Default to Auto
+        const parsedAudio = mapHlsAudioTracks(hls.audioTracks);
+        setAudioTracks(parsedAudio);
+        setCurrentAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
         if (onLoadedMetadata) {
           onLoadedMetadata();
+        }
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+        setAudioTracks(mapHlsAudioTracks(data?.audioTracks || hls.audioTracks));
+        if (typeof hls.audioTrack === 'number' && hls.audioTrack >= 0) {
+          setCurrentAudioTrack(hls.audioTrack);
+        }
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+        if (typeof data?.id === 'number') {
+          setCurrentAudioTrack(data.id);
         }
       });
 
@@ -127,6 +177,17 @@ export function useHlsPlayer({
       video.src = sourceUrl;
       setQualities([{ id: -1, label: 'Auto (Native)' }]);
       setCurrentQuality(-1);
+      const syncNativeAudio = () => {
+        const native = mapNativeVideoAudioTracks(video);
+        if (native.tracks.length > 0) {
+          setAudioTracks(native.tracks);
+          setCurrentAudioTrack(native.activeIndex);
+        }
+      };
+      video.addEventListener('loadedmetadata', syncNativeAudio);
+      return () => {
+        video.removeEventListener('loadedmetadata', syncNativeAudio);
+      };
     } else {
       onError('Your browser does not support HLS video streaming.');
     }
@@ -146,6 +207,9 @@ export function useHlsPlayer({
     qualities,
     currentQuality,
     setQuality,
+    audioTracks,
+    currentAudioTrack,
+    setAudioTrack,
     hlsInstance: hlsRef.current
   };
 }

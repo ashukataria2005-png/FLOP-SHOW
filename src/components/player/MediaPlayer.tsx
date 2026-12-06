@@ -15,7 +15,16 @@ import {
   usePopupBlocker,
   enterLandscapeFullscreen,
   exitLandscapeFullscreen,
+  togglePlayerOrientation,
+  detectCurrentOrientation,
+  PlayerOrientationMode,
 } from './hooks/usePopupBlocker';
+import {
+  PlayerAudioTrack,
+  formatAudioTrackLabel,
+  mapHlsAudioTracks,
+  mapNativeVideoAudioTracks,
+} from '../../utils/audioTracks';
 import {
   Play,
   Pause,
@@ -31,7 +40,9 @@ import {
   Settings,
   MessageSquare,
   PictureInPicture,
-  Check
+  Check,
+  Languages,
+  Smartphone,
 } from 'lucide-react';
 
 export interface MediaPlayerSource {
@@ -54,6 +65,16 @@ export interface MediaPlayerSource {
   episodeNumber?: number;
   servers?: PlayerServerOption[];
   activeServerId?: string;
+  fallbackEmbedUrl?: string;
+  audioTracks?: Array<{
+    index: number;
+    label: string;
+    language: string;
+    name?: string;
+    groupId?: string;
+    isDefault?: boolean;
+    url?: string;
+  }>;
   subtitles?: Array<{
     id?: string;
     label: string;
@@ -97,6 +118,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showAudioSubs, setShowAudioSubs] = useState(false);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [audioTracks, setAudioTracks] = useState<PlayerAudioTrack[]>([]);
+  const [activeAudioTrack, setActiveAudioTrack] = useState<number>(0);
+  const [orientationMode, setOrientationMode] = useState<PlayerOrientationMode>(() => detectCurrentOrientation());
+  const [cssRotated, setCssRotated] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(true);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -107,24 +133,42 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   // Parent-window popup & click-hijack blocker guard
   usePopupBlocker(true);
 
-  // Source options: Priority 1 Direct URL or vidsrc.pm embed only (no rotation)
+  // Source options: Priority 1 Direct/Extracted HLS + vidsrc.pm seamless fallback
   const serverOptions = useMemo<PlayerServerOption[]>(() => {
     if (!source) return [];
+    const providedServers = Array.isArray(source.servers) ? source.servers.filter(s => s && s.url) : [];
     const primaryUrl = (source.url || '').trim();
     if (primaryUrl) {
       const primaryYt = parseYouTubeUrl(primaryUrl);
       const primaryEmbed = parseEmbedUrl(primaryUrl);
-      return [
-        {
-          id: 'direct',
-          label: 'Direct',
-          provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
-          url: primaryUrl,
-          mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
-          format: source.format,
+      const directOption: PlayerServerOption = {
+        id: 'direct',
+        label: 'Direct',
+        provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
+        url: primaryUrl,
+        mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
+        format: source.format,
+        sandbox: true,
+      };
+
+      const extras = providedServers.filter(s => s.id !== 'direct' && s.url !== primaryUrl);
+      if (extras.length === 0 && source.fallbackEmbedUrl) {
+        extras.push({
+          id: 'server1',
+          shortLabel: 'S1',
+          label: 'Server 1',
+          provider: 'vidsrc.pm',
+          url: source.fallbackEmbedUrl,
+          mode: 'embed',
+          format: 'embed',
           sandbox: true,
-        },
-      ];
+        });
+      }
+      return [directOption, ...extras];
+    }
+
+    if (providedServers.length > 0) {
+      return providedServers;
     }
 
     const fallbackServers = buildFallbackEmbedServers(
@@ -223,7 +267,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   useEffect(() => {
     let unmounted = false;
     enterLandscapeFullscreen(containerRef.current).then((entered) => {
-      if (!unmounted && entered) setIsFullscreen(true);
+      if (!unmounted && entered) {
+        setIsFullscreen(true);
+        setOrientationMode('landscape');
+      }
     });
 
     return () => {
@@ -341,7 +388,23 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     setCurrentTime(source?.initialTimeSeconds || 0);
     setDuration(0);
     setIsPlaying(false);
-  }, [activeUrl, isYouTube, isEmbed]);
+    setShowAudioMenu(false);
+    if (Array.isArray(source?.audioTracks) && source.audioTracks.length > 0) {
+      const seeded: PlayerAudioTrack[] = source.audioTracks.map((t, idx) => ({
+        id: typeof t.index === 'number' ? t.index : idx,
+        label: formatAudioTrackLabel(t.language, t.label || t.name, idx),
+        language: (t.language || 'und').toLowerCase(),
+        name: t.name || t.label,
+        isDefault: Boolean(t.isDefault),
+      }));
+      setAudioTracks(seeded);
+      const defIdx = seeded.findIndex(t => t.isDefault);
+      setActiveAudioTrack(defIdx >= 0 ? seeded[defIdx].id : seeded[0].id);
+    } else {
+      setAudioTracks([]);
+      setActiveAudioTrack(0);
+    }
+  }, [activeUrl, isYouTube, isEmbed, source?.audioTracks]);
 
   // YouTube & External Embed safety: clear loading state as soon as iframe is mounted
   useEffect(() => {
@@ -535,8 +598,31 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         setIsInitialLoading(false);
         setIsBuffering(false);
         setErrorMessage(null);
+
+        const parsedAudio = mapHlsAudioTracks(hls.audioTracks);
+        if (parsedAudio.length > 0) {
+          setAudioTracks(parsedAudio);
+          setActiveAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
+        }
+
         seekToInitialTime(video);
         video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+        const updated = mapHlsAudioTracks(data?.audioTracks || hls.audioTracks);
+        if (updated.length > 0) {
+          setAudioTracks(updated);
+          if (typeof hls.audioTrack === 'number' && hls.audioTrack >= 0) {
+            setActiveAudioTrack(hls.audioTrack);
+          }
+        }
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+        if (typeof data?.id === 'number') {
+          setActiveAudioTrack(data.id);
+        }
       });
 
       hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
@@ -715,6 +801,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       }, 3000);
     } else if (isPlaying) {
       setShowControls(false);
+      setShowSettings(false);
+      setShowAudioSubs(false);
+      setShowAudioMenu(false);
     }
   };
 
@@ -789,6 +878,50 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const toggleZoom = () => {
     setZoomMode(prev => (prev === 'fit' ? 'fill' : prev === 'fill' ? 'zoom' : 'fit'));
   };
+
+  const toggleOrientation = async () => {
+    const nextMode: PlayerOrientationMode = orientationMode === 'landscape' ? 'portrait' : 'landscape';
+    const result = await togglePlayerOrientation(nextMode, containerRef.current);
+    setOrientationMode(result.orientation);
+    setCssRotated(result.cssRotationFallback);
+    if (result.enteredFullscreen) {
+      setIsFullscreen(true);
+    }
+  };
+
+  const handleSelectAudioTrack = (trackIndex: number) => {
+    const video = videoRef.current;
+    const savedTime = video ? video.currentTime : null;
+
+    if (hlsRef.current) {
+      hlsRef.current.audioTrack = trackIndex;
+      setActiveAudioTrack(trackIndex);
+      if (video && savedTime !== null && !Number.isNaN(savedTime) && Math.abs(video.currentTime - savedTime) > 0.5) {
+        try {
+          video.currentTime = savedTime;
+        } catch {
+          // Ignore seek correction errors
+        }
+      }
+      setShowAudioMenu(false);
+      return;
+    }
+
+    const nativeTracks = (video as any)?.audioTracks;
+    if (nativeTracks && typeof nativeTracks.length === 'number') {
+      for (let i = 0; i < nativeTracks.length; i++) {
+        nativeTracks[i].enabled = i === trackIndex;
+      }
+    }
+    setActiveAudioTrack(trackIndex);
+    setShowAudioMenu(false);
+  };
+
+  const activeAudioLabel = useMemo(() => {
+    if (audioTracks.length === 0) return 'Original';
+    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
+    return found?.label || 'Original';
+  }, [audioTracks, activeAudioTrack]);
 
   const toggleFullscreen = async () => {
     const container = containerRef.current;
@@ -899,6 +1032,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   };
 
   const handleClose = async () => {
+    setCssRotated(false);
     await exitLandscapeFullscreen();
     if (videoRef.current && !isYouTube && !isEmbed) {
       recordProgress(videoRef.current.currentTime, videoRef.current.duration);
@@ -909,13 +1043,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`media-player-container ${isFullscreen ? 'is-fullscreen' : ''}`}
+      className={`media-player-container ${isFullscreen ? 'is-fullscreen' : ''} ${cssRotated ? 'is-css-rotated' : ''}`}
       onMouseMove={handleUserActivity}
       onTouchStart={handleUserActivity}
       onClick={handleContainerTap}
       style={{
         position: 'fixed',
-        inset: 0,
         zIndex: 2500,
         backgroundColor: '#000000',
         display: 'flex',
@@ -923,10 +1056,27 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         justifyContent: 'center',
         userSelect: 'none',
         overflow: 'hidden',
-        width: '100vw',
-        maxWidth: '100vw',
-        height: '100dvh',
-        maxHeight: '100dvh',
+        transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+        ...(cssRotated
+          ? {
+              top: '50%',
+              left: '50%',
+              right: 'auto',
+              bottom: 'auto',
+              width: '100dvh',
+              maxWidth: '100dvh',
+              height: '100vw',
+              maxHeight: '100vw',
+              transform: 'translate(-50%, -50%) rotate(90deg)',
+              transformOrigin: 'center center',
+            }
+          : {
+              inset: 0,
+              width: '100vw',
+              maxWidth: '100vw',
+              height: '100dvh',
+              maxHeight: '100dvh',
+            }),
       }}
     >
       {/* -------------------------------------------------------------------- */}
@@ -1112,6 +1262,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               if (!videoRef.current) return;
               const vid = videoRef.current;
               setDuration(vid.duration);
+              if (!hlsRef.current) {
+                const native = mapNativeVideoAudioTracks(vid);
+                if (native.tracks.length > 0) {
+                  setAudioTracks(native.tracks);
+                  setActiveAudioTrack(native.activeIndex);
+                }
+              }
               seekToInitialTime(vid);
               setIsInitialLoading(false);
               setIsBuffering(false);
@@ -1160,6 +1317,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               }
             }}
             onError={() => {
+              if (activeServerId === 'direct' && serverOptions.some(s => s.id === 'server1')) {
+                setErrorMessage(null);
+                setActiveServerId('server1');
+                return;
+              }
               setIsInitialLoading(false);
               setIsBuffering(false);
               setIsPlaying(false);
@@ -1470,7 +1632,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {/* -------------------------------------------------------------------- */}
-      {/* MINIMALIST TOP-RIGHT ZOOM TOGGLE & CLOSE BUTTON                      */}
+      {/* MINIMALIST TOP-RIGHT ORIENTATION, ZOOM TOGGLE & CLOSE BUTTON         */}
       {/* -------------------------------------------------------------------- */}
       <div
         className="player-controls-top"
@@ -1490,6 +1652,48 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           pointerEvents: 'none'
         }}
       >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleOrientation();
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '5px',
+            color: (orientationMode === 'landscape' || cssRotated) ? '#F5C518' : '#FFFFFF',
+            height: isMobile ? '34px' : '38px',
+            padding: isMobile ? '0 10px' : '0 12px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(12, 12, 18, 0.7)',
+            backdropFilter: 'blur(8px)',
+            border: (orientationMode === 'landscape' || cssRotated)
+              ? '1px solid rgba(245, 197, 24, 0.55)'
+              : '1px solid rgba(255, 255, 255, 0.16)',
+            fontSize: '11px',
+            fontWeight: 800,
+            letterSpacing: '0.04em',
+            cursor: 'pointer',
+            transition: 'all 0.2s ease',
+            pointerEvents: (showControls || isEmbed || isYouTube) ? 'auto' : 'none',
+            flexShrink: 0
+          }}
+          aria-label={orientationMode === 'landscape' ? 'Switch to Portrait' : 'Switch to Landscape'}
+          title={orientationMode === 'landscape' ? 'Switch to Portrait' : 'Switch to Landscape'}
+        >
+          <Smartphone
+            size={13}
+            style={{
+              transform: orientationMode === 'landscape' ? 'rotate(90deg)' : 'rotate(0deg)',
+              transition: 'transform 0.2s ease',
+            }}
+          />
+          <span>{orientationMode === 'landscape' ? 'Landscape' : 'Portrait'}</span>
+        </button>
+
         <button
           type="button"
           onClick={(e) => {
@@ -1712,19 +1916,61 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               </span>
             </div>
 
-            {/* Bottom Right Action Icons: Audio/Subtitles dialog icon, Picture-in-Picture (PiP), Closed Captions (CC pill), Settings gear icon */}
+            {/* Bottom Right Action Icons: Audio Language selector pill, Audio/Subtitles dialog icon, PiP, CC pill, Zoom, Settings, Fullscreen */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: isMobile ? '10px' : '16px',
+                gap: isMobile ? '8px' : '14px',
                 position: 'relative',
                 flexShrink: 0
               }}
             >
+              {/* Audio Language Selector Pill */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowAudioMenu(prev => !prev);
+                  setShowAudioSubs(false);
+                  setShowSettings(false);
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                style={{
+                  background: showAudioMenu || audioTracks.length > 1
+                    ? 'rgba(229, 9, 20, 0.22)'
+                    : 'rgba(255, 255, 255, 0.1)',
+                  border: showAudioMenu || audioTracks.length > 1
+                    ? '1px solid rgba(229, 9, 20, 0.75)'
+                    : '1px solid rgba(255, 255, 255, 0.25)',
+                  color: '#FFFFFF',
+                  borderRadius: '9999px',
+                  padding: isMobile ? '3px 8px' : '4px 10px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.02em',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  whiteSpace: 'nowrap',
+                  transition: 'all 0.15s ease',
+                }}
+                title="Switch Audio Language"
+                aria-label={`Audio Language: ${activeAudioLabel}`}
+              >
+                <Languages size={14} />
+                <span>Audio: {activeAudioLabel}</span>
+              </button>
+
               {/* Audio & Subtitles Dialog Icon */}
               <button
-                onClick={(e) => { e.stopPropagation(); setShowAudioSubs(prev => !prev); setShowSettings(false); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowAudioSubs(prev => !prev);
+                  setShowAudioMenu(false);
+                  setShowSettings(false);
+                }}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1810,7 +2056,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
               {/* Settings Gear Icon */}
               <button
-                onClick={(e) => { e.stopPropagation(); setShowSettings(prev => !prev); setShowAudioSubs(false); }}
+                onClick={(e) => { e.stopPropagation(); setShowSettings(prev => !prev); setShowAudioSubs(false); setShowAudioMenu(false); }}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1847,6 +2093,68 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 {isFullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
               </button>
 
+              {/* Audio Language Popover */}
+              {showAudioMenu && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute',
+                    bottom: '50px',
+                    right: '90px',
+                    width: '230px',
+                    backgroundColor: 'rgba(18, 18, 24, 0.96)',
+                    backdropFilter: 'blur(16px)',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
+                    borderRadius: '12px',
+                    padding: '14px',
+                    boxShadow: '0 16px 40px rgba(0,0,0,0.85)',
+                    zIndex: 65,
+                    color: '#FFFFFF',
+                    fontSize: '13px',
+                  }}
+                >
+                  <div style={{ fontWeight: 800, marginBottom: '8px', color: '#E50914', textTransform: 'uppercase', fontSize: '11px', letterSpacing: '0.06em' }}>
+                    Audio Language
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '180px', overflowY: 'auto' }}>
+                    {audioTracks.length > 0 ? (
+                      audioTracks.map((track) => {
+                        const isSelected = track.id === activeAudioTrack;
+                        return (
+                          <button
+                            key={track.id}
+                            type="button"
+                            onClick={() => handleSelectAudioTrack(track.id)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '7px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              backgroundColor: isSelected ? 'rgba(229, 9, 20, 0.25)' : 'rgba(255,255,255,0.06)',
+                              color: '#FFFFFF',
+                              fontSize: '12.5px',
+                              fontWeight: isSelected ? 700 : 500,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span>{track.label}</span>
+                            {isSelected && <Check size={14} color="#E50914" />}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', borderRadius: '6px', backgroundColor: 'rgba(229, 9, 20, 0.2)' }}>
+                        <span>Original</span>
+                        <Check size={14} color="#E50914" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Audio & Subtitles Popup Card */}
               {showAudioSubs && (
                 <div
@@ -1872,9 +2180,41 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                   </div>
                   <div style={{ marginBottom: '12px' }}>
                     <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '4px' }}>Audio Track</div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.08)' }}>
-                      <span>Original (English 5.1)</span>
-                      <Check size={14} color="#E50914" />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '120px', overflowY: 'auto' }}>
+                      {audioTracks.length > 0 ? (
+                        audioTracks.map((track) => {
+                          const isSelected = track.id === activeAudioTrack;
+                          return (
+                            <button
+                              key={track.id}
+                              type="button"
+                              onClick={() => handleSelectAudioTrack(track.id)}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '6px 8px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: isSelected ? 'rgba(229, 9, 20, 0.25)' : 'rgba(255,255,255,0.08)',
+                                color: '#FFFFFF',
+                                fontSize: '12.5px',
+                                fontWeight: isSelected ? 700 : 500,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span>{track.label}</span>
+                              {isSelected && <Check size={14} color="#E50914" />}
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.08)' }}>
+                          <span>Original</span>
+                          <Check size={14} color="#E50914" />
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div>

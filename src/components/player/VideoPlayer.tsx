@@ -14,7 +14,15 @@ import {
   usePopupBlocker,
   enterLandscapeFullscreen,
   exitLandscapeFullscreen,
+  togglePlayerOrientation,
+  detectCurrentOrientation,
+  PlayerOrientationMode,
 } from './hooks/usePopupBlocker';
+import {
+  PlayerAudioTrack,
+  mapHlsAudioTracks,
+  mapNativeVideoAudioTracks,
+} from '../../utils/audioTracks';
 import {
   Play,
   Pause,
@@ -29,7 +37,9 @@ import {
   Settings,
   MessageSquare,
   PictureInPicture,
-  Check
+  Check,
+  Languages,
+  Smartphone,
 } from 'lucide-react';
 import { AdPreroll, AdConfig } from './AdPreroll';
 import { api } from '../../services/api';
@@ -63,6 +73,11 @@ export const VideoPlayer: React.FC = () => {
   const [selectedSeasonIndex, setSelectedSeasonIndex] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [showAudioSubs, setShowAudioSubs] = useState(false);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [audioTracks, setAudioTracks] = useState<PlayerAudioTrack[]>([]);
+  const [activeAudioTrack, setActiveAudioTrack] = useState<number>(0);
+  const [orientationMode, setOrientationMode] = useState<PlayerOrientationMode>(() => detectCurrentOrientation());
+  const [cssRotated, setCssRotated] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(true);
   const [activeServerId, setActiveServerId] = useState<string>('direct');
@@ -97,7 +112,10 @@ export const VideoPlayer: React.FC = () => {
   useEffect(() => {
     let unmounted = false;
     enterLandscapeFullscreen(containerRef.current).then((entered) => {
-      if (!unmounted && entered) setIsFullscreen(true);
+      if (!unmounted && entered) {
+        setIsFullscreen(true);
+        setOrientationMode('landscape');
+      }
     });
 
     return () => {
@@ -281,7 +299,24 @@ export const VideoPlayer: React.FC = () => {
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setCodecError(false);
+        const parsedAudio = mapHlsAudioTracks(hls.audioTracks);
+        setAudioTracks(parsedAudio);
+        setActiveAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
         video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+        const updated = mapHlsAudioTracks(data?.audioTracks || hls.audioTracks);
+        setAudioTracks(updated);
+        if (typeof hls.audioTrack === 'number' && hls.audioTrack >= 0) {
+          setActiveAudioTrack(hls.audioTrack);
+        }
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+        if (typeof data?.id === 'number') {
+          setActiveAudioTrack(data.id);
+        }
       });
 
       hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
@@ -312,8 +347,10 @@ export const VideoPlayer: React.FC = () => {
       };
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = currentVideoSrc;
+      setAudioTracks([]);
     } else {
       video.src = currentVideoSrc;
+      setAudioTracks([]);
     }
   }, [activePlayerContent, currentVideoSrc, isEmbed, adChecking, adFinished, adConfig?.enabled]);
 
@@ -336,6 +373,7 @@ export const VideoPlayer: React.FC = () => {
         setShowControls(false);
         setShowSettings(false);
         setShowAudioSubs(false);
+        setShowAudioMenu(false);
       }
     }, 3500);
   };
@@ -354,6 +392,7 @@ export const VideoPlayer: React.FC = () => {
       setShowControls(false);
       setShowSettings(false);
       setShowAudioSubs(false);
+      setShowAudioMenu(false);
     }
   };
 
@@ -393,6 +432,13 @@ export const VideoPlayer: React.FC = () => {
   const handleLoadedMetadata = () => {
     if (!videoRef.current) return;
     setDuration(videoRef.current.duration || 0);
+    if (!hlsRef.current) {
+      const native = mapNativeVideoAudioTracks(videoRef.current);
+      if (native.tracks.length > 0) {
+        setAudioTracks(native.tracks);
+        setActiveAudioTrack(native.activeIndex);
+      }
+    }
     videoRef.current.play()
       .then(() => setIsPlaying(true))
       .catch(() => setIsPlaying(false));
@@ -492,7 +538,52 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
+  const toggleOrientation = async () => {
+    const nextMode: PlayerOrientationMode = orientationMode === 'landscape' ? 'portrait' : 'landscape';
+    const result = await togglePlayerOrientation(nextMode, containerRef.current);
+    setOrientationMode(result.orientation);
+    setCssRotated(result.cssRotationFallback);
+    if (result.enteredFullscreen) {
+      setIsFullscreen(true);
+    }
+  };
+
+  const handleSelectAudioTrack = (trackIndex: number) => {
+    const video = videoRef.current;
+    const savedTime = video ? video.currentTime : null;
+
+    if (hlsRef.current) {
+      hlsRef.current.audioTrack = trackIndex;
+      setActiveAudioTrack(trackIndex);
+      if (video && savedTime !== null && !Number.isNaN(savedTime) && Math.abs(video.currentTime - savedTime) > 0.5) {
+        try {
+          video.currentTime = savedTime;
+        } catch {
+          // Ignore seek correction errors
+        }
+      }
+      setShowAudioMenu(false);
+      return;
+    }
+
+    const nativeTracks = (video as any)?.audioTracks;
+    if (nativeTracks && typeof nativeTracks.length === 'number') {
+      for (let i = 0; i < nativeTracks.length; i++) {
+        nativeTracks[i].enabled = i === trackIndex;
+      }
+    }
+    setActiveAudioTrack(trackIndex);
+    setShowAudioMenu(false);
+  };
+
+  const activeAudioLabel = useMemo(() => {
+    if (audioTracks.length === 0) return 'Original';
+    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
+    return found?.label || 'Original';
+  }, [audioTracks, activeAudioTrack]);
+
   const handleClose = async () => {
+    setCssRotated(false);
     await exitLandscapeFullscreen();
     closePlayer();
   };
@@ -539,13 +630,12 @@ export const VideoPlayer: React.FC = () => {
   return (
     <div
       ref={containerRef}
-      className={`media-player-container ${isFullscreen ? 'is-fullscreen' : ''}`}
+      className={`media-player-container ${isFullscreen ? 'is-fullscreen' : ''} ${cssRotated ? 'is-css-rotated' : ''}`}
       onMouseMove={handleUserActivity}
       onTouchStart={handleUserActivity}
       onClick={handleContainerTap}
       style={{
         position: 'fixed',
-        inset: 0,
         zIndex: 2000,
         backgroundColor: '#000',
         display: 'flex',
@@ -553,10 +643,27 @@ export const VideoPlayer: React.FC = () => {
         justifyContent: 'center',
         userSelect: 'none',
         overflow: 'hidden',
-        width: '100vw',
-        maxWidth: '100vw',
-        height: '100dvh',
-        maxHeight: '100dvh',
+        transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+        ...(cssRotated
+          ? {
+              top: '50%',
+              left: '50%',
+              right: 'auto',
+              bottom: 'auto',
+              width: '100dvh',
+              maxWidth: '100dvh',
+              height: '100vw',
+              maxHeight: '100vw',
+              transform: 'translate(-50%, -50%) rotate(90deg)',
+              transformOrigin: 'center center',
+            }
+          : {
+              inset: 0,
+              width: '100vw',
+              maxWidth: '100vw',
+              height: '100dvh',
+              maxHeight: '100dvh',
+            }),
       }}
     >
       {/* ── Video wrapper ──────────────────────────── */}
@@ -693,7 +800,7 @@ export const VideoPlayer: React.FC = () => {
         </div>
       )}
 
-      {/* ── MINIMALIST TOP-RIGHT ZOOM TOGGLE & CLOSE BUTTON ── */}
+      {/* ── MINIMALIST TOP-RIGHT ORIENTATION, ZOOM TOGGLE & CLOSE BUTTON ── */}
       <div
         className="player-controls-top"
         style={{
@@ -712,6 +819,46 @@ export const VideoPlayer: React.FC = () => {
           transition: 'opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleOrientation();
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          style={{
+            color: (orientationMode === 'landscape' || cssRotated) ? '#F5C518' : '#FFFFFF',
+            background: 'rgba(12, 12, 18, 0.7)',
+            border: (orientationMode === 'landscape' || cssRotated)
+              ? '1px solid rgba(245, 197, 24, 0.55)'
+              : '1px solid rgba(255, 255, 255, 0.16)',
+            borderRadius: '9999px',
+            height: isMobile ? '34px' : '38px',
+            padding: isMobile ? '0 10px' : '0 12px',
+            fontSize: '11px',
+            fontWeight: 800,
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '5px',
+            cursor: 'pointer',
+            backdropFilter: 'blur(10px)',
+            pointerEvents: (showControls || isEmbed) ? 'auto' : 'none',
+          }}
+          title={orientationMode === 'landscape' ? 'Switch to Portrait' : 'Switch to Landscape'}
+          aria-label={orientationMode === 'landscape' ? 'Switch to Portrait' : 'Switch to Landscape'}
+        >
+          <Smartphone
+            size={13}
+            style={{
+              transform: orientationMode === 'landscape' ? 'rotate(90deg)' : 'rotate(0deg)',
+              transition: 'transform 0.2s ease',
+            }}
+          />
+          <span>{orientationMode === 'landscape' ? 'Landscape' : 'Portrait'}</span>
+        </button>
+
         <button
           type="button"
           onClick={(e) => {
@@ -1071,12 +1218,49 @@ export const VideoPlayer: React.FC = () => {
               </span>
             </div>
 
-            {/* Bottom Right: Audio/Subtitles, PiP, CC, Settings, Fullscreen */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '12px' : '18px', flexShrink: 0 }}>
+            {/* Bottom Right: Audio Language Pill, Audio/Subtitles, PiP, CC, Settings, Fullscreen */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '8px' : '14px', flexShrink: 0, position: 'relative' }}>
+              {/* Audio Language Selector Pill */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowAudioMenu(prev => !prev);
+                  setShowAudioSubs(false);
+                  setShowSettings(false);
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                style={{
+                  background: showAudioMenu || audioTracks.length > 1
+                    ? 'rgba(229, 9, 20, 0.22)'
+                    : 'rgba(255, 255, 255, 0.1)',
+                  border: showAudioMenu || audioTracks.length > 1
+                    ? '1px solid rgba(229, 9, 20, 0.75)'
+                    : '1px solid rgba(255, 255, 255, 0.25)',
+                  color: '#FFFFFF',
+                  borderRadius: '9999px',
+                  padding: isMobile ? '3px 8px' : '4px 10px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.02em',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  whiteSpace: 'nowrap',
+                }}
+                title="Switch Audio Language"
+                aria-label={`Audio Language: ${activeAudioLabel}`}
+              >
+                <Languages size={14} />
+                <span>Audio: {activeAudioLabel}</span>
+              </button>
+
               {/* Audio/Subtitles Dialog Icon */}
               <button
                 onClick={() => {
                   setShowAudioSubs(prev => !prev);
+                  setShowAudioMenu(false);
                   setShowSettings(false);
                 }}
                 style={{
@@ -1165,6 +1349,7 @@ export const VideoPlayer: React.FC = () => {
                 onClick={() => {
                   setShowSettings(prev => !prev);
                   setShowAudioSubs(false);
+                  setShowAudioMenu(false);
                 }}
                 style={{
                   background: 'none',
@@ -1254,6 +1439,66 @@ export const VideoPlayer: React.FC = () => {
         </div>
       )}
 
+      {/* ── Audio Language Popover ─────────────────────────────────────────── */}
+      {showAudioMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            bottom: '70px',
+            right: '110px',
+            width: '230px',
+            backgroundColor: 'rgba(20, 20, 26, 0.95)',
+            backdropFilter: 'blur(16px)',
+            border: '1px solid rgba(255, 255, 255, 0.15)',
+            borderRadius: '10px',
+            padding: '14px',
+            zIndex: 45,
+            boxShadow: '0 8px 30px rgba(0, 0, 0, 0.7)',
+          }}
+        >
+          <div style={{ fontSize: '12px', fontWeight: 700, color: '#E50914', textTransform: 'uppercase', marginBottom: '8px', letterSpacing: '0.05em' }}>
+            Audio Language
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '180px', overflowY: 'auto' }}>
+            {audioTracks.length > 0 ? (
+              audioTracks.map((track) => {
+                const isSelected = track.id === activeAudioTrack;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => handleSelectAudioTrack(track.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '6px 10px',
+                      background: isSelected ? 'rgba(229, 9, 20, 0.22)' : 'rgba(255, 255, 255, 0.05)',
+                      border: 'none',
+                      borderRadius: '6px',
+                      color: '#FFFFFF',
+                      fontSize: '13px',
+                      fontWeight: isSelected ? 700 : 500,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>{track.label}</span>
+                    {isSelected && <Check size={14} color="#E50914" />}
+                  </button>
+                );
+              })
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderRadius: '6px', backgroundColor: 'rgba(229, 9, 20, 0.18)' }}>
+                <span style={{ fontSize: '13px', color: '#FFF' }}>Original</span>
+                <Check size={14} color="#E50914" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ── Audio & Subtitles Dropdown Popup ─────────────────────────────────── */}
       {showAudioSubs && (
         <div
@@ -1276,10 +1521,42 @@ export const VideoPlayer: React.FC = () => {
             Audio & Subtitles
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: 'rgba(255, 255, 255, 0.05)' }}>
-              <span style={{ fontSize: '13px', color: '#FFF' }}>Original Audio</span>
-              <Check size={14} color="#E50914" />
-            </div>
+            {audioTracks.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '120px', overflowY: 'auto' }}>
+                {audioTracks.map((track) => {
+                  const isSelected = track.id === activeAudioTrack;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => handleSelectAudioTrack(track.id)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '6px 8px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        backgroundColor: isSelected ? 'rgba(229, 9, 20, 0.22)' : 'rgba(255, 255, 255, 0.05)',
+                        color: '#FFF',
+                        fontSize: '13px',
+                        fontWeight: isSelected ? 700 : 500,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span>{track.label}</span>
+                      {isSelected && <Check size={14} color="#E50914" />}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: 'rgba(255, 255, 255, 0.05)' }}>
+                <span style={{ fontSize: '13px', color: '#FFF' }}>Original Audio</span>
+                <Check size={14} color="#E50914" />
+              </div>
+            )}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: 'rgba(255, 255, 255, 0.05)' }}>
               <span style={{ fontSize: '13px', color: '#FFF' }}>English Subtitles</span>
               <button

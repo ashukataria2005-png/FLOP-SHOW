@@ -99,6 +99,126 @@ export async function enterLandscapeFullscreen(targetElem?: HTMLElement | null):
   return entered;
 }
 
+export type PlayerOrientationMode = 'landscape' | 'portrait';
+
+export interface OrientationToggleResult {
+  orientation: PlayerOrientationMode;
+  enteredFullscreen: boolean;
+  nativeLocked: boolean;
+  cssRotationFallback: boolean;
+}
+
+/**
+ * Detects whether the current device/browser screen is in landscape orientation.
+ */
+export function detectCurrentOrientation(): PlayerOrientationMode {
+  if (typeof window === 'undefined') return 'landscape';
+  const screenType = window.screen?.orientation?.type || '';
+  if (screenType.startsWith('portrait')) return 'portrait';
+  if (screenType.startsWith('landscape')) return 'landscape';
+  return window.innerHeight > window.innerWidth ? 'portrait' : 'landscape';
+}
+
+/**
+ * Requests fullscreen if needed and locks screen orientation to landscape or portrait.
+ * Falls back to a CSS 90deg viewport rotation when OS orientation lock is blocked/disabled.
+ */
+export async function togglePlayerOrientation(
+  targetOrientation: PlayerOrientationMode,
+  targetElem?: HTMLElement | null
+): Promise<OrientationToggleResult> {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return {
+      orientation: targetOrientation,
+      enteredFullscreen: false,
+      nativeLocked: false,
+      cssRotationFallback: false,
+    };
+  }
+
+  const elem = targetElem || document.documentElement;
+  let enteredFullscreen = Boolean(
+    document.fullscreenElement ||
+    (document as any).webkitFullscreenElement ||
+    (document as any).mozFullScreenElement ||
+    (document as any).msFullscreenElement
+  );
+
+  if (targetOrientation === 'landscape') {
+    // 1. Mobile browsers block screen.orientation.lock() outside fullscreen:
+    //    enter container fullscreen first before attempting orientation lock.
+    if (!enteredFullscreen) {
+      try {
+        if (elem.requestFullscreen) {
+          await elem.requestFullscreen({ navigationUI: 'hide' } as any);
+          enteredFullscreen = true;
+        } else if ((elem as any).webkitRequestFullscreen) {
+          await (elem as any).webkitRequestFullscreen();
+          enteredFullscreen = true;
+        } else if ((elem as any).mozRequestFullScreen) {
+          await (elem as any).mozRequestFullScreen();
+          enteredFullscreen = true;
+        } else if ((elem as any).msRequestFullscreen) {
+          await (elem as any).msRequestFullscreen();
+          enteredFullscreen = true;
+        }
+      } catch {
+        // Ignore fullscreen rejection; continue to orientation lock / CSS fallback
+      }
+    }
+
+    // 2. Attempt native Screen Orientation API lock('landscape')
+    let nativeLocked = false;
+    try {
+      if (window.screen?.orientation && 'lock' in window.screen.orientation) {
+        await (window.screen.orientation as any).lock('landscape');
+        nativeLocked = true;
+      }
+    } catch {
+      nativeLocked = false;
+    }
+
+    // 3. If OS orientation lock is disabled/blocked and viewport is vertical, trigger CSS 90deg fallback
+    const isPortraitViewport = window.innerHeight > window.innerWidth;
+    const cssRotationFallback = !nativeLocked && isPortraitViewport;
+
+    return {
+      orientation: 'landscape',
+      enteredFullscreen,
+      nativeLocked,
+      cssRotationFallback,
+    };
+  }
+
+  // Switching to portrait
+  let nativeLocked = false;
+  try {
+    if (window.screen?.orientation && 'lock' in window.screen.orientation) {
+      await (window.screen.orientation as any).lock('portrait');
+      nativeLocked = true;
+    }
+  } catch {
+    nativeLocked = false;
+  }
+
+  if (!nativeLocked) {
+    try {
+      if (window.screen?.orientation && 'unlock' in window.screen.orientation) {
+        window.screen.orientation.unlock();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return {
+    orientation: 'portrait',
+    enteredFullscreen,
+    nativeLocked,
+    cssRotationFallback: false,
+  };
+}
+
 /**
  * Unlocks orientation back to portrait and exits fullscreen.
  */

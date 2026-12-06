@@ -839,17 +839,29 @@ export const api = {
   stream: {
     async extractMovie(tmdbOrContentId: string) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
+      const timer = setTimeout(() => controller.abort(), 6000);
       try {
         const res = await request<{
           success: boolean;
           fallback: boolean;
+          mode?: 'hls' | 'embed';
           tmdbId: string | null;
           mediaType: 'movie' | 'tv';
           streamUrl?: string;
+          embedUrl?: string;
+          fallbackEmbedUrl?: string;
           format?: 'hls' | 'mp4';
           quality?: string;
           providerName?: string;
+          audioTracks?: Array<{
+            index: number;
+            label: string;
+            language: string;
+            name?: string;
+            groupId?: string;
+            isDefault?: boolean;
+            url?: string;
+          }>;
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
           servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
           reason?: string;
@@ -873,19 +885,31 @@ export const api = {
 
     async extractTv(tmdbOrContentId: string, season: number, episode: number) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
+      const timer = setTimeout(() => controller.abort(), 6000);
       try {
         const res = await request<{
           success: boolean;
           fallback: boolean;
+          mode?: 'hls' | 'embed';
           tmdbId: string | null;
           mediaType: 'movie' | 'tv';
           season?: number;
           episode?: number;
           streamUrl?: string;
+          embedUrl?: string;
+          fallbackEmbedUrl?: string;
           format?: 'hls' | 'mp4';
           quality?: string;
           providerName?: string;
+          audioTracks?: Array<{
+            index: number;
+            label: string;
+            language: string;
+            name?: string;
+            groupId?: string;
+            isDefault?: boolean;
+            url?: string;
+          }>;
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
           servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
           reason?: string;

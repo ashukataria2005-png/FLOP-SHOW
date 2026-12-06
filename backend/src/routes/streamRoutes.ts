@@ -213,16 +213,17 @@ function rewriteHlsManifest(
       const trimmed = line.trim();
       if (!trimmed) return line;
 
-      // Rewrite URI="..." inside #EXT-X-KEY, #EXT-X-MEDIA, #EXT-X-MAP, #EXT-X-I-FRAME-STREAM-INF, etc.
+      // Rewrite URI="..." or URI='...' inside #EXT-X-KEY, #EXT-X-MEDIA (AUDIO/SUBTITLES), #EXT-X-MAP, #EXT-X-I-FRAME-STREAM-INF, etc.
       if (trimmed.startsWith('#')) {
-        if (trimmed.includes('URI="')) {
-          return line.replace(/URI="([^"]+)"/g, (_match, rawUri: string) => {
+        if (/URI=(["'])/i.test(trimmed)) {
+          return line.replace(/URI=(["'])([^"']+)\1/gi, (_match, quote: string, rawUri: string) => {
+            if (rawUri.startsWith('/api/proxy/hls')) return `URI=${quote}${rawUri}${quote}`;
             try {
               const resolved = new URL(rawUri, baseUrl).href;
-              if (!isSafeExternalUrl(resolved)) return `URI="${rawUri}"`;
-              return `URI="${buildHlsProxyUrl(resolved, referer, origin)}"`;
+              if (!isSafeExternalUrl(resolved)) return `URI=${quote}${rawUri}${quote}`;
+              return `URI=${quote}${buildHlsProxyUrl(resolved, referer, origin)}${quote}`;
             } catch {
-              return `URI="${rawUri}"`;
+              return `URI=${quote}${rawUri}${quote}`;
             }
           });
         }
@@ -316,7 +317,8 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
     const looksLikeM3u8 =
       contentType.toLowerCase().includes('mpegurl') ||
       contentType.toLowerCase().includes('m3u8') ||
-      parsedTarget.pathname.toLowerCase().endsWith('.m3u8') ||
+      contentType.toLowerCase().includes('text/plain') ||
+      parsedTarget.pathname.toLowerCase().includes('.m3u8') ||
       finalUrl.toLowerCase().includes('.m3u8');
 
     if (looksLikeM3u8 && upstreamRes.ok) {

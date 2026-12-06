@@ -3,6 +3,23 @@ import { config, isCineproConfigured } from '../config/env.js';
 import { contentProviderMappingRepository } from '../repositories/contentProviderMappingRepository.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { cineproService } from './cineproService.js';
+import {
+  makeProviders,
+  makeStandardFetcher,
+  targets,
+  ScrapeMedia,
+  HlsBasedStream,
+} from '@movie-web/providers';
+
+export interface ExtractedAudioTrack {
+  index: number;
+  label: string;
+  language: string;
+  name?: string;
+  groupId?: string;
+  isDefault?: boolean;
+  url?: string;
+}
 
 export interface ExtractedSubtitle {
   id?: string;
@@ -292,15 +309,19 @@ export async function probeEmbedServerChain(
 export interface StreamExtractionResult {
   success: boolean;
   fallback: boolean;
+  mode: 'hls' | 'embed';
   tmdbId: string | null;
   mediaType: 'movie' | 'tv';
   season?: number;
   episode?: number;
   streamUrl?: string;
   rawStreamUrl?: string;
+  embedUrl?: string;
+  fallbackEmbedUrl?: string;
   format?: 'hls' | 'mp4';
   quality?: string;
   providerName?: string;
+  audioTracks?: ExtractedAudioTrack[];
   subtitles?: ExtractedSubtitle[];
   servers: EmbedServerOption[];
   reason?: string;
@@ -309,7 +330,152 @@ export interface StreamExtractionResult {
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-const EXTRACTION_TIMEOUT_MS = 4000;
+const EXTRACTION_TIMEOUT_MS = 5000;
+
+const LANGUAGE_NAME_MAP: Record<string, string> = {
+  hi: 'Hindi',
+  hin: 'Hindi',
+  hindi: 'Hindi',
+  en: 'English',
+  eng: 'English',
+  english: 'English',
+  ta: 'Tamil',
+  tam: 'Tamil',
+  tamil: 'Tamil',
+  te: 'Telugu',
+  tel: 'Telugu',
+  telugu: 'Telugu',
+  ml: 'Malayalam',
+  mal: 'Malayalam',
+  kn: 'Kannada',
+  kan: 'Kannada',
+  bn: 'Bengali',
+  ben: 'Bengali',
+  mr: 'Marathi',
+  mar: 'Marathi',
+  pa: 'Punjabi',
+  pan: 'Punjabi',
+  gu: 'Gujarati',
+  guj: 'Gujarati',
+  ur: 'Urdu',
+  urd: 'Urdu',
+  ja: 'Japanese',
+  jpn: 'Japanese',
+  japanese: 'Japanese',
+  ko: 'Korean',
+  kor: 'Korean',
+  korean: 'Korean',
+  zh: 'Chinese',
+  chi: 'Chinese',
+  zho: 'Chinese',
+  es: 'Spanish',
+  spa: 'Spanish',
+  fr: 'French',
+  fre: 'French',
+  fra: 'French',
+  de: 'German',
+  ger: 'German',
+  deu: 'German',
+  it: 'Italian',
+  ita: 'Italian',
+  pt: 'Portuguese',
+  por: 'Portuguese',
+  ru: 'Russian',
+  rus: 'Russian',
+  ar: 'Arabic',
+  ara: 'Arabic',
+  tr: 'Turkish',
+  tur: 'Turkish',
+  th: 'Thai',
+  tha: 'Thai',
+  id: 'Indonesian',
+  ind: 'Indonesian',
+  und: 'Original',
+};
+
+export function normalizeLanguageLabel(lang?: string, name?: string): string {
+  const cleanName = (name || '').trim();
+  const cleanLang = (lang || '').trim().toLowerCase().split(/[-_]/)[0];
+  if (cleanLang && LANGUAGE_NAME_MAP[cleanLang]) {
+    const mapped = LANGUAGE_NAME_MAP[cleanLang];
+    if (cleanName && cleanName.toLowerCase() !== cleanLang && !cleanName.toLowerCase().includes(mapped.toLowerCase())) {
+      return `${mapped} (${cleanName})`;
+    }
+    return mapped;
+  }
+  if (cleanName) return cleanName;
+  if (cleanLang) return cleanLang.toUpperCase();
+  return 'Original';
+}
+
+function parseHlsAttributeList(rawAttrs: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const rx = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/g;
+  let match: RegExpExecArray | null;
+  while ((match = rx.exec(rawAttrs)) !== null) {
+    const key = match[1].toUpperCase();
+    const val = match[3] !== undefined ? match[3] : (match[4] ?? '');
+    attrs[key] = val;
+  }
+  return attrs;
+}
+
+export function parseTracksFromM3u8Manifest(
+  manifestText: string,
+  baseUrl: string,
+  referer?: string,
+  origin?: string
+): { audioTracks: ExtractedAudioTrack[]; subtitles: ExtractedSubtitle[] } {
+  const audioTracks: ExtractedAudioTrack[] = [];
+  const subtitles: ExtractedSubtitle[] = [];
+  const lines = manifestText.split(/\r?\n/);
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('#EXT-X-MEDIA:')) continue;
+    const attrs = parseHlsAttributeList(trimmed.slice('#EXT-X-MEDIA:'.length));
+    const mediaType = (attrs['TYPE'] || '').toUpperCase();
+    const rawUri = attrs['URI'];
+    let proxiedUri: string | undefined;
+    if (rawUri) {
+      try {
+        const resolved = new URL(rawUri, baseUrl).href;
+        proxiedUri = isSafeExternalUrl(resolved)
+          ? buildHlsProxyUrl(resolved, referer, origin)
+          : rawUri;
+      } catch {
+        proxiedUri = rawUri;
+      }
+    }
+
+    if (mediaType === 'AUDIO') {
+      const lang = (attrs['LANGUAGE'] || '').trim().toLowerCase() || 'und';
+      const rawName = attrs['NAME'] || '';
+      const label = normalizeLanguageLabel(lang, rawName);
+      audioTracks.push({
+        index: audioTracks.length,
+        label,
+        language: lang,
+        name: rawName || label,
+        groupId: attrs['GROUP-ID'],
+        isDefault: attrs['DEFAULT'] === 'YES',
+        url: proxiedUri,
+      });
+    } else if (mediaType === 'SUBTITLES' && proxiedUri) {
+      const lang = (attrs['LANGUAGE'] || 'en').trim().toLowerCase();
+      const rawName = attrs['NAME'] || '';
+      subtitles.push({
+        id: `hls-sub-${subtitles.length}`,
+        label: normalizeLanguageLabel(lang, rawName),
+        language: lang.slice(0, 2) || 'en',
+        url: proxiedUri,
+        format: proxiedUri.includes('.vtt') ? 'vtt' : 'vtt',
+      });
+    }
+  }
+
+  return { audioTracks, subtitles };
+}
 
 /**
  * Wraps a raw upstream .m3u8 or .vtt URL in the FLOPSHOW HLS proxy so
@@ -514,6 +680,235 @@ export async function resolveTmdbIdForStream(
 }
 
 /**
+ * Helper to fetch M3U8 manifest text, validate #EXTM3U header, and extract multi-audio + subtitle tracks.
+ */
+async function inspectM3u8Manifest(
+  streamUrl: string,
+  referer: string,
+  origin: string,
+  signal: AbortSignal
+): Promise<{ valid: boolean; audioTracks: ExtractedAudioTrack[]; subtitles: ExtractedSubtitle[] }> {
+  if (!isSafeExternalUrl(streamUrl)) {
+    return { valid: false, audioTracks: [], subtitles: [] };
+  }
+  try {
+    const inspectSignal = AbortSignal.any([signal, AbortSignal.timeout(1800)]);
+    const res = await fetch(streamUrl, {
+      method: 'GET',
+      headers: {
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: 'application/vnd.apple.mpegurl, application/x-mpegurl, */*',
+        Referer: referer,
+        Origin: origin,
+      },
+      redirect: 'follow',
+      signal: inspectSignal,
+    });
+    if (!res.ok) {
+      return { valid: false, audioTracks: [], subtitles: [] };
+    }
+    const text = await res.text();
+    if (!text || !text.trimStart().startsWith('#EXTM3U')) {
+      return { valid: false, audioTracks: [], subtitles: [] };
+    }
+    const parsed = parseTracksFromM3u8Manifest(text, res.url || streamUrl, referer, origin);
+    return { valid: true, ...parsed };
+  } catch {
+    return { valid: false, audioTracks: [], subtitles: [] };
+  }
+}
+
+/**
+ * Resolves title/year/imdbId metadata required by @movie-web/providers scrapers.
+ */
+async function resolveMediaMetadata(
+  idOrTmdbId: string,
+  tmdbId: string,
+  mediaType: 'movie' | 'tv',
+  season: number,
+  episode: number
+): Promise<{
+  title: string;
+  releaseYear: number;
+  imdbId?: string;
+  seasonTmdbId: string;
+  episodeTmdbId: string;
+}> {
+  let title = '';
+  let releaseYear = new Date().getFullYear();
+  let imdbId: string | undefined;
+
+  try {
+    const content = await contentRepository.findByIdOrSlug(idOrTmdbId);
+    if (content) {
+      title = content.title || '';
+      if (content.release_year) releaseYear = Number(content.release_year) || releaseYear;
+    }
+  } catch {
+    // Continue to TMDB lookup
+  }
+
+  const apiKey = (config.tmdbApiKey || '').trim();
+  if (apiKey && (!title || !imdbId)) {
+    try {
+      const tmdbUrl = `https://api.themoviedb.org/3/${mediaType}/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`;
+      const res = await fetch(tmdbUrl, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(1400),
+      });
+      if (res.ok) {
+        const data: any = await res.json();
+        title = title || data?.title || data?.name || '';
+        const dateStr = data?.release_date || data?.first_air_date || '';
+        if (dateStr && /^\d{4}/.test(dateStr)) {
+          releaseYear = parseInt(dateStr.slice(0, 4), 10) || releaseYear;
+        }
+        imdbId = data?.imdb_id || data?.external_ids?.imdb_id || undefined;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  let seasonTmdbId = `${tmdbId}-${season}`;
+  let episodeTmdbId = `${tmdbId}-${season}-${episode}`;
+
+  if (mediaType === 'tv' && apiKey) {
+    try {
+      const seasonUrl = `https://api.themoviedb.org/3/tv/${encodeURIComponent(tmdbId)}/season/${season}?api_key=${encodeURIComponent(apiKey)}`;
+      const sRes = await fetch(seasonUrl, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(1200),
+      });
+      if (sRes.ok) {
+        const sData: any = await sRes.json();
+        if (sData?.id) seasonTmdbId = String(sData.id);
+        const epObj = Array.isArray(sData?.episodes)
+          ? sData.episodes.find((e: any) => Number(e.episode_number) === episode)
+          : null;
+        if (epObj?.id) episodeTmdbId = String(epObj.id);
+      }
+    } catch {
+      // Use synthetic fallback IDs
+    }
+  }
+
+  return {
+    title: title || `TMDB ${tmdbId}`,
+    releaseYear,
+    imdbId,
+    seasonTmdbId,
+    episodeTmdbId,
+  };
+}
+
+/**
+ * Provider 0: Open-Source @movie-web/providers Multi-Source HLS Extractor
+ */
+async function extractFromMovieWebProviders(
+  idOrTmdbId: string,
+  tmdbId: string,
+  mediaType: 'movie' | 'tv',
+  season: number,
+  episode: number,
+  signal: AbortSignal
+): Promise<{
+  streamUrl: string;
+  audioTracks: ExtractedAudioTrack[];
+  subtitles: ExtractedSubtitle[];
+  referer: string;
+  origin: string;
+  quality?: string;
+  providerName?: string;
+} | null> {
+  try {
+    const meta = await resolveMediaMetadata(idOrTmdbId, tmdbId, mediaType, season, episode);
+    if (signal.aborted) return null;
+
+    const abortAwareFetch = (url: string, ops?: any) => {
+      const mergedSignal = ops?.signal
+        ? AbortSignal.any([signal, ops.signal])
+        : signal;
+      return fetch(url, {
+        method: ops?.method || 'GET',
+        body: ops?.body,
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          ...(ops?.headers || {}),
+        },
+        signal: mergedSignal,
+      });
+    };
+
+    const providers = makeProviders({
+      fetcher: makeStandardFetcher(abortAwareFetch as any),
+      target: targets.ANY,
+      consistentIpForRequests: true,
+    });
+
+    const media: ScrapeMedia =
+      mediaType === 'tv'
+        ? {
+            type: 'show',
+            title: meta.title,
+            releaseYear: meta.releaseYear,
+            tmdbId,
+            imdbId: meta.imdbId,
+            season: { number: season, tmdbId: meta.seasonTmdbId },
+            episode: { number: episode, tmdbId: meta.episodeTmdbId },
+          }
+        : {
+            type: 'movie',
+            title: meta.title,
+            releaseYear: meta.releaseYear,
+            tmdbId,
+            imdbId: meta.imdbId,
+          };
+
+    const output = await providers.runAll({ media });
+    if (!output || !output.stream || output.stream.type !== 'hls') {
+      return null;
+    }
+
+    const hlsStream = output.stream as HlsBasedStream;
+    const rawPlaylist = hlsStream.playlist;
+    if (!rawPlaylist || !isSafeExternalUrl(rawPlaylist)) return null;
+
+    const headers = hlsStream.preferredHeaders || hlsStream.headers || {};
+    const parsedUrl = new URL(rawPlaylist);
+    const referer = headers.Referer || headers.referer || `${parsedUrl.origin}/`;
+    const origin = headers.Origin || headers.origin || parsedUrl.origin;
+
+    const inspected = await inspectM3u8Manifest(rawPlaylist, referer, origin, signal);
+    if (!inspected.valid) return null;
+
+    const captionSubs: ExtractedSubtitle[] = (hlsStream.captions || [])
+      .filter(c => c && c.url)
+      .map((c, idx) => ({
+        id: c.id || `mw-sub-${idx}`,
+        label: normalizeLanguageLabel(c.language),
+        language: (c.language || 'en').toLowerCase().slice(0, 2),
+        url: isSafeExternalUrl(c.url) ? buildHlsProxyUrl(c.url, referer, origin) : c.url,
+        format: c.type || 'vtt',
+      }));
+
+    const mergedSubs = [...inspected.subtitles, ...captionSubs];
+
+    return {
+      streamUrl: rawPlaylist,
+      audioTracks: inspected.audioTracks,
+      subtitles: mergedSubs,
+      referer,
+      origin,
+      quality: '1080p',
+      providerName: `MovieWeb (${output.embedId || output.sourceId})`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Provider 1: Lightweight VidLink JSON/HLS Extractor
  */
 async function extractFromVidLink(
@@ -522,7 +917,14 @@ async function extractFromVidLink(
   season: number,
   episode: number,
   signal: AbortSignal
-): Promise<{ streamUrl: string; subtitles: ExtractedSubtitle[]; referer: string; origin: string; quality?: string } | null> {
+): Promise<{
+  streamUrl: string;
+  audioTracks: ExtractedAudioTrack[];
+  subtitles: ExtractedSubtitle[];
+  referer: string;
+  origin: string;
+  quality?: string;
+} | null> {
   const referer = 'https://vidlink.pro/';
   const origin = 'https://vidlink.pro';
   const endpoints =
@@ -567,6 +969,9 @@ async function extractFromVidLink(
         (Array.isArray(json?.sources) ? json.sources.find((s: any) => s?.url || s?.file)?.url || json.sources[0]?.file : undefined);
 
       if (rawPlaylist && typeof rawPlaylist === 'string' && rawPlaylist.startsWith('http')) {
+        const inspected = await inspectM3u8Manifest(rawPlaylist, referer, origin, signal);
+        if (!inspected.valid) continue;
+
         const rawSubs = Array.isArray(json?.stream?.captions)
           ? json.stream.captions
           : Array.isArray(json?.subtitles)
@@ -590,10 +995,137 @@ async function extractFromVidLink(
 
         return {
           streamUrl: rawPlaylist,
-          subtitles,
+          audioTracks: inspected.audioTracks,
+          subtitles: [...inspected.subtitles, ...subtitles],
           referer,
           origin,
           quality: json?.stream?.quality || '1080p',
+        };
+      }
+    } catch {
+      if (signal.aborted) return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Provider 1B: AutoEmbed / Hindi-Dubbed Multi-Audio HLS Scraper
+ */
+async function extractFromAutoEmbed(
+  tmdbId: string,
+  mediaType: 'movie' | 'tv',
+  season: number,
+  episode: number,
+  signal: AbortSignal
+): Promise<{
+  streamUrl: string;
+  audioTracks: ExtractedAudioTrack[];
+  subtitles: ExtractedSubtitle[];
+  referer: string;
+  origin: string;
+  quality?: string;
+} | null> {
+  const candidates =
+    mediaType === 'tv'
+      ? [
+          {
+            url: `https://tom.autoembed.cc/api/getVideoSource?type=tv&id=${tmdbId}/${season}/${episode}`,
+            referer: 'https://player.autoembed.cc/',
+            origin: 'https://player.autoembed.cc',
+          },
+          {
+            url: `https://player.autoembed.cc/embed/tv/${tmdbId}/${season}/${episode}`,
+            referer: 'https://player.autoembed.cc/',
+            origin: 'https://player.autoembed.cc',
+          },
+        ]
+      : [
+          {
+            url: `https://tom.autoembed.cc/api/getVideoSource?type=movie&id=${tmdbId}`,
+            referer: 'https://player.autoembed.cc/',
+            origin: 'https://player.autoembed.cc',
+          },
+          {
+            url: `https://player.autoembed.cc/embed/movie/${tmdbId}`,
+            referer: 'https://player.autoembed.cc/',
+            origin: 'https://player.autoembed.cc',
+          },
+        ];
+
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(candidate.url, {
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          Accept: 'application/json, text/html, */*',
+          Referer: candidate.referer,
+          Origin: candidate.origin,
+        },
+        signal,
+      });
+      if (!res.ok) continue;
+      const bodyText = await res.text();
+      if (!bodyText) continue;
+
+      let candidateM3u8: string | null = null;
+      let subs: ExtractedSubtitle[] = [];
+
+      if (bodyText.trimStart().startsWith('{')) {
+        try {
+          const json: any = JSON.parse(bodyText);
+          candidateM3u8 =
+            json?.videoSource ||
+            json?.stream?.url ||
+            json?.url ||
+            (Array.isArray(json?.sources)
+              ? json.sources.find((s: any) => typeof s?.file === 'string' && s.file.includes('.m3u8'))?.file ||
+                json.sources[0]?.url ||
+                json.sources[0]?.file
+              : null);
+          const rawSubs = Array.isArray(json?.subtitles) ? json.subtitles : [];
+          subs = rawSubs
+            .filter((s: any) => s && (s.url || s.file))
+            .map((s: any, idx: number) => {
+              const subUrl = String(s.url || s.file).trim();
+              return {
+                id: `ae-sub-${idx}`,
+                label: s.label || s.lang || 'English',
+                language: String(s.lang || s.language || 'en').toLowerCase().slice(0, 2),
+                url: isSafeExternalUrl(subUrl)
+                  ? buildHlsProxyUrl(subUrl, candidate.referer, candidate.origin)
+                  : subUrl,
+                format: subUrl.includes('.srt') ? 'srt' : 'vtt',
+              };
+            });
+        } catch {
+          // Ignore malformed JSON
+        }
+      } else {
+        const m3u8Match = bodyText.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
+        if (m3u8Match) {
+          candidateM3u8 = m3u8Match[0];
+        }
+        subs = extractVttFromHtml(bodyText, candidate.origin);
+      }
+
+      if (candidateM3u8 && isSafeExternalUrl(candidateM3u8)) {
+        const inspected = await inspectM3u8Manifest(
+          candidateM3u8,
+          candidate.referer,
+          candidate.origin,
+          signal
+        );
+        if (!inspected.valid) continue;
+
+        return {
+          streamUrl: candidateM3u8,
+          audioTracks: inspected.audioTracks,
+          subtitles: [...inspected.subtitles, ...subs],
+          referer: candidate.referer,
+          origin: candidate.origin,
+          quality: '1080p',
         };
       }
     } catch {
@@ -613,7 +1145,14 @@ async function extractFromVidSrc(
   season: number,
   episode: number,
   signal: AbortSignal
-): Promise<{ streamUrl: string; subtitles: ExtractedSubtitle[]; referer: string; origin: string; quality?: string } | null> {
+): Promise<{
+  streamUrl: string;
+  audioTracks: ExtractedAudioTrack[];
+  subtitles: ExtractedSubtitle[];
+  referer: string;
+  origin: string;
+  quality?: string;
+} | null> {
   const hosts = ['https://vidsrc.pm', 'https://vidsrc.xyz'];
 
   for (const host of hosts) {
@@ -637,14 +1176,18 @@ async function extractFromVidSrc(
       // Direct .m3u8 match inside embed page if available
       const directM3u8 = html.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
       if (directM3u8 && isSafeExternalUrl(directM3u8[0])) {
-        const subs = extractVttFromHtml(html, host);
-        return {
-          streamUrl: directM3u8[0],
-          subtitles: subs,
-          referer: embedUrl,
-          origin: host,
-          quality: '1080p',
-        };
+        const inspected = await inspectM3u8Manifest(directM3u8[0], embedUrl, host, signal);
+        if (inspected.valid) {
+          const subs = extractVttFromHtml(html, host);
+          return {
+            streamUrl: directM3u8[0],
+            audioTracks: inspected.audioTracks,
+            subtitles: [...inspected.subtitles, ...subs],
+            referer: embedUrl,
+            origin: host,
+            quality: '1080p',
+          };
+        }
       }
 
       // Follow inner player iframe src (e.g. cloudnestra / rcp)
@@ -668,14 +1211,18 @@ async function extractFromVidSrc(
 
         const rcpM3u8 = rcpHtml.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
         if (rcpM3u8 && isSafeExternalUrl(rcpM3u8[0])) {
-          const subs = extractVttFromHtml(rcpHtml, rcpOrigin);
-          return {
-            streamUrl: rcpM3u8[0],
-            subtitles: subs,
-            referer: rcpUrl,
-            origin: rcpOrigin,
-            quality: '1080p',
-          };
+          const inspected = await inspectM3u8Manifest(rcpM3u8[0], rcpUrl, rcpOrigin, signal);
+          if (inspected.valid) {
+            const subs = extractVttFromHtml(rcpHtml, rcpOrigin);
+            return {
+              streamUrl: rcpM3u8[0],
+              audioTracks: inspected.audioTracks,
+              subtitles: [...inspected.subtitles, ...subs],
+              referer: rcpUrl,
+              origin: rcpOrigin,
+              quality: '1080p',
+            };
+          }
         }
       }
     } catch {
@@ -713,7 +1260,14 @@ async function extractFromCinepro(
   mediaType: 'movie' | 'tv',
   season: number,
   episode: number
-): Promise<{ streamUrl: string; subtitles: ExtractedSubtitle[]; referer: string; origin: string; quality?: string } | null> {
+): Promise<{
+  streamUrl: string;
+  audioTracks: ExtractedAudioTrack[];
+  subtitles: ExtractedSubtitle[];
+  referer: string;
+  origin: string;
+  quality?: string;
+} | null> {
   if (!isCineproConfigured()) return null;
 
   try {
@@ -726,8 +1280,18 @@ async function extractFromCinepro(
         : await cineproService.getMovieStream(tmdbId);
 
     if (source?.streamUrl && (source.format === 'hls' || source.streamUrl.includes('.m3u8'))) {
+      const audioTracks: ExtractedAudioTrack[] = Array.isArray(source.audioTracks)
+        ? source.audioTracks.map((a, idx) => ({
+            index: idx,
+            label: normalizeLanguageLabel(a.language, a.label),
+            language: a.language || 'und',
+            name: a.label,
+            isDefault: idx === 0,
+          }))
+        : [];
       return {
         streamUrl: source.streamUrl,
+        audioTracks,
         subtitles: source.subtitles || [],
         referer: cineproService.getBaseUrl(),
         origin: cineproService.getBaseUrl(),
@@ -743,9 +1307,10 @@ async function extractFromCinepro(
 
 /**
  * Unified Hybrid Stream Resolver:
- * - Resolves raw .m3u8 + .vtt tracks within a strict 4-second timeout.
+ * - Queries @movie-web/providers + VidLink + AutoEmbed + VidSrc + CinePro in parallel (5s timeout).
+ * - Validates and parses multi-audio #EXT-X-MEDIA:TYPE=AUDIO & subtitle tracks from .m3u8 playlists.
  * - Proxies extracted .m3u8 through /api/proxy/hls so CORS and Referer never fail.
- * - Gracefully returns Priority 3 fallback servers (VidFast + VidSrc) on timeout or failure.
+ * - Gracefully returns { mode: 'embed', embedUrl: 'https://vidsrc.pm/...' } on timeout or failure.
  */
 export async function resolveHybridStream(params: {
   idOrTmdbId: string;
@@ -759,15 +1324,19 @@ export async function resolveHybridStream(params: {
     getConfiguredEmbedTemplates(),
   ]);
   const servers = buildEmbedServers(tmdbId, mediaType, season, episode, templates);
+  const fallbackEmbedUrl = servers[0]?.embedUrl || '';
 
   if (!tmdbId) {
     return {
       success: false,
       fallback: true,
+      mode: 'embed',
       tmdbId: null,
       mediaType,
       season: mediaType === 'tv' ? season : undefined,
       episode: mediaType === 'tv' ? episode : undefined,
+      embedUrl: '',
+      fallbackEmbedUrl: '',
       servers: [],
       reason: 'TMDB ID could not be resolved for this title.',
     };
@@ -778,6 +1347,14 @@ export async function resolveHybridStream(params: {
 
   try {
     const extractionPromise = Promise.any([
+      extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, controller.signal).then(res => {
+        if (!res) throw new Error('No MovieWeb provider stream');
+        return { ...res, providerName: res.providerName || 'MovieWeb HLS' };
+      }),
+      extractFromAutoEmbed(tmdbId, mediaType, season, episode, controller.signal).then(res => {
+        if (!res) throw new Error('No AutoEmbed stream');
+        return { ...res, providerName: 'AutoEmbed HLS' };
+      }),
       extractFromVidLink(tmdbId, mediaType, season, episode, controller.signal).then(res => {
         if (!res) throw new Error('No VidLink stream');
         return { ...res, providerName: 'VidLink HLS' };
@@ -814,16 +1391,19 @@ export async function resolveHybridStream(params: {
       return {
         success: true,
         fallback: false,
+        mode: 'hls',
         tmdbId,
         mediaType,
         season: mediaType === 'tv' ? season : undefined,
         episode: mediaType === 'tv' ? episode : undefined,
         streamUrl: proxiedStreamUrl,
         rawStreamUrl: winner.streamUrl,
+        fallbackEmbedUrl,
         format: 'hls',
         quality: winner.quality || '1080p',
         providerName: winner.providerName,
-        subtitles: winner.subtitles,
+        audioTracks: winner.audioTracks || [],
+        subtitles: winner.subtitles || [],
         servers,
       };
     }
@@ -831,10 +1411,13 @@ export async function resolveHybridStream(params: {
     return {
       success: false,
       fallback: true,
+      mode: 'embed',
       tmdbId,
       mediaType,
       season: mediaType === 'tv' ? season : undefined,
       episode: mediaType === 'tv' ? episode : undefined,
+      embedUrl: fallbackEmbedUrl,
+      fallbackEmbedUrl,
       servers,
       reason: 'Stream extraction timed out or returned no direct HLS stream. Falling back to embed servers.',
     };

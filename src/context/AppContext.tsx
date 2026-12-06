@@ -1222,23 +1222,137 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let activeMaxResolution: '720p' | '1080p' | undefined = undefined;
     let activeDownloadAllowed: boolean | undefined = undefined;
     let activeSubtitles: Array<{ id?: string; label: string; language: string; url: string; format?: string }> | undefined = undefined;
+    let activeAudioTracks: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }> | undefined = undefined;
     let resolvedTmdbId: string | undefined = content.tmdbId || content.tmdb_id;
     let activeFormat: 'hls' | 'mp4' | 'embed' | 'dash' | undefined = undefined;
+    let activeFallbackEmbedUrl: string | undefined = undefined;
     let extractedServers: PlayerServerOption[] = [];
     let preferredServerId = 'direct';
 
-    const resolveVidSrcEmbedOnly = async (
+    const resolveHybridOrEmbedStream = async (
       contentId: string,
       mediaType: 'movie' | 'tv',
       tmdbIdCandidate?: string,
       season = 1,
       episodeNum = 1
     ): Promise<{
+      mode: 'hls' | 'embed';
       tmdbId?: string;
+      streamUrl?: string;
+      fallbackEmbedUrl?: string;
+      audioTracks?: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }>;
+      subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
       servers: PlayerServerOption[];
       selectedId: string;
       selectedUrl: string;
     }> => {
+      const lookupId =
+        tmdbIdCandidate && /^\d+$/.test(String(tmdbIdCandidate).trim())
+          ? String(tmdbIdCandidate).trim()
+          : contentId;
+
+      try {
+        const extractRes =
+          mediaType === 'tv'
+            ? await api.stream.extractTv(lookupId, season, episodeNum)
+            : await api.stream.extractMovie(lookupId);
+
+        const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
+        const mappedServers: PlayerServerOption[] = Array.isArray(extractRes?.servers)
+          ? extractRes.servers.map((s, idx) => ({
+              id: s.id || `server${idx + 1}`,
+              shortLabel: s.shortLabel || `S${idx + 1}`,
+              label: s.name || `Server ${idx + 1}`,
+              provider: s.provider || 'vidsrc.pm',
+              url: s.embedUrl,
+              mode: 'embed' as const,
+              format: 'embed' as const,
+              sandbox: s.sandbox !== false,
+            }))
+          : buildFallbackEmbedServers(resolvedTmdb, mediaType, season, episodeNum).slice(0, 1);
+
+        const fallbackEmbed =
+          extractRes?.fallbackEmbedUrl ||
+          extractRes?.embedUrl ||
+          mappedServers[0]?.url ||
+          '';
+
+        if (
+          (extractRes?.mode === 'hls' || extractRes?.success) &&
+          extractRes?.streamUrl &&
+          extractRes.streamUrl.trim() !== ''
+        ) {
+          const directHlsServer: PlayerServerOption = {
+            id: 'direct',
+            shortLabel: 'HLS',
+            label: extractRes.providerName || 'Multi-Audio HLS',
+            provider: extractRes.providerName || 'HLS',
+            url: extractRes.streamUrl,
+            mode: 'native',
+            format: 'hls',
+            sandbox: false,
+          };
+          const combinedServers = fallbackEmbed
+            ? [
+                directHlsServer,
+                ...(mappedServers.length > 0
+                  ? mappedServers
+                  : [
+                      {
+                        id: 'server1',
+                        shortLabel: 'S1',
+                        label: 'Server 1',
+                        provider: 'vidsrc.pm',
+                        url: fallbackEmbed,
+                        mode: 'embed' as const,
+                        format: 'embed' as const,
+                        sandbox: true,
+                      },
+                    ]),
+              ]
+            : [directHlsServer];
+
+          return {
+            mode: 'hls',
+            tmdbId: resolvedTmdb || undefined,
+            streamUrl: extractRes.streamUrl,
+            fallbackEmbedUrl: fallbackEmbed || undefined,
+            audioTracks: extractRes.audioTracks,
+            subtitles: extractRes.subtitles,
+            servers: combinedServers,
+            selectedId: 'direct',
+            selectedUrl: extractRes.streamUrl,
+          };
+        }
+
+        if (fallbackEmbed) {
+          return {
+            mode: 'embed',
+            tmdbId: resolvedTmdb || undefined,
+            fallbackEmbedUrl: fallbackEmbed,
+            servers:
+              mappedServers.length > 0
+                ? mappedServers
+                : [
+                    {
+                      id: 'server1',
+                      shortLabel: 'S1',
+                      label: 'Server 1',
+                      provider: 'vidsrc.pm',
+                      url: fallbackEmbed,
+                      mode: 'embed' as const,
+                      format: 'embed' as const,
+                      sandbox: true,
+                    },
+                  ],
+            selectedId: mappedServers[0]?.id || 'server1',
+            selectedUrl: fallbackEmbed,
+          };
+        }
+      } catch {
+        // Fall through to probe / vidsrc.pm embed fallback
+      }
+
       let currentTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
       if (!/^\d+$/.test(currentTmdb)) {
         try {
@@ -1259,7 +1373,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const servers = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum).slice(0, 1);
       const primary = servers[0];
       return {
+        mode: 'embed',
         tmdbId: currentTmdb || undefined,
+        fallbackEmbedUrl: primary?.url || undefined,
         servers,
         selectedId: primary?.id || 'server1',
         selectedUrl: primary?.url || '',
@@ -1356,23 +1472,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: vidsrc.pm embed ONLY
+      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.pm embed fallback
       if (!sourceUrl || sourceUrl.trim() === '') {
-        const vidsrcEmbed = await resolveVidSrcEmbedOnly(
+        const resolvedStream = await resolveHybridOrEmbedStream(
           content.id,
           'tv',
           resolvedTmdbId,
           ep.seasonNumber || 1,
           ep.episodeNumber || 1
         );
-        if (vidsrcEmbed.tmdbId) resolvedTmdbId = vidsrcEmbed.tmdbId;
-        if (vidsrcEmbed.servers.length > 0) {
-          extractedServers = vidsrcEmbed.servers;
+        if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
+        if (resolvedStream.servers.length > 0) {
+          extractedServers = resolvedStream.servers;
         }
-        if (vidsrcEmbed.selectedUrl) {
-          sourceUrl = vidsrcEmbed.selectedUrl;
-          activeFormat = 'embed';
-          preferredServerId = vidsrcEmbed.selectedId;
+        if (resolvedStream.fallbackEmbedUrl) {
+          activeFallbackEmbedUrl = resolvedStream.fallbackEmbedUrl;
+        }
+        if (resolvedStream.audioTracks && resolvedStream.audioTracks.length > 0) {
+          activeAudioTracks = resolvedStream.audioTracks;
+        }
+        if (resolvedStream.subtitles && resolvedStream.subtitles.length > 0) {
+          activeSubtitles = [...(activeSubtitles || []), ...resolvedStream.subtitles];
+        }
+        if (resolvedStream.selectedUrl) {
+          sourceUrl = resolvedStream.selectedUrl;
+          activeFormat = resolvedStream.mode === 'hls' ? 'hls' : 'embed';
+          preferredServerId = resolvedStream.selectedId;
         }
       }
 
@@ -1430,23 +1555,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: vidsrc.pm embed ONLY
+      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.pm embed fallback
       if (!sourceUrl || sourceUrl.trim() === '') {
-        const vidsrcEmbed = await resolveVidSrcEmbedOnly(
+        const resolvedStream = await resolveHybridOrEmbedStream(
           content.id,
           'movie',
           resolvedTmdbId,
           1,
           1
         );
-        if (vidsrcEmbed.tmdbId) resolvedTmdbId = vidsrcEmbed.tmdbId;
-        if (vidsrcEmbed.servers.length > 0) {
-          extractedServers = vidsrcEmbed.servers;
+        if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
+        if (resolvedStream.servers.length > 0) {
+          extractedServers = resolvedStream.servers;
         }
-        if (vidsrcEmbed.selectedUrl) {
-          sourceUrl = vidsrcEmbed.selectedUrl;
-          activeFormat = 'embed';
-          preferredServerId = vidsrcEmbed.selectedId;
+        if (resolvedStream.fallbackEmbedUrl) {
+          activeFallbackEmbedUrl = resolvedStream.fallbackEmbedUrl;
+        }
+        if (resolvedStream.audioTracks && resolvedStream.audioTracks.length > 0) {
+          activeAudioTracks = resolvedStream.audioTracks;
+        }
+        if (resolvedStream.subtitles && resolvedStream.subtitles.length > 0) {
+          activeSubtitles = [...(activeSubtitles || []), ...resolvedStream.subtitles];
+        }
+        if (resolvedStream.selectedUrl) {
+          sourceUrl = resolvedStream.selectedUrl;
+          activeFormat = resolvedStream.mode === 'hls' ? 'hls' : 'embed';
+          preferredServerId = resolvedStream.selectedId;
         }
       }
 
@@ -1481,6 +1615,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       episodeNumber: ep?.episodeNumber,
       servers: extractedServers.length > 0 ? extractedServers : undefined,
       activeServerId: preferredServerId,
+      fallbackEmbedUrl: activeFallbackEmbedUrl,
+      audioTracks: activeAudioTracks,
       subtitles: activeSubtitles
     });
   };

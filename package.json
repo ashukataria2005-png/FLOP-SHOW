@@ -17,6 +17,7 @@
     "test:backend": "tsx backend/src/tests/runTests.ts"
   },
   "dependencies": {
+    "@movie-web/providers": "^2.4.13",
     "@types/pg": "^8.23.1",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",

@@ -690,6 +690,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     setAdFinished(true);
   }, []);
 
+  const activeAudioLabel = useMemo(() => {
+    if (audioTracks.length === 0) return 'Original';
+    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
+    return found?.label || 'Original';
+  }, [audioTracks, activeAudioTrack]);
+
   // ─── END UNCONDITIONAL HOOKS ─────────────────────────────────────────────────
 
   if (!source) return null;
@@ -916,12 +922,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     setActiveAudioTrack(trackIndex);
     setShowAudioMenu(false);
   };
-
-  const activeAudioLabel = useMemo(() => {
-    if (audioTracks.length === 0) return 'Original';
-    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
-    return found?.label || 'Original';
-  }, [audioTracks, activeAudioTrack]);
 
   const toggleFullscreen = async () => {
     const container = containerRef.current;

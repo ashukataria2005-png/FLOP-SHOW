@@ -584,14 +584,16 @@ const AppContent: React.FC = () => {
 
         {/* Real Media Player Overlay */}
         {activeMediaSource && (
-          <MediaPlayer
-            source={activeMediaSource}
-            onClose={closePlayer}
-            onNextEpisode={playNextEpisode}
-            onPrevEpisode={playPrevEpisode}
-            hasNextEpisode={hasNextEpisode}
-            hasPrevEpisode={hasPrevEpisode}
-          />
+          <PlayerErrorBoundary onReset={closePlayer}>
+            <MediaPlayer
+              source={activeMediaSource}
+              onClose={closePlayer}
+              onNextEpisode={playNextEpisode}
+              onPrevEpisode={playPrevEpisode}
+              hasNextEpisode={hasNextEpisode}
+              hasPrevEpisode={hasPrevEpisode}
+            />
+          </PlayerErrorBoundary>
         )}
 
         {/* Toast Notifications */}
@@ -735,14 +737,16 @@ const AppContent: React.FC = () => {
 
       {/* Real Media Player (HTML5, local uploads, direct URLs, YouTube trailers) */}
       {activeMediaSource && (
-        <MediaPlayer
-          source={activeMediaSource}
-          onClose={closePlayer}
-          onNextEpisode={playNextEpisode}
-          onPrevEpisode={playPrevEpisode}
-          hasNextEpisode={hasNextEpisode}
-          hasPrevEpisode={hasPrevEpisode}
-        />
+        <PlayerErrorBoundary onReset={closePlayer}>
+          <MediaPlayer
+            source={activeMediaSource}
+            onClose={closePlayer}
+            onNextEpisode={playNextEpisode}
+            onPrevEpisode={playPrevEpisode}
+            hasNextEpisode={hasNextEpisode}
+            hasPrevEpisode={hasPrevEpisode}
+          />
+        </PlayerErrorBoundary>
       )}
 
       {/* Toast Notifications */}
@@ -788,6 +792,71 @@ const AppContent: React.FC = () => {
     </div>
   );
 };
+
+class PlayerErrorBoundary extends React.Component<
+  { children: React.ReactNode; onReset: () => void },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode; onReset: () => void }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.error('PlayerErrorBoundary caught player error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 2500,
+            backgroundColor: 'rgba(7, 7, 10, 0.96)',
+            color: '#FFFFFF',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            textAlign: 'center',
+            gap: '12px',
+          }}
+        >
+          <p style={{ fontSize: '18px', fontWeight: 700 }}>Playback encountered an unexpected error</p>
+          <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.68)', maxWidth: '360px' }}>
+            The player has been reset safely so the rest of FLOPSHOW stays responsive.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false });
+              this.props.onReset();
+            }}
+            style={{
+              padding: '10px 20px',
+              borderRadius: '8px',
+              backgroundColor: '#E50914',
+              color: '#FFFFFF',
+              border: 'none',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Close Player
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },

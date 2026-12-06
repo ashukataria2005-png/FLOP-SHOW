@@ -354,6 +354,12 @@ export const VideoPlayer: React.FC = () => {
     }
   }, [activePlayerContent, currentVideoSrc, isEmbed, adChecking, adFinished, adConfig?.enabled]);
 
+  const activeAudioLabel = useMemo(() => {
+    if (audioTracks.length === 0) return 'Original';
+    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
+    return found?.label || 'Original';
+  }, [audioTracks, activeAudioTrack]);
+
   if (!activePlayerContent) return null;
 
   // Episode metadata parser
@@ -575,12 +581,6 @@ export const VideoPlayer: React.FC = () => {
     setActiveAudioTrack(trackIndex);
     setShowAudioMenu(false);
   };
-
-  const activeAudioLabel = useMemo(() => {
-    if (audioTracks.length === 0) return 'Original';
-    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
-    return found?.label || 'Original';
-  }, [audioTracks, activeAudioTrack]);
 
   const handleClose = async () => {
     setCssRotated(false);

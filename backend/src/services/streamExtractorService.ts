@@ -1013,13 +1013,16 @@ export async function resolveHybridStream(params: {
 
         if (mbResult?.stream?.url) {
           const s = mbResult.stream;
-          const proxiedUrl = buildHlsProxyUrl(
-            s.url,
-            s.headers.referer,
-            s.headers.origin,
-            s.headers.userAgent,
-            s.headers.cookie
-          );
+          const buildMbProxy = (cand: typeof s) =>
+            buildHlsProxyUrl(
+              cand.url,
+              cand.headers.referer,
+              cand.headers.origin,
+              cand.headers.userAgent,
+              cand.headers.cookie
+            );
+
+          const proxiedUrl = buildMbProxy(s);
           const proxiedSubs: ExtractedSubtitle[] = mbResult.subtitles.map(sub => ({
             id: sub.id,
             label: sub.label,
@@ -1034,6 +1037,64 @@ export async function resolveHybridStream(params: {
             ),
             format: 'vtt',
           }));
+
+          const mbBackupServers: EmbedServerOption[] = mbResult.alternatives
+            .slice(0, 4)
+            .map((alt, idx) => ({
+              id: `mb-${idx}`,
+              shortLabel: alt.quality,
+              name: `MovieBox (${alt.quality})`,
+              provider: 'MovieBox',
+              embedUrl: buildMbProxy(alt),
+              sandbox: false,
+            }));
+
+          // If MovieBox only returned HEVC (not H.264), race @movie-web/providers + CinePro (5s) for a browser-universal HLS stream
+          if (s.isH264 === false && tmdbId && !combinedSignal.aborted) {
+            try {
+              const h264Fallback = await Promise.race([
+                Promise.any([
+                  extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, combinedSignal).then(res => {
+                    if (!res) throw new Error('No MovieWeb');
+                    return { ...res, providerName: res.providerName || 'MovieWeb HLS' };
+                  }),
+                  extractFromCinepro(tmdbId, mediaType, season, episode).then(res => {
+                    if (!res) throw new Error('No CinePro');
+                    return { ...res, providerName: 'CinePro HLS' };
+                  }),
+                ]).catch(() => null),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 5000)),
+              ]);
+
+              if (h264Fallback?.streamUrl) {
+                const proxiedHls =
+                  h264Fallback.streamUrl.startsWith('/api/proxy/hls') ||
+                  h264Fallback.streamUrl.startsWith('/api/streaming/cinepro/proxy')
+                    ? h264Fallback.streamUrl
+                    : buildHlsProxyUrl(h264Fallback.streamUrl, h264Fallback.referer, h264Fallback.origin);
+
+                return {
+                  success: true,
+                  fallback: false,
+                  mode: 'hls',
+                  tmdbId,
+                  mediaType,
+                  season: mediaType === 'tv' ? season : undefined,
+                  episode: mediaType === 'tv' ? episode : undefined,
+                  streamUrl: proxiedHls,
+                  rawStreamUrl: h264Fallback.streamUrl,
+                  format: 'hls',
+                  quality: h264Fallback.quality || '1080p',
+                  providerName: h264Fallback.providerName,
+                  audioTracks: h264Fallback.audioTracks || [],
+                  subtitles: [...(h264Fallback.subtitles || []), ...proxiedSubs],
+                  servers: mbBackupServers,
+                };
+              }
+            } catch {
+              // Proceed with MovieBox stream
+            }
+          }
 
           return {
             success: true,
@@ -1050,7 +1111,7 @@ export async function resolveHybridStream(params: {
             providerName: 'MovieBox',
             audioTracks: [],
             subtitles: proxiedSubs,
-            servers: [],
+            servers: mbBackupServers,
           };
         }
       } catch (err) {

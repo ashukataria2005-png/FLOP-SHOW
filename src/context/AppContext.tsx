@@ -1378,13 +1378,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             sandbox: false,
           };
 
+          const backupStreams: PlayerServerOption[] = Array.isArray(extractRes?.servers)
+            ? extractRes.servers
+                .filter(s => s && s.embedUrl && s.embedUrl !== extractRes.streamUrl)
+                .map((s, idx) => ({
+                  id: s.id || `alt-${idx}`,
+                  shortLabel: s.shortLabel || 'HD',
+                  label: s.name || 'MovieBox',
+                  provider: s.provider || 'MovieBox',
+                  url: s.embedUrl,
+                  mode: 'native' as const,
+                  format: s.embedUrl.includes('.m3u8') ? 'hls' as const : 'mp4' as const,
+                  sandbox: false,
+                }))
+            : [];
+
           return {
             mode: streamFmt,
             tmdbId: resolvedTmdb || undefined,
             streamUrl: extractRes.streamUrl,
             audioTracks: extractRes.audioTracks,
             subtitles: extractRes.subtitles,
-            servers: [directServer],
+            servers: [directServer, ...backupStreams],
             selectedId: 'direct',
             selectedUrl: extractRes.streamUrl,
           };

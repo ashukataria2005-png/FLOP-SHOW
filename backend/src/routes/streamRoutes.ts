@@ -288,10 +288,10 @@ async function handleHlsOrMediaProxy(req: Request, res: Response, next: any) {
     const parsedTarget = new URL(rawTargetUrl);
     const customReferer = typeof req.query.referer === 'string' && req.query.referer.trim()
       ? req.query.referer.trim()
-      : `${parsedTarget.origin}/`;
+      : '';
     const customOrigin = typeof req.query.origin === 'string' && req.query.origin.trim()
       ? req.query.origin.trim()
-      : parsedTarget.origin;
+      : '';
     const customUa = typeof req.query.ua === 'string' && req.query.ua.trim()
       ? req.query.ua.trim()
       : PROXY_USER_AGENT;
@@ -309,9 +309,13 @@ async function handleHlsOrMediaProxy(req: Request, res: Response, next: any) {
     const upstreamHeaders: Record<string, string> = {
       'User-Agent': customUa,
       Accept: '*/*',
-      Referer: customReferer,
-      Origin: customOrigin,
     };
+    if (customReferer) {
+      upstreamHeaders['Referer'] = customReferer;
+    }
+    if (customOrigin) {
+      upstreamHeaders['Origin'] = customOrigin;
+    }
     if (customCookie) {
       upstreamHeaders['Cookie'] = customCookie;
     }

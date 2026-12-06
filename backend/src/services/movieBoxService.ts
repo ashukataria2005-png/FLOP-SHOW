@@ -44,6 +44,8 @@ export interface MovieBoxStreamCandidate {
   format: 'mp4' | 'hls' | 'dash';
   quality: string;
   resolution: number;
+  codec?: string;
+  isH264?: boolean;
   sizeBytes?: number;
   resourceId?: string;
   headers: {
@@ -773,6 +775,7 @@ function parseStreamsFromPlayInfo(
     const rawUrl = typeof s?.url === 'string' ? s.url.trim() : '';
     const signCookie = typeof s?.signCookie === 'string' ? s.signCookie.trim() : '';
     const formatType = typeof s?.format === 'string' ? s.format : 'MP4';
+    const codecName = typeof s?.codecName === 'string' ? s.codecName : typeof s?.codec === 'string' ? s.codec : undefined;
 
     const resolvedUrl =
       !isDeprecationNoticeUrl(rawUrl) && /^https?:\/\//i.test(rawUrl)
@@ -804,6 +807,7 @@ function parseStreamsFromPlayInfo(
       format: fmt,
       quality: `${bestRes}p`,
       resolution: bestRes,
+      codec: codecName,
       sizeBytes: Number(s?.size) || undefined,
       resourceId: streamId,
       headers: {
@@ -853,12 +857,14 @@ function parseStreamsFromDetectors(
       if (!link || !/^https?:\/\//i.test(link) || isDeprecationNoticeUrl(link)) continue;
 
       const resNum = parseResolutionNumber(item?.resolution) || parseResolutionNumber(link) || 720;
+      const codecName = typeof item?.codecName === 'string' ? item.codecName : typeof item?.codec === 'string' ? item.codec : undefined;
       const fmt = inferStreamFormat(link);
       candidates.push({
         url: link,
         format: fmt,
         quality: `${resNum}p`,
         resolution: resNum,
+        codec: codecName,
         sizeBytes: Number(item?.size) || undefined,
         resourceId: item?.resourceId ? String(item.resourceId) : undefined,
         headers: { userAgent },
@@ -888,6 +894,7 @@ async function parseStreamsFromResourcesV2(
     const rawLink = String(item?.resourceLink || item?.url || '').trim();
     const resId = item?.resourceId || item?.id ? String(item.resourceId || item.id) : undefined;
     const resNum = parseResolutionNumber(item?.resolution) || parseResolutionNumber(rawLink) || 720;
+    const codecName = typeof item?.codecName === 'string' ? item.codecName : typeof item?.codec === 'string' ? item.codec : undefined;
 
     if (rawLink && /^https?:\/\//i.test(rawLink) && !isDeprecationNoticeUrl(rawLink)) {
       results.push({
@@ -895,6 +902,7 @@ async function parseStreamsFromResourcesV2(
         format: inferStreamFormat(rawLink),
         quality: `${resNum}p`,
         resolution: resNum,
+        codec: codecName,
         sizeBytes: Number(item?.size) || undefined,
         resourceId: resId,
         headers: { userAgent: client.getUserAgent() },
@@ -919,11 +927,18 @@ async function parseStreamsFromResourcesV2(
           if (!recoveredUrl || !/^https?:\/\//i.test(recoveredUrl) || isDeprecationNoticeUrl(recoveredUrl)) {
             continue;
           }
+          const recCodec =
+            typeof pItem?.codecName === 'string'
+              ? pItem.codecName
+              : typeof pItem?.codec === 'string'
+              ? pItem.codec
+              : codecName;
           results.push({
             url: recoveredUrl,
             format: inferStreamFormat(recoveredUrl),
             quality: `${resNum}p`,
             resolution: resNum,
+            codec: recCodec,
             sizeBytes: Number(pItem?.size || item?.size) || undefined,
             resourceId: resId,
             headers: { userAgent: client.getUserAgent() },
@@ -982,6 +997,27 @@ function parseDubsFromDetails(detailsPayload: any): MovieBoxDubTrack[] {
     .filter((d: MovieBoxDubTrack) => Boolean(d.subjectId));
 }
 
+function looksHevcHint(c: MovieBoxStreamCandidate): boolean {
+  const codec = (c.codec || '').toLowerCase();
+  const url = (c.url || '').toLowerCase();
+  return (
+    codec.includes('hevc') ||
+    codec.includes('265') ||
+    url.includes('/h265/') ||
+    url.includes('/265/') ||
+    url.includes('atlantic_4k')
+  );
+}
+
+function resolutionPreferenceScore(res: number): number {
+  if (res === 1080) return 5;
+  if (res === 720) return 4;
+  if (res === 480) return 3;
+  if (res >= 2160) return 2;
+  if (res === 360) return 1;
+  return 0;
+}
+
 function dedupeAndSortCandidates(candidates: MovieBoxStreamCandidate[]): MovieBoxStreamCandidate[] {
   const seen = new Set<string>();
   const valid: MovieBoxStreamCandidate[] = [];
@@ -993,14 +1029,77 @@ function dedupeAndSortCandidates(candidates: MovieBoxStreamCandidate[]): MovieBo
     valid.push(c);
   }
 
-  // Prefer playable browser formats (mp4 / hls) over dash, then higher resolution
   return valid.sort((a, b) => {
     const aPlayableRank = a.format === 'dash' ? 0 : 1;
     const bPlayableRank = b.format === 'dash' ? 0 : 1;
     if (bPlayableRank !== aPlayableRank) return bPlayableRank - aPlayableRank;
-    if (b.resolution !== a.resolution) return b.resolution - a.resolution;
-    return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+
+    const aH264Rank = a.format === 'hls' || a.isH264 === true ? 2 : a.isH264 === false || looksHevcHint(a) ? 0 : 1;
+    const bH264Rank = b.format === 'hls' || b.isH264 === true ? 2 : b.isH264 === false || looksHevcHint(b) ? 0 : 1;
+    if (bH264Rank !== aH264Rank) return bH264Rank - aH264Rank;
+
+    const resDiff = resolutionPreferenceScore(b.resolution) - resolutionPreferenceScore(a.resolution);
+    if (resDiff !== 0) return resDiff;
+
+    return (a.sizeBytes || 0) - (b.sizeBytes || 0);
   });
+}
+
+/**
+ * Probes candidate MP4 headers in parallel (first 32KB) to verify HTTP 200/206 reachability
+ * and detect browser-compatible H.264 (avc1) vs HEVC (hvc1/hev1) codecs.
+ */
+async function probeStreamCodecs(
+  candidates: MovieBoxStreamCandidate[],
+  signal?: AbortSignal
+): Promise<MovieBoxStreamCandidate[]> {
+  const toProbe = candidates.slice(0, 6);
+  const remaining = candidates.slice(6);
+
+  const probed = await Promise.all(
+    toProbe.map(async (c): Promise<MovieBoxStreamCandidate | null> => {
+      if (c.format === 'hls') {
+        return { ...c, isH264: true };
+      }
+      if (c.format !== 'mp4') return null;
+
+      try {
+        const probeSignal =
+          signal && typeof (AbortSignal as any).any === 'function'
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2500)])
+            : AbortSignal.timeout(2500);
+
+        const headers: Record<string, string> = {
+          'User-Agent': c.headers.userAgent,
+          Range: 'bytes=0-32767',
+        };
+        if (c.headers.referer) headers['Referer'] = c.headers.referer;
+        if (c.headers.origin) headers['Origin'] = c.headers.origin;
+        if (c.headers.cookie) headers['Cookie'] = c.headers.cookie;
+
+        const resp = await fetch(c.url, { method: 'GET', headers, redirect: 'follow', signal: probeSignal });
+        if (!resp.ok) return null;
+
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return null;
+
+        const buf = Buffer.from(await resp.arrayBuffer());
+        const headText = buf.toString('latin1');
+        const hasAvc1 = headText.includes('avc1');
+        const hasHevc = headText.includes('hvc1') || headText.includes('hev1');
+
+        return {
+          ...c,
+          isH264: hasAvc1 ? true : hasHevc ? false : !looksHevcHint(c),
+        };
+      } catch {
+        return c;
+      }
+    })
+  );
+
+  const reachable = probed.filter((x): x is MovieBoxStreamCandidate => x !== null);
+  return dedupeAndSortCandidates([...reachable, ...remaining]);
 }
 
 /**
@@ -1118,7 +1217,12 @@ export async function resolveMovieBoxStream(params: {
       }
     }
 
-    const sorted = dedupeAndSortCandidates(rawCandidates).filter(c => c.format !== 'dash');
+    const initialSorted = dedupeAndSortCandidates(rawCandidates).filter(c => c.format !== 'dash');
+    if (initialSorted.length === 0) {
+      continue;
+    }
+
+    const sorted = await probeStreamCodecs(initialSorted, params.signal);
     if (sorted.length === 0) {
       continue;
     }

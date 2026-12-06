@@ -900,6 +900,12 @@ export const api = {
             url: resolveMediaUrl(s.url, API_BASE_URL)
           }));
         }
+        if (Array.isArray(res.servers)) {
+          res.servers = res.servers.map(s => ({
+            ...s,
+            embedUrl: s.embedUrl ? resolveMediaUrl(s.embedUrl, API_BASE_URL) : s.embedUrl
+          }));
+        }
         return res;
       } finally {
         clearTimeout(timer);
@@ -950,6 +956,12 @@ export const api = {
           res.subtitles = res.subtitles.map(s => ({
             ...s,
             url: resolveMediaUrl(s.url, API_BASE_URL)
+          }));
+        }
+        if (Array.isArray(res.servers)) {
+          res.servers = res.servers.map(s => ({
+            ...s,
+            embedUrl: s.embedUrl ? resolveMediaUrl(s.embedUrl, API_BASE_URL) : s.embedUrl
           }));
         }
         return res;

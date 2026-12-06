@@ -1284,6 +1284,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             ref={videoRef}
             poster={source.poster}
             preload="auto"
+            crossOrigin={activeUrl.includes('/api/proxy/') ? 'anonymous' : undefined}
             playsInline
             // @ts-ignore
             webkit-playsinline="true"
@@ -1360,9 +1361,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               }
             }}
             onError={() => {
-              if (activeServerId === 'direct' && serverOptions.some(s => s.id === 'server1')) {
+              const currentIdx = serverOptions.findIndex(s => s.id === activeServerId);
+              const nextCandidate =
+                (currentIdx >= 0 ? serverOptions[currentIdx + 1] : undefined) ||
+                serverOptions.find(s => s.id !== activeServerId);
+              if (nextCandidate && nextCandidate.url !== activeUrl) {
                 setErrorMessage(null);
-                setActiveServerId('server1');
+                setActiveServerId(nextCandidate.id);
                 return;
               }
               setIsInitialLoading(false);

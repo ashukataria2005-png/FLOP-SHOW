@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { MediaItem } from '../../../types/mediaPlayer';
 import { Loader2, AlertTriangle, ExternalLink } from 'lucide-react';
+import { usePopupBlocker } from '../hooks/usePopupBlocker';
 
 interface EmbedPlayerProps {
   media: MediaItem;
   onClose?: () => void;
+  compatMode?: boolean;
 }
 
-export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose }) => {
+export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose, compatMode = false }) => {
   const [isIframeLoading, setIsIframeLoading] = useState<boolean>(true);
   const [hasIframeError, setHasIframeError] = useState<boolean>(false);
+
+  usePopupBlocker(true);
 
   // Reset loading status whenever source URL changes
   useEffect(() => {
@@ -71,17 +75,18 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose }) => {
           </div>
         )}
 
-        {/* Sandboxed Secure Iframe */}
+        {/* Sandboxed Secure Iframe (strictly omits allow-popups, allow-popups-to-escape-sandbox, allow-top-navigation) */}
         <iframe
-          key={media.source_url}
+          key={`${media.source_url}-${compatMode ? 'compat' : 'sandbox'}`}
           src={media.source_url}
           title={media.title}
           className="w-full h-full border-0 rounded-lg"
           onLoad={handleIframeLoad}
           onError={() => setHasIframeError(true)}
-          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
-          referrerPolicy="no-referrer-when-downgrade"
+          referrerPolicy="no-referrer"
+          sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
           style={{
             position: 'absolute',
             top: 0,

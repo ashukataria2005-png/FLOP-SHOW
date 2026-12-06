@@ -1,9 +1,9 @@
-import React, { useEffect, useCallback } from 'react';
+import React, { useEffect, useCallback, useState } from 'react';
 import { MediaItem } from '../../../types/mediaPlayer';
 import { useMediaSource } from '../hooks/useMediaSource';
 import { CustomPlayer } from './CustomPlayer';
 import { EmbedPlayer } from './EmbedPlayer';
-import { ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Loader2, AlertCircle, ShieldCheck, ShieldAlert } from 'lucide-react';
 
 export interface MediaPlayerContainerProps {
   media?: MediaItem | null;
@@ -20,6 +20,8 @@ export const MediaPlayerContainer: React.FC<MediaPlayerContainerProps> = ({
   variant = 'fullscreen-overlay',
   enableUrlSync = true
 }) => {
+  const [compatMode, setCompatMode] = useState(false);
+
   const {
     activeMedia,
     isLoadingMedia,
@@ -211,9 +213,34 @@ export const MediaPlayerContainer: React.FC<MediaPlayerContainerProps> = ({
                 </span>
               </div>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCompatMode(prev => !prev);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '6px 12px',
+                  borderRadius: '9999px',
+                  border: compatMode ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid rgba(16, 185, 129, 0.4)',
+                  backgroundColor: compatMode ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.14)',
+                  color: compatMode ? '#FBBF24' : '#34D399',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                {compatMode ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
+                <span>{compatMode ? 'Compat Mode' : 'Sandbox Guard'}</span>
+              </button>
+            </div>
           </div>
 
-          <EmbedPlayer media={activeMedia} onClose={onClose} />
+          <EmbedPlayer media={activeMedia} onClose={onClose} compatMode={compatMode} />
         </div>
       ) : (
         <CustomPlayer media={activeMedia} onClose={onClose} />

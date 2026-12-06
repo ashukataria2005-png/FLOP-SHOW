@@ -11,8 +11,13 @@ import {
 import { loadFromStorage, saveToStorage } from '../utils/storage';
 import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
+import { enterLandscapeFullscreen, exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
 import { api, tokenStorage, API_BASE_URL } from '../services/api';
-import { resolveMediaUrl } from '../utils/mediaUrl';
+import {
+  resolveMediaUrl,
+  buildFallbackEmbedServers,
+  PlayerServerOption,
+} from '../utils/mediaUrl';
 import { DEMO_CATALOG } from '../data/catalog';
 
 function isDemoStreamUrl(url?: string | null): boolean {
@@ -1071,8 +1076,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Real Media Player controls
+  // Real Media Player controls (3-Priority Hybrid Streaming Engine)
   const startPlaying = async (content: ContentItem, episode?: Episode, skipOwnershipCheck?: boolean) => {
+    // Immediately request fullscreen + landscape lock inside the user-gesture call stack
+    enterLandscapeFullscreen();
     setActivePlayerContent(content);
 
     let ep = episode;
@@ -1083,6 +1090,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let activeMaxResolution: '720p' | '1080p' | undefined = undefined;
     let activeDownloadAllowed: boolean | undefined = undefined;
     let activeSubtitles: Array<{ id?: string; label: string; language: string; url: string; format?: string }> | undefined = undefined;
+    let resolvedTmdbId: string | undefined = content.tmdbId || content.tmdb_id;
+    let activeFormat: 'hls' | 'mp4' | 'embed' | 'dash' | undefined = undefined;
+    let extractedServers: PlayerServerOption[] = [];
+    let preferredServerId: 'direct' | 'server1' | 'server2' = 'direct';
 
     if (content.type === 'series') {
       // If no specific episode was provided, try to find from progress or first season episode
@@ -1092,6 +1103,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const full = await api.content.getDetails(content.id);
             if (full?.seasons && full.seasons.length > 0) {
               content = full;
+              resolvedTmdbId = full.tmdbId || full.tmdb_id || resolvedTmdbId;
               setActivePlayerContent(full);
             }
           } catch {
@@ -1099,14 +1111,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
 
-        // Select the episode from progress: prioritize the latest in-progress episode
         const seriesProgress = watchProgress.filter(p => p.contentId === content.id && p.episodeId);
         const activeEpProgress = seriesProgress.find(p => !p.completed && (p.percent || 0) < 90) || seriesProgress[0];
         if (activeEpProgress?.episodeId && content.seasons) {
           ep = content.seasons.flatMap(s => s.episodes).find(e => e.id === activeEpProgress.episodeId);
         }
         if (!ep && content.seasons && content.seasons.length > 0) {
-          // Sort episodes ascending by episodeNumber so Ep 1 is always chosen first
           for (const s of content.seasons) {
             if (s.episodes && s.episodes.length > 0) {
               const sorted = [...s.episodes].sort(
@@ -1120,6 +1130,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       if (!ep) {
+        exitLandscapeFullscreen();
         showToast(`No episodes are currently available for "${content.title}".`, 'info');
         return;
       }
@@ -1129,7 +1140,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       subtitle = `S${ep.seasonNumber} E${ep.episodeNumber}: ${cleanEpTitle || ep.title}`;
       episodeId = ep.id;
 
-      // Attempt to resolve real episode media from backend database
+      // Priority 1: Admin-configured episode media
       try {
         const mediaRes = await api.media.getEpisodeMedia(ep.id, 'MAIN');
         if (mediaRes?.url && mediaRes.url.trim() !== '') {
@@ -1149,12 +1160,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       } catch (err: any) {
         if (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403))) {
+          exitLandscapeFullscreen();
           showToast('Subscribe or get a Watch Pass to watch this title', 'info');
           openPlanSelector(content);
           return;
         }
         if (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
           if (!skipOwnershipCheck && !isOwned(content.id) && !content.isFree) {
+            exitLandscapeFullscreen();
             showToast('Subscribe or get a Watch Pass to watch this title', 'info');
             openPlanSelector(content);
             return;
@@ -1165,7 +1178,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      // Safeguard: Ensure episode media never uses series trailer or demo streams
       if (content.trailerUrl && sourceUrl === content.trailerUrl) {
         sourceUrl = '';
       }
@@ -1173,29 +1185,86 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
+      // Priority 2: Built-in Backend HLS Stream Extractor (/api/stream/tv/:tmdbId/:season/:episode)
+      if (!sourceUrl || sourceUrl.trim() === '') {
+        try {
+          const extractTarget = resolvedTmdbId || content.id;
+          const extractRes = await api.stream.extractTv(
+            extractTarget,
+            ep.seasonNumber || 1,
+            ep.episodeNumber || 1
+          );
+          if (extractRes?.tmdbId) {
+            resolvedTmdbId = extractRes.tmdbId;
+          }
+          if (Array.isArray(extractRes?.servers) && extractRes.servers.length > 0) {
+            extractedServers = extractRes.servers.map(s => ({
+              id: s.id,
+              label: s.name,
+              provider: s.provider,
+              url: s.embedUrl,
+              mode: 'embed' as const,
+              format: 'embed' as const,
+            }));
+          }
+          if (extractRes?.success && extractRes.streamUrl) {
+            sourceUrl = extractRes.streamUrl;
+            activeFormat = 'hls';
+            preferredServerId = 'direct';
+            if (extractRes.subtitles && extractRes.subtitles.length > 0) {
+              activeSubtitles = extractRes.subtitles;
+            }
+          }
+        } catch (err: any) {
+          if (err?.code === 'SUBSCRIPTION_REQUIRED' || err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
+            exitLandscapeFullscreen();
+            showToast('Subscribe or get a Watch Pass to watch this title', 'info');
+            openPlanSelector(content);
+            return;
+          }
+        }
+      }
+
+      // Legacy CinePro adapter fallback if still no URL
       if (!sourceUrl || sourceUrl.trim() === '') {
         try {
           const streamRes = await api.streaming.getEpisodeStream(content.id, ep.id);
           if (streamRes?.source?.streamUrl && !isDemoStreamUrl(streamRes.source.streamUrl)) {
             sourceUrl = streamRes.source.streamUrl;
+            activeFormat = streamRes.source.format;
             if (streamRes.source.subtitles) {
               activeSubtitles = streamRes.source.subtitles;
             }
           }
         } catch {
-          // Keep empty
+          // Proceed to Priority 3 embed servers
         }
       }
 
+      // Priority 3: Instant Embed Fallback (VidFast Server 1 / VidSrc Server 2)
+      const fallbackServers =
+        extractedServers.length > 0
+          ? extractedServers
+          : buildFallbackEmbedServers(resolvedTmdbId, 'series', ep.seasonNumber || 1, ep.episodeNumber || 1);
+
+      if ((!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) && fallbackServers.length > 0) {
+        sourceUrl = fallbackServers[0].url;
+        activeFormat = 'embed';
+        preferredServerId = 'server1';
+      }
+
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
+        exitLandscapeFullscreen();
         showToast(`No playable video is currently configured for Episode ${ep.episodeNumber}: "${ep.title}".`, 'info');
         return;
       }
+
+      extractedServers = fallbackServers;
     } else {
       setActiveEpisode(null);
       activeVcdnStatus = (content as any)?.vcdnStatus;
 
-      // Attempt to resolve real movie media from backend database
+      // Priority 1: Admin-configured movie media
       try {
         const mediaRes = await api.media.getContentMedia(content.id, 'MAIN');
         if (mediaRes?.url && mediaRes.url.trim() !== '') {
@@ -1215,12 +1284,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       } catch (err: any) {
         if (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403))) {
+          exitLandscapeFullscreen();
           showToast('Subscribe or get a Watch Pass to watch this title', 'info');
           openPlanSelector(content);
           return;
         }
         if (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
           if (!skipOwnershipCheck && !isOwned(content.id) && !content.isFree) {
+            exitLandscapeFullscreen();
             showToast('Subscribe or get a Watch Pass to watch this title', 'info');
             openPlanSelector(content);
             return;
@@ -1231,7 +1302,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      // Safeguard: Trailer video must remain completely separate from MAIN movie video
       if (content.trailerUrl && sourceUrl === content.trailerUrl) {
         sourceUrl = '';
       }
@@ -1239,24 +1309,77 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
+      // Priority 2: Built-in Backend HLS Stream Extractor (/api/stream/movie/:tmdbId)
+      if (!sourceUrl || sourceUrl.trim() === '') {
+        try {
+          const extractTarget = resolvedTmdbId || content.id;
+          const extractRes = await api.stream.extractMovie(extractTarget);
+          if (extractRes?.tmdbId) {
+            resolvedTmdbId = extractRes.tmdbId;
+          }
+          if (Array.isArray(extractRes?.servers) && extractRes.servers.length > 0) {
+            extractedServers = extractRes.servers.map(s => ({
+              id: s.id,
+              label: s.name,
+              provider: s.provider,
+              url: s.embedUrl,
+              mode: 'embed' as const,
+              format: 'embed' as const,
+            }));
+          }
+          if (extractRes?.success && extractRes.streamUrl) {
+            sourceUrl = extractRes.streamUrl;
+            activeFormat = 'hls';
+            preferredServerId = 'direct';
+            if (extractRes.subtitles && extractRes.subtitles.length > 0) {
+              activeSubtitles = extractRes.subtitles;
+            }
+          }
+        } catch (err: any) {
+          if (err?.code === 'SUBSCRIPTION_REQUIRED' || err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
+            exitLandscapeFullscreen();
+            showToast('Subscribe or get a Watch Pass to watch this title', 'info');
+            openPlanSelector(content);
+            return;
+          }
+        }
+      }
+
+      // Legacy CinePro adapter fallback if still no URL
       if (!sourceUrl || sourceUrl.trim() === '') {
         try {
           const streamRes = await api.streaming.getMovieStream(content.id);
           if (streamRes?.source?.streamUrl && !isDemoStreamUrl(streamRes.source.streamUrl)) {
             sourceUrl = streamRes.source.streamUrl;
+            activeFormat = streamRes.source.format;
             if (streamRes.source.subtitles) {
               activeSubtitles = streamRes.source.subtitles;
             }
           }
         } catch {
-          // Keep empty
+          // Proceed to Priority 3 embed servers
         }
       }
 
+      // Priority 3: Instant Embed Fallback (VidFast Server 1 / VidSrc Server 2)
+      const fallbackServers =
+        extractedServers.length > 0
+          ? extractedServers
+          : buildFallbackEmbedServers(resolvedTmdbId, 'movie');
+
+      if ((!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) && fallbackServers.length > 0) {
+        sourceUrl = fallbackServers[0].url;
+        activeFormat = 'embed';
+        preferredServerId = 'server1';
+      }
+
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
+        exitLandscapeFullscreen();
         showToast(`No playable video is currently configured for "${content.title}".`, 'info');
         return;
       }
+
+      extractedServers = fallbackServers;
     }
 
     const resolvedUrl = resolveMediaUrl(sourceUrl, API_BASE_URL);
@@ -1277,11 +1400,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       vcdnStatus: activeVcdnStatus || (content as any)?.vcdnStatus,
       maxResolution: activeMaxResolution,
       downloadAllowed: activeDownloadAllowed,
+      format: activeFormat,
+      tmdbId: resolvedTmdbId,
+      seasonNumber: ep?.seasonNumber,
+      episodeNumber: ep?.episodeNumber,
+      servers: extractedServers.length > 0 ? extractedServers : undefined,
+      activeServerId: preferredServerId,
       subtitles: activeSubtitles
     });
   };
 
   const playTrailer = async (content: ContentItem) => {
+    enterLandscapeFullscreen();
     let trailerUrl = content.trailerUrl || '';
 
     try {
@@ -1292,6 +1422,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (!trailerUrl || trailerUrl.trim() === '') {
+      exitLandscapeFullscreen();
       showToast(`Trailer is not currently available for "${content.title}".`, 'info');
       return;
     }
@@ -1306,10 +1437,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const playMedia = (source: MediaPlayerSource) => {
+    enterLandscapeFullscreen();
     setActiveMediaSource(source);
   };
 
   const closePlayer = () => {
+    exitLandscapeFullscreen();
     setActivePlayerContent(null);
     setActiveEpisode(null);
     setActiveMediaSource(null);

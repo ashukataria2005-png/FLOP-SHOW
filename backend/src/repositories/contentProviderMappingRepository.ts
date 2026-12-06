@@ -12,7 +12,7 @@ export interface ContentProviderMapping {
 }
 
 // Canonical default mappings for standard FLOPSHOW catalog titles (using verified TMDB IDs)
-const CANONICAL_CATALOG_MAPPINGS: Record<string, { externalId: string; mediaType: 'movie' | 'tv' }> = {
+export const CANONICAL_CATALOG_MAPPINGS: Record<string, { externalId: string; mediaType: 'movie' | 'tv' }> = {
   // Movies
   'the-dark-knight-2008': { externalId: '155', mediaType: 'movie' },
   'the-dark-knight': { externalId: '155', mediaType: 'movie' },

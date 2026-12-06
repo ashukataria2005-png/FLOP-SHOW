@@ -51,6 +51,8 @@ export interface ContentItem {
   cast?: string[]; // e.g. ["Actor 1", "Actor 2"]
   trailerUrl?: string;
   videoUrl?: string; // sample video for movie
+  tmdbId?: string;
+  tmdb_id?: string;
   trendingPosition?: number; // 1 = Trending #1
   displayPriority?: number;
   seasons?: Season[]; // present if series

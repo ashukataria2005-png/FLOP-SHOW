@@ -1,4 +1,5 @@
 import { getAdapter } from '../db/adapter.js';
+import { CANONICAL_CATALOG_MAPPINGS } from './contentProviderMappingRepository.js';
 
 export interface ContentRecord {
   id: string;
@@ -37,6 +38,7 @@ export interface ContentRecord {
   vcdn_embed_url?: string | null;
   vcdn_thumbnail_url?: string | null;
   media_provider?: string | null;
+  tmdb_id?: string | null;
   genres?: string[]; // array of genre names
 }
 
@@ -248,11 +250,40 @@ export const contentRepository = {
       genresByContentId.get(gr.content_id)!.push(gr.name);
     }
 
+    // Batch fetch TMDB external IDs from content_provider_mappings
+    const tmdbByContentId = new Map<string, string>();
+    try {
+      const { rows: cpmRows } = await db.query(
+        `SELECT content_id, external_id
+         FROM content_provider_mappings
+         WHERE content_id IN (${placeholders}) AND provider IN ('CINEPRO', 'TMDB');`,
+        contentIds
+      );
+      for (const cpm of cpmRows as { content_id: string; external_id: string }[]) {
+        if (cpm.external_id && !tmdbByContentId.has(cpm.content_id)) {
+          tmdbByContentId.set(cpm.content_id, cpm.external_id);
+        }
+      }
+    } catch {
+      // Table may not exist yet during early migrations
+    }
+
     const defaultPrices = await getDefaultPrices();
-    return records.map(r => resolveContentPricing({
-      ...r,
-      genres: genresByContentId.get(r.id) || []
-    }, defaultPrices));
+    return records.map(r => {
+      const slugKey = (r.slug || '').toLowerCase();
+      const idKey = (r.id || '').toLowerCase();
+      const tmdbId =
+        tmdbByContentId.get(r.id) ||
+        CANONICAL_CATALOG_MAPPINGS[slugKey]?.externalId ||
+        CANONICAL_CATALOG_MAPPINGS[idKey]?.externalId ||
+        null;
+
+      return resolveContentPricing({
+        ...r,
+        tmdb_id: tmdbId,
+        genres: genresByContentId.get(r.id) || []
+      }, defaultPrices);
+    });
   },
 
   async findByIdOrSlug(idOrSlug: string): Promise<ContentRecord | null> {
@@ -266,9 +297,29 @@ export const contentRepository = {
     );
     if (!rows[0]) return null;
     const row = rows[0] as ContentRecord;
+    let tmdbId: string | null = null;
+    try {
+      const { rows: cpmRows } = await db.query(
+        `SELECT external_id FROM content_provider_mappings WHERE content_id = ? AND provider IN ('CINEPRO', 'TMDB') LIMIT 1;`,
+        [row.id]
+      );
+      if (cpmRows && cpmRows.length > 0 && cpmRows[0].external_id) {
+        tmdbId = String(cpmRows[0].external_id);
+      }
+    } catch {
+      // Ignore if table unavailable
+    }
+    if (!tmdbId) {
+      tmdbId =
+        CANONICAL_CATALOG_MAPPINGS[(row.slug || '').toLowerCase()]?.externalId ||
+        CANONICAL_CATALOG_MAPPINGS[(row.id || '').toLowerCase()]?.externalId ||
+        null;
+    }
+
     const defaultPrices = await getDefaultPrices();
     return resolveContentPricing({
       ...row,
+      tmdb_id: tmdbId,
       genres: await contentRepository.getGenresForContent(row.id),
     }, defaultPrices);
   },

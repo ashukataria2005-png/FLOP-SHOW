@@ -1,10 +1,22 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
 import { formatSeconds } from '../../utils/formatters';
-import { parseYouTubeUrl, parseEmbedUrl } from '../../utils/mediaUrl';
+import {
+  parseYouTubeUrl,
+  parseEmbedUrl,
+  isHlsStreamUrl,
+  buildFallbackEmbedServers,
+  PlayerServerOption,
+} from '../../utils/mediaUrl';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { AdPreroll, AdConfig } from './AdPreroll';
+import { ServerSwitcherBar } from './core/ServerSwitcherBar';
+import {
+  usePopupBlocker,
+  enterLandscapeFullscreen,
+  exitLandscapeFullscreen,
+} from './hooks/usePopupBlocker';
 import {
   Play,
   Pause,
@@ -39,6 +51,11 @@ export interface MediaPlayerSource {
   downloadAllowed?: boolean;
   mimeType?: string;
   format?: 'hls' | 'mp4' | 'embed' | 'dash';
+  tmdbId?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  servers?: PlayerServerOption[];
+  activeServerId?: 'direct' | 'server1' | 'server2';
   subtitles?: Array<{
     id?: string;
     label: string;
@@ -86,6 +103,67 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [compatMode, setCompatMode] = useState(false);
+  const [activeSubtitleIndex, setActiveSubtitleIndex] = useState<number>(0);
+
+  // Parent-window popup & click-hijack blocker guard
+  usePopupBlocker(true);
+
+  // Multi-Server Switcher Options (Direct + Server 1 VidFast + Server 2 VidSrc)
+  const serverOptions = useMemo<PlayerServerOption[]>(() => {
+    if (!source) return [];
+    const list: PlayerServerOption[] = [];
+    const fallbackServers =
+      source.servers && source.servers.length > 0
+        ? source.servers
+        : buildFallbackEmbedServers(
+            source.tmdbId,
+            source.episodeId ? 'series' : 'movie',
+            source.seasonNumber,
+            source.episodeNumber
+          );
+
+    const primaryUrl = (source.url || '').trim();
+    const isPrimaryAlreadyFallback = fallbackServers.some(s => s.url === primaryUrl);
+
+    if (primaryUrl && !isPrimaryAlreadyFallback) {
+      const primaryYt = parseYouTubeUrl(primaryUrl);
+      const primaryEmbed = parseEmbedUrl(primaryUrl);
+      list.push({
+        id: 'direct',
+        label: 'Direct',
+        provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
+        url: primaryUrl,
+        mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
+        format: source.format,
+      });
+    }
+
+    for (const srv of fallbackServers) {
+      if (!list.some(item => item.id === srv.id || item.url === srv.url)) {
+        list.push(srv);
+      }
+    }
+
+    return list;
+  }, [source]);
+
+  const [activeServerId, setActiveServerId] = useState<'direct' | 'server1' | 'server2'>(
+    () => source?.activeServerId || serverOptions[0]?.id || 'direct'
+  );
+
+  // Reset active server when source identity changes
+  useEffect(() => {
+    setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
+    setCompatMode(false);
+  }, [source?.url, source?.contentId, source?.episodeId]);
+
+  const activeServer = useMemo(
+    () => serverOptions.find(s => s.id === activeServerId) || serverOptions[0],
+    [serverOptions, activeServerId]
+  );
+
+  const activeUrl = activeServer?.url || source?.url || '';
 
   // Derived loading state for backwards compatibility
   const isLoading = isInitialLoading || isBuffering;
@@ -128,11 +206,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     !!(source && source.mediaType === 'MAIN')
   );
 
-  // Determine if source is YouTube or External Embed (e.g. Streamtape, Third-Party Iframe)
-  const youtubeInfo = parseYouTubeUrl(source?.url || '');
+  // Determine if source is YouTube or External Embed (Universal URL Classification)
+  const youtubeInfo = parseYouTubeUrl(activeUrl);
   const isYouTube = youtubeInfo.isYouTube;
-  const embedInfo = parseEmbedUrl(source?.url || '');
-  const isEmbed = embedInfo.isEmbed;
+  const embedInfo = parseEmbedUrl(activeUrl);
+  const isEmbed = !isYouTube && embedInfo.isEmbed;
 
   // Track mobile viewport (< 768px)
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -154,48 +232,16 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   // Component mount hote hi container fullscreen trigger ho.
   // Mobile screen orientation turant landscape me auto-lock ho jaye:
   // window.screen.orientation.lock('landscape').catch(() => {})
-  // Notch-to-notch horizontal video full-width chalega.
   // Close hote hi ya '✕' dabane par portrait me restore ho jaye.
   useEffect(() => {
     let unmounted = false;
-    const launchAutoLandscape = async () => {
-      try {
-        const elem = containerRef.current || document.documentElement;
-        if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
-          if (elem.requestFullscreen) {
-            await elem.requestFullscreen({ navigationUI: 'hide' } as any).catch(() => {});
-          } else if ((elem as any).webkitRequestFullscreen) {
-            await (elem as any).webkitRequestFullscreen();
-          }
-        }
-        if (!unmounted) setIsFullscreen(true);
-      } catch (_) {}
-
-      try {
-        if (window.screen?.orientation && 'lock' in window.screen.orientation) {
-          await (window.screen.orientation as any).lock('landscape').catch(() => {});
-        }
-      } catch (_) {}
-    };
-
-    launchAutoLandscape();
+    enterLandscapeFullscreen(containerRef.current).then((entered) => {
+      if (!unmounted && entered) setIsFullscreen(true);
+    });
 
     return () => {
       unmounted = true;
-      try {
-        if (window.screen?.orientation && 'unlock' in window.screen.orientation) {
-          window.screen.orientation.unlock();
-        }
-      } catch (_) {}
-      try {
-        if (document.fullscreenElement || (document as any).webkitFullscreenElement) {
-          if (document.exitFullscreen) {
-            document.exitFullscreen().catch(() => {});
-          } else if ((document as any).webkitExitFullscreen) {
-            (document as any).webkitExitFullscreen();
-          }
-        }
-      } catch (_) {}
+      exitLandscapeFullscreen();
     };
   }, []);
 
@@ -297,24 +343,28 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     hasSeekedRef.current = false;
   }, [source?.url, source?.contentId, source?.episodeId]);
 
-  // Reset player state whenever the source URL changes
+  // Reset player state whenever the active URL changes
   useEffect(() => {
-    if (!source?.url) return;
+    if (!activeUrl) return;
     setErrorMessage(null);
     setIsInitialLoading(!isYouTube && !isEmbed);
     setIsBuffering(false);
-    setCurrentTime(source.initialTimeSeconds || 0);
+    setCurrentTime(source?.initialTimeSeconds || 0);
     setDuration(0);
     setIsPlaying(false);
-  }, [source?.url, isYouTube, isEmbed]);
+  }, [activeUrl, isYouTube, isEmbed]);
 
   // YouTube & External Embed safety: clear loading state as soon as iframe is mounted
   useEffect(() => {
     if (isYouTube || isEmbed) {
       setIsInitialLoading(false);
       setIsBuffering(false);
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
     }
-  }, [isYouTube, isEmbed, source?.url]);
+  }, [isYouTube, isEmbed, activeUrl]);
 
   const seekToInitialTime = useCallback((vid: HTMLVideoElement) => {
     const target = sourceRef.current?.initialTimeSeconds;
@@ -454,17 +504,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
   // Initialize video stream: Adaptive HLS via hls.js or native HTML5 video
   useEffect(() => {
-    if (!source?.url || isYouTube || isEmbed || adChecking || (!adFinished && adConfig?.enabled)) return;
+    if (!activeUrl || isYouTube || isEmbed || adChecking || (!adFinished && adConfig?.enabled)) return;
 
     const video = videoRef.current;
     if (!video) return;
 
-    const isHls = source.url.includes('.m3u8') ||
-                  source.url.includes('m3u8') ||
-                  source.url.includes('stream.vcdn.me') ||
-                  source.url.includes('/master.m3u8') ||
-                  Boolean(source.mimeType && (source.mimeType.includes('mpegurl') || source.mimeType.includes('m3u8'))) ||
-                  source.format === 'hls';
+    const isHls = isHlsStreamUrl(activeUrl, source?.mimeType, activeServer?.format || source?.format);
 
     // Clean up any existing Hls instance
     if (hlsRef.current) {
@@ -480,12 +525,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       });
 
       hlsRef.current = hls;
-      hls.loadSource(source.url);
+      hls.loadSource(activeUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Enforce 720p resolution cap for 24H & 3D Watch Passes
-        if (source.maxResolution === '720p' && data.levels && data.levels.length > 0) {
+        if (source?.maxResolution === '720p' && data.levels && data.levels.length > 0) {
           let maxCapIndex = -1;
           data.levels.forEach((lvl, idx) => {
             if (lvl.height && lvl.height <= 720) {
@@ -529,7 +574,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               setIsInitialLoading(false);
               setIsBuffering(false);
               setIsPlaying(false);
-              setErrorMessage('Adaptive HLS stream failed to load. The video may still be transcoding or unavailable.');
+              // Auto-fallback to Server 1 if this was an auto-extracted HLS stream
+              if (activeServerId === 'direct' && serverOptions.some(s => s.id === 'server1')) {
+                setActiveServerId('server1');
+                return;
+              }
+              setErrorMessage('Adaptive HLS stream failed to load. You can retry or switch to Server 1 / Server 2.');
               break;
           }
         }
@@ -543,12 +593,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       };
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
       // Safari native HLS support
-      video.src = source.url;
+      video.src = activeUrl;
     } else {
       // Standard MP4 / WebM / direct URL video file
-      video.src = source.url;
+      video.src = activeUrl;
     }
-  }, [source?.url, isYouTube, adChecking, adFinished, adConfig?.enabled, source?.initialTimeSeconds]);
+  }, [activeUrl, isYouTube, isEmbed, adChecking, adFinished, adConfig?.enabled, source?.initialTimeSeconds]);
 
   // Cleanup HLS instance on component unmount
   useEffect(() => {
@@ -632,16 +682,16 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
   const handleRetry = () => {
     setErrorMessage(null);
-    setIsInitialLoading(true);
+    setIsInitialLoading(!isYouTube && !isEmbed);
     setIsBuffering(false);
-    if (hlsRef.current && source?.url) {
-      hlsRef.current.loadSource(source.url);
+    if (hlsRef.current && activeUrl) {
+      hlsRef.current.loadSource(activeUrl);
       hlsRef.current.startLoad();
       if (videoRef.current) {
         videoRef.current.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
       }
     } else if (videoRef.current) {
-      if (source?.url) videoRef.current.src = source.url;
+      if (activeUrl) videoRef.current.src = activeUrl;
       videoRef.current.load();
       videoRef.current
         .play()
@@ -835,7 +885,18 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     if (videoRef.current?.textTracks) {
       const tracks = videoRef.current.textTracks;
       for (let i = 0; i < tracks.length; i++) {
-        tracks[i].mode = nextState ? 'showing' : 'hidden';
+        tracks[i].mode = nextState && i === activeSubtitleIndex ? 'showing' : 'hidden';
+      }
+    }
+  };
+
+  const selectSubtitleTrack = (index: number) => {
+    setActiveSubtitleIndex(index);
+    setSubtitlesEnabled(true);
+    if (videoRef.current?.textTracks) {
+      const tracks = videoRef.current.textTracks;
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].mode = i === index ? 'showing' : 'hidden';
       }
     }
   };
@@ -849,21 +910,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   };
 
   const handleClose = async () => {
-    if (document.fullscreenElement || (document as any).webkitFullscreenElement) {
-      try {
-        if (document.exitFullscreen) {
-          await document.exitFullscreen();
-        } else if ((document as any).webkitExitFullscreen) {
-          await (document as any).webkitExitFullscreen();
-        }
-      } catch {}
-    }
-    if (window.screen?.orientation && 'unlock' in window.screen.orientation) {
-      try {
-        window.screen.orientation.unlock();
-      } catch {}
-    }
-    if (videoRef.current && !isYouTube) {
+    await exitLandscapeFullscreen();
+    if (videoRef.current && !isYouTube && !isEmbed) {
       recordProgress(videoRef.current.currentTime, videoRef.current.duration);
     }
     onClose();
@@ -912,8 +960,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
         >
           <iframe
+            key={youtubeInfo.embedUrl}
             src={youtubeInfo.embedUrl}
             title={source.title}
+            className="w-full h-full border-0"
             onLoad={() => {
               setIsInitialLoading(false);
               setIsBuffering(false);
@@ -925,41 +975,43 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               border: 'none',
               borderRadius: isFullscreen ? '0px' : '8px'
             }}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
+            referrerPolicy="no-referrer"
+            sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
           />
         </div>
       ) : isEmbed ? (
         /* ------------------------------------------------------------------ */
-        /* 2. STREAMTAPE & THIRD-PARTY IFRAME EMBED PLAYER */
+        /* 2. SECURED UNIVERSAL EMBED IFRAME PLAYER (VidFast, VidSrc, etc.)   */
         /* ------------------------------------------------------------------ */
         <div
-          className="aspect-video w-full max-w-full"
           style={{
             position: 'relative',
             width: '100%',
             maxWidth: '100vw',
-            height: isFullscreen ? '100%' : 'auto',
-            maxHeight: isFullscreen ? '100vh' : (isMobile ? '50vh' : '100vh'),
-            aspectRatio: isFullscreen ? undefined : '16 / 9',
+            height: '100%',
+            maxHeight: '100vh',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            overflow: 'hidden'
+            overflow: 'hidden',
+            backgroundColor: '#000000'
           }}
         >
           <iframe
+            key={`${embedInfo.embedUrl}-${compatMode ? 'compat' : 'sandbox'}`}
             src={embedInfo.embedUrl}
             title={source.title}
-            className="w-full h-full border-0 rounded-lg"
+            className="w-full h-full border-0"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
-            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-            referrerPolicy="no-referrer-when-downgrade"
+            referrerPolicy="no-referrer"
+            sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
             style={{
               width: '100%',
               height: '100%',
               border: 0,
-              borderRadius: isFullscreen ? '0px' : '8px'
             }}
           />
         </div>
@@ -1377,6 +1429,29 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             >
               Retry Playback
             </button>
+            {serverOptions
+              .filter(s => s.id !== activeServerId)
+              .map(srv => (
+                <button
+                  key={srv.id}
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setActiveServerId(srv.id);
+                  }}
+                  style={{
+                    padding: '10px 18px',
+                    backgroundColor: '#E50914',
+                    borderRadius: '8px',
+                    color: '#FFFFFF',
+                    fontWeight: 700,
+                    fontSize: '14px',
+                    border: 'none',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Try {srv.label} ({srv.provider})
+                </button>
+              ))}
             <button
               onClick={handleClose}
               style={{
@@ -1397,88 +1472,144 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {/* -------------------------------------------------------------------- */}
-      {/* TOP HEADER BAR */}
+      {/* TOP HEADER BAR (Isolated z-30 wrapper with stopPropagation)          */}
       {/* -------------------------------------------------------------------- */}
       <div
         className="player-controls-top"
+        onClick={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
           right: 0,
-          padding: '20px 24px',
+          padding: isMobile ? '12px 14px' : '18px 24px',
           background: 'linear-gradient(180deg, rgba(0,0,0,0.9) 0%, transparent 100%)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: '10px',
           zIndex: 30,
           opacity: (showControls || isEmbed) ? 1 : 0,
           transition: 'opacity 0.3s ease',
           pointerEvents: (showControls || isEmbed) ? 'auto' : 'none'
         }}
       >
-        <button
-          onClick={handleClose}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            color: '#FFFFFF',
-            fontSize: '14px',
-            fontWeight: 600,
-            padding: '8px 16px',
-            borderRadius: '9999px',
-            backgroundColor: 'rgba(255, 255, 255, 0.12)',
-            backdropFilter: 'blur(8px)',
-            border: 'none',
-            cursor: 'pointer',
-            transition: 'background-color 0.2s'
-          }}
-        >
-          <ArrowLeft size={18} />
-          <span>Back</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flexShrink: 1 }}>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleClose();
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              color: '#FFFFFF',
+              fontSize: isMobile ? '12px' : '14px',
+              fontWeight: 600,
+              padding: isMobile ? '7px 12px' : '8px 16px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(255, 255, 255, 0.12)',
+              backdropFilter: 'blur(8px)',
+              border: 'none',
+              cursor: 'pointer',
+              transition: 'background-color 0.2s',
+              flexShrink: 0
+            }}
+          >
+            <ArrowLeft size={16} />
+            {!isMobile && <span>Back</span>}
+          </button>
 
-        <div style={{ textAlign: 'center', flex: 1, padding: '0 16px' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
-            {source.mediaType === 'TRAILER' ? (
-              <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                Official Trailer
-              </span>
-            ) : source.episodeId ? (
-              <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase' }}>
-                Series Episode
-              </span>
-            ) : (
-              <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase' }}>
-                Movie Premiere
-              </span>
-            )}
+          <div style={{ minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              {source.mediaType === 'TRAILER' ? (
+                <span style={{ fontSize: '10px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  Trailer
+                </span>
+              ) : source.episodeId ? (
+                <span style={{ fontSize: '10px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase' }}>
+                  {episodeMeta.pill || 'Series'}
+                </span>
+              ) : null}
+            </div>
+            <h3
+              style={{
+                fontSize: isMobile ? '13px' : '15px',
+                fontWeight: 700,
+                color: '#FFFFFF',
+                margin: 0,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+            >
+              {source.title}
+            </h3>
           </div>
-          <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
-            {source.title}
-          </h3>
-          {source.subtitle && (
-            <p style={{ fontSize: '13px', color: 'var(--text-secondary, #9CA3AF)', margin: '2px 0 0' }}>
-              {source.subtitle}
-            </p>
-          )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '44px', justifyContent: 'flex-end' }}>
+        {/* Center/Right: Floating Server Switcher Pill (Direct / Server 1 / Server 2) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          {source.mediaType !== 'TRAILER' && (serverOptions.length > 0 || isEmbed) && (
+            <ServerSwitcherBar
+              servers={serverOptions}
+              activeServerId={activeServerId}
+              onSelectServer={(srv) => {
+                setErrorMessage(null);
+                setActiveServerId(srv.id);
+              }}
+              isEmbed={isEmbed}
+              compatMode={compatMode}
+              onToggleCompatMode={() => setCompatMode(prev => !prev)}
+              compact={isMobile}
+            />
+          )}
+
+          {/* Native Wrapper Fullscreen Toggle (isolated from iframe ad scripts) */}
+          {isEmbed && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleFullscreen();
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#FFFFFF',
+                width: isMobile ? '36px' : '40px',
+                height: isMobile ? '36px' : '40px',
+                borderRadius: '50%',
+                backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                backdropFilter: 'blur(8px)',
+                border: '1px solid rgba(255, 255, 255, 0.15)',
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            >
+              {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+            </button>
+          )}
+
           <button
-            onClick={handleClose}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleClose();
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: '#FFFFFF',
-              width: '42px',
-              height: '42px',
+              width: isMobile ? '36px' : '42px',
+              height: isMobile ? '36px' : '42px',
               borderRadius: '50%',
-              backgroundColor: 'rgba(255, 255, 255, 0.12)',
+              backgroundColor: 'rgba(255, 255, 255, 0.14)',
               backdropFilter: 'blur(8px)',
-              border: 'none',
+              border: '1px solid rgba(255, 255, 255, 0.15)',
               cursor: 'pointer',
               transition: 'all 0.2s ease',
               flexShrink: 0
@@ -1486,7 +1617,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             aria-label="Close Player"
             title="Close"
           >
-            <X size={22} strokeWidth={2.4} />
+            <X size={20} strokeWidth={2.4} />
           </button>
         </div>
       </div>
@@ -1815,12 +1946,44 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                   </div>
                   <div>
                     <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '4px' }}>Subtitles</div>
-                    <div
-                      onClick={toggleSubtitles}
-                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.08)', cursor: 'pointer' }}
-                    >
-                      <span>{subtitlesEnabled ? 'English [CC]' : 'Off'}</span>
-                      {subtitlesEnabled && <Check size={14} color="#E50914" />}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '140px', overflowY: 'auto' }}>
+                      <div
+                        onClick={() => {
+                          setSubtitlesEnabled(false);
+                          if (videoRef.current?.textTracks) {
+                            for (let i = 0; i < videoRef.current.textTracks.length; i++) {
+                              videoRef.current.textTracks[i].mode = 'hidden';
+                            }
+                          }
+                        }}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: !subtitlesEnabled ? 'rgba(229, 9, 20, 0.2)' : 'rgba(255,255,255,0.06)', cursor: 'pointer' }}
+                      >
+                        <span>Off</span>
+                        {!subtitlesEnabled && <Check size={14} color="#E50914" />}
+                      </div>
+                      {source.subtitles && source.subtitles.length > 0 ? (
+                        source.subtitles.map((sub, idx) => {
+                          const isSelected = subtitlesEnabled && activeSubtitleIndex === idx;
+                          return (
+                            <div
+                              key={sub.id || idx}
+                              onClick={() => selectSubtitleTrack(idx)}
+                              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: isSelected ? 'rgba(229, 9, 20, 0.2)' : 'rgba(255,255,255,0.06)', cursor: 'pointer' }}
+                            >
+                              <span>{sub.label || sub.language || `Track ${idx + 1}`}</span>
+                              {isSelected && <Check size={14} color="#E50914" />}
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div
+                          onClick={toggleSubtitles}
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: '6px', backgroundColor: subtitlesEnabled ? 'rgba(229, 9, 20, 0.2)' : 'rgba(255,255,255,0.06)', cursor: 'pointer' }}
+                        >
+                          <span>English [CC]</span>
+                          {subtitlesEnabled && <Check size={14} color="#E50914" />}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1906,6 +2069,26 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                         Fit Ratio
                       </button>
                     </div>
+                  </div>
+                  <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '6px' }}>Embed Sandbox Guard</div>
+                    <button
+                      onClick={() => setCompatMode(prev => !prev)}
+                      style={{
+                        width: '100%',
+                        padding: '7px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid rgba(255,255,255,0.14)',
+                        backgroundColor: compatMode ? 'rgba(245, 158, 11, 0.2)' : 'rgba(16, 185, 129, 0.18)',
+                        color: compatMode ? '#FBBF24' : '#34D399',
+                        fontWeight: 700,
+                        fontSize: '11px',
+                        cursor: 'pointer',
+                        textAlign: 'left'
+                      }}
+                    >
+                      {compatMode ? 'Compat Mode (Un-sandboxed): ON' : 'Compat Mode (Un-sandboxed): OFF'}
+                    </button>
                   </div>
                 </div>
               )}

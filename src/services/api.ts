@@ -273,6 +273,8 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     cast,
     trailerUrl: item.trailer_url || item.trailerUrl ? resolveMediaUrl(item.trailer_url || item.trailerUrl, API_BASE_URL) : undefined,
     videoUrl: item.video_url || item.videoUrl ? resolveMediaUrl(item.video_url || item.videoUrl, API_BASE_URL) : undefined,
+    tmdbId: item.tmdb_id || item.tmdbId || undefined,
+    tmdb_id: item.tmdb_id || item.tmdbId || undefined,
     trendingPosition: item.trending_position !== null && item.trending_position !== undefined ? Number(item.trending_position) : (item.trendingPosition !== undefined ? Number(item.trendingPosition) : undefined),
     displayPriority: item.display_priority !== null && item.display_priority !== undefined ? Number(item.display_priority) : (item.displayPriority !== undefined ? Number(item.displayPriority) : undefined),
     seasons: seasons.length > 0 ? seasons : undefined,
@@ -828,6 +830,81 @@ export const api = {
         supportedFormats: string[];
         timestamp: string;
       }>('/streaming/status');
+    }
+  },
+
+  // --------------------------------------------------------------------------
+  // HYBRID HLS STREAM EXTRACTOR (/api/stream/*)
+  // --------------------------------------------------------------------------
+  stream: {
+    async extractMovie(tmdbOrContentId: string) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await request<{
+          success: boolean;
+          fallback: boolean;
+          tmdbId: string | null;
+          mediaType: 'movie' | 'tv';
+          streamUrl?: string;
+          format?: 'hls' | 'mp4';
+          quality?: string;
+          providerName?: string;
+          subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
+          servers: Array<{ id: 'server1' | 'server2'; name: string; provider: string; embedUrl: string }>;
+          reason?: string;
+        }>(`/stream/movie/${encodeURIComponent(tmdbOrContentId)}`, {
+          signal: controller.signal
+        });
+        if (res.streamUrl) {
+          res.streamUrl = resolveMediaUrl(res.streamUrl, API_BASE_URL);
+        }
+        if (Array.isArray(res.subtitles)) {
+          res.subtitles = res.subtitles.map(s => ({
+            ...s,
+            url: resolveMediaUrl(s.url, API_BASE_URL)
+          }));
+        }
+        return res;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async extractTv(tmdbOrContentId: string, season: number, episode: number) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await request<{
+          success: boolean;
+          fallback: boolean;
+          tmdbId: string | null;
+          mediaType: 'movie' | 'tv';
+          season?: number;
+          episode?: number;
+          streamUrl?: string;
+          format?: 'hls' | 'mp4';
+          quality?: string;
+          providerName?: string;
+          subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
+          servers: Array<{ id: 'server1' | 'server2'; name: string; provider: string; embedUrl: string }>;
+          reason?: string;
+        }>(`/stream/tv/${encodeURIComponent(tmdbOrContentId)}/${season}/${episode}`, {
+          signal: controller.signal
+        });
+        if (res.streamUrl) {
+          res.streamUrl = resolveMediaUrl(res.streamUrl, API_BASE_URL);
+        }
+        if (Array.isArray(res.subtitles)) {
+          res.subtitles = res.subtitles.map(s => ({
+            ...s,
+            url: resolveMediaUrl(s.url, API_BASE_URL)
+          }));
+        }
+        return res;
+      } finally {
+        clearTimeout(timer);
+      }
     }
   },
 

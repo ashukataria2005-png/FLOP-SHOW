@@ -110,6 +110,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             overflowX: 'auto',
             padding: '4px 20px 16px',
             scrollSnapType: 'x mandatory',
+            WebkitOverflowScrolling: 'touch',
             scrollbarWidth: 'none',
             msOverflowStyle: 'none'
           }}

@@ -45,6 +45,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
 
   const [details, setDetails] = useState<ContentItem>(item);
   const [downloading, setDownloading] = useState(false);
+  const [launchingPlay, setLaunchingPlay] = useState(false);
   const [passStatus, setPassStatus] = useState<{
     hasActivePass: boolean;
     activePass: any;
@@ -175,19 +176,25 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
   const hasPass = Boolean(passStatus.hasActivePass);
   const canWatch = isFreeItem || owned || hasPass || (monetizationMode === 'SUBSCRIPTION' && hasActiveSubscription);
 
-  const handlePrimaryAction = () => {
+  const handlePrimaryAction = async () => {
+    if (launchingPlay) return;
     if (canWatch) {
-      if (currentItem.type === 'series' && currentItem.seasons?.length) {
-        const firstEp = currentItem.seasons
-          .flatMap(s => s.episodes ?? [])
-          .sort((a, b) => {
-            if ((a.seasonNumber ?? 0) !== (b.seasonNumber ?? 0))
-              return (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0);
-            return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
-          })[0];
-        startPlaying(currentItem, firstEp);
-      } else {
-        startPlaying(currentItem);
+      setLaunchingPlay(true);
+      try {
+        if (currentItem.type === 'series' && currentItem.seasons?.length) {
+          const firstEp = currentItem.seasons
+            .flatMap(s => s.episodes ?? [])
+            .sort((a, b) => {
+              if ((a.seasonNumber ?? 0) !== (b.seasonNumber ?? 0))
+                return (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0);
+              return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
+            })[0];
+          await startPlaying(currentItem, firstEp);
+        } else {
+          await startPlaying(currentItem);
+        }
+      } finally {
+        setLaunchingPlay(false);
       }
     } else {
       showToast('Subscribe or get a Watch Pass to watch this title', 'info');
@@ -195,9 +202,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
     }
   };
 
-  const handlePlayEpisode = (episode: Episode) => {
+  const handlePlayEpisode = async (episode: Episode) => {
+    if (launchingPlay) return;
     if (canWatch) {
-      startPlaying(currentItem, episode);
+      setLaunchingPlay(true);
+      try {
+        await startPlaying(currentItem, episode);
+      } finally {
+        setLaunchingPlay(false);
+      }
     } else {
       showToast('Subscribe or get a Watch Pass to watch this title', 'info');
       openPlanSelector(currentItem);
@@ -486,12 +499,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
           {/* Primary Action Button */}
           <button
             onClick={handlePrimaryAction}
+            disabled={launchingPlay}
             className="btn btn-primary btn-lg"
             style={{ minWidth: '150px' }}
           >
-            <Play size={18} fill="#0E0E12" />
+            {launchingPlay ? (
+              <Loader2 size={18} className="animate-spin" />
+            ) : (
+              <Play size={18} fill="#0E0E12" />
+            )}
             <span>
-              {canWatch
+              {launchingPlay
+                ? 'Loading stream...'
+                : canWatch
                 ? 'Watch now'
                 : 'Subscribe to Watch'}
             </span>
@@ -770,7 +790,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
 
                 {/* Season Pills Selector */}
                 {seasons.length > 1 && (
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <div
+                    className="no-scrollbar scrollbar-none"
+                    style={{
+                      display: 'flex',
+                      gap: '8px',
+                      overflowX: 'auto',
+                      flexWrap: 'nowrap',
+                      WebkitOverflowScrolling: 'touch',
+                      scrollbarWidth: 'none',
+                      msOverflowStyle: 'none',
+                      maxWidth: '100%',
+                    }}
+                  >
                     {seasons.map(s => {
                       const isSelected = selectedSeasonNumber === s.seasonNumber;
                       return (

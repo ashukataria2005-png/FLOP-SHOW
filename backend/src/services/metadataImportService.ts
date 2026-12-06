@@ -1,5 +1,6 @@
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository, ContentRecord } from '../repositories/contentRepository.js';
+import { contentProviderMappingRepository } from '../repositories/contentProviderMappingRepository.js';
 import { config } from '../config/env.js';
 
 export interface SearchCandidate {
@@ -59,6 +60,8 @@ export interface ContentDetailsPreview {
 }
 
 export interface ImportPayload {
+  providerId?: string;
+  tmdbId?: string | number;
   title: string;
   slug?: string;
   type: 'MOVIE' | 'SERIES';
@@ -798,6 +801,20 @@ export const metadataImportService = {
     };
 
     await contentRepository.createContent(record, genreIds);
+
+    // Save TMDB ID mapping if available from import payload
+    const rawTmdb =
+      payload.tmdbId !== undefined && payload.tmdbId !== null
+        ? String(payload.tmdbId).trim()
+        : (payload.providerId && /^tmdb-(\d+)$/i.test(payload.providerId)
+            ? payload.providerId.replace(/^tmdb-/i, '')
+            : (payload.providerId && /^\d+$/.test(payload.providerId) ? payload.providerId : ''));
+
+    if (rawTmdb && /^\d+$/.test(rawTmdb)) {
+      await contentProviderMappingRepository
+        .setMapping(contentId, rawTmdb, type === 'SERIES' ? 'tv' : 'movie', 'CINEPRO')
+        .catch(() => {});
+    }
 
     // If SERIES and seasons/episodes supplied, import seasons and episodes structure
     let seasonsCount = 0;

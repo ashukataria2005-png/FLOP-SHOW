@@ -7,6 +7,8 @@ import {
   Save,
   Loader2,
   Shield,
+  ShieldCheck,
+  ShieldAlert,
   HelpCircle,
   RotateCcw,
   Share2,
@@ -15,9 +17,25 @@ import {
   Facebook,
   Youtube,
   Twitter,
-  Linkedin
+  Linkedin,
+  Server,
+  Plus,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Activity,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react';
 import { getSavedSocials, saveSocials, SocialLinks } from '../../utils/socials';
+import {
+  EmbedServerTemplate,
+  DEFAULT_EMBED_SERVER_TEMPLATES,
+  getSavedEmbedTemplates,
+  saveEmbedTemplates,
+  normalizeEmbedTemplates,
+  interpolateEmbedTemplate
+} from '../../utils/mediaUrl';
 
 interface AdminSettingsPageProps {
   onNavigateTab: (tab: string, param?: string) => void;
@@ -40,6 +58,12 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
   // Social Links State
   const [socials, setSocials] = useState<SocialLinks>(() => getSavedSocials());
 
+  // Dynamic Embed Base URL Templates State
+  const [embedTemplates, setEmbedTemplates] = useState<EmbedServerTemplate[]>(() => getSavedEmbedTemplates());
+  const [testingServerId, setTestingServerId] = useState<string | null>(null);
+  const [probeResults, setProbeResults] = useState<Record<string, { healthy: boolean; status: number; latencyMs: number; reason?: string }>>({});
+  const [savingEmbeds, setSavingEmbeds] = useState(false);
+
   const fetchSettings = async () => {
     try {
       setLoading(true);
@@ -55,6 +79,15 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         if (res.settings.app_theme && (res.settings.app_theme === 'netflix-red' || res.settings.app_theme === 'flopshow-gold')) {
           setTheme(res.settings.app_theme as any);
         }
+        if (res.settings.embed_server_templates) {
+          try {
+            const parsed = JSON.parse(res.settings.embed_server_templates);
+            const normalized = saveEmbedTemplates(normalizeEmbedTemplates(parsed));
+            setEmbedTemplates(normalized);
+          } catch {
+            // Keep existing templates
+          }
+        }
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to load application settings.', 'error');
@@ -67,11 +100,107 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
     fetchSettings();
   }, []);
 
+  const handleMoveTemplate = (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= embedTemplates.length) return;
+    setEmbedTemplates(prev => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      return next.map((tpl, idx) => ({
+        ...tpl,
+        shortLabel: tpl.shortLabel.startsWith('S') ? `S${idx + 1}` : tpl.shortLabel
+      }));
+    });
+  };
+
+  const handleUpdateTemplate = (id: string, patch: Partial<EmbedServerTemplate>) => {
+    setEmbedTemplates(prev => prev.map(tpl => (tpl.id === id ? { ...tpl, ...patch } : tpl)));
+  };
+
+  const handleAddTemplate = () => {
+    const idx = embedTemplates.length + 1;
+    setEmbedTemplates(prev => [
+      ...prev,
+      {
+        id: `server-${Date.now()}`,
+        shortLabel: `S${idx}`,
+        name: `Server ${idx}`,
+        movieTemplate: 'https://vidsrc.pm/embed/movie/{tmdbId}',
+        tvTemplate: 'https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}',
+        sandbox: true,
+        enabled: true,
+      }
+    ]);
+  };
+
+  const handleDeleteTemplate = (id: string) => {
+    if (embedTemplates.length <= 1) {
+      showToast('At least one embed server template must remain.', 'info');
+      return;
+    }
+    setEmbedTemplates(prev => prev.filter(t => t.id !== id));
+  };
+
+  const handleTestLiveTemplate = async (tpl: EmbedServerTemplate) => {
+    const testUrl = interpolateEmbedTemplate(tpl.movieTemplate || tpl.tvTemplate, '155', 1, 1);
+    setTestingServerId(tpl.id);
+    try {
+      const res = await api.stream.probe({
+        candidates: [{ id: tpl.id, url: testUrl }]
+      });
+      const r = res?.results?.[0];
+      if (r) {
+        setProbeResults(prev => ({
+          ...prev,
+          [tpl.id]: {
+            healthy: r.healthy,
+            status: r.status,
+            latencyMs: r.latencyMs,
+            reason: r.reason
+          }
+        }));
+        if (r.healthy) {
+          showToast(`${tpl.name} is ONLINE (${r.latencyMs}ms • HTTP ${r.status})`, 'success');
+        } else {
+          showToast(`${tpl.name} probe failed: ${r.reason || `HTTP ${r.status}`}`, 'error');
+        }
+      }
+    } catch (err: any) {
+      setProbeResults(prev => ({
+        ...prev,
+        [tpl.id]: { healthy: false, status: 0, latencyMs: 0, reason: err?.message || 'Probe error' }
+      }));
+      showToast(`Probe error for ${tpl.name}: ${err?.message || 'timeout'}`, 'error');
+    } finally {
+      setTestingServerId(null);
+    }
+  };
+
+  const handleSaveEmbedServersOnly = async () => {
+    try {
+      setSavingEmbeds(true);
+      const normalized = saveEmbedTemplates(embedTemplates);
+      setEmbedTemplates(normalized);
+      await api.admin.updateSettings({
+        embed_server_templates: JSON.stringify(normalized)
+      });
+      showToast('Embed Base URLs & Auto-Fallback order saved!', 'success');
+    } catch (err: any) {
+      saveEmbedTemplates(embedTemplates);
+      showToast(err?.message ? `Saved locally; DB sync failed: ${err.message}` : 'Saved locally!', 'info');
+    } finally {
+      setSavingEmbeds(false);
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       setSaving(true);
       saveSocials(socials);
+      const normalizedEmbeds = saveEmbedTemplates(embedTemplates);
+      setEmbedTemplates(normalizedEmbeds);
       await api.admin.updateSettings({
         platform_name: platformName.trim(),
         platform_tagline: platformTagline.trim(),
@@ -80,9 +209,10 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         default_resolution: defaultResolution,
         maintenance_mode: String(maintenanceMode),
         allow_guest_browsing: String(allowGuestBrowsing),
-        app_theme: theme
+        app_theme: theme,
+        embed_server_templates: JSON.stringify(normalizedEmbeds)
       });
-      showToast('Application & Community settings saved successfully!', 'success');
+      showToast('Application, Embed Servers & Community settings saved successfully!', 'success');
     } catch (err: any) {
       showToast(err.message || 'Failed to save settings.', 'error');
     } finally {
@@ -340,6 +470,320 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                 style={{ width: '18px', height: '18px', accentColor: 'var(--brand-gold, #F5C518)', cursor: 'pointer' }}
               />
             </label>
+          </div>
+        </div>
+
+        {/* Section 3B: Embed Base URLs & Auto-Fallback Servers */}
+        <div
+          id="embed-base-urls-section"
+          style={{
+            backgroundColor: 'var(--bg-surface, #12121A)',
+            borderRadius: '16px',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            padding: '24px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '10px' }}>
+            <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Server size={20} style={{ color: 'var(--brand-gold, #F5C518)' }} />
+              <span>Embed Base URLs &amp; Auto-Fallback Servers</span>
+            </h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
+                  setProbeResults({});
+                  showToast('Reset to default 5-server auto-embed chain.', 'info');
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#D1D5DB',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset Defaults</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAddTemplate}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(59, 130, 246, 0.15)',
+                  border: '1px solid rgba(59, 130, 246, 0.35)',
+                  color: '#60A5FA',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Plus size={14} />
+                <span>Add Server</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEmbedServersOnly}
+                disabled={savingEmbeds}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(245, 197, 24, 0.16)',
+                  border: '1px solid rgba(245, 197, 24, 0.45)',
+                  color: 'var(--brand-gold, #F5C518)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                {savingEmbeds ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                <span>Save Embed Servers</span>
+              </button>
+            </div>
+          </div>
+
+          <p style={{ fontSize: '13px', color: '#9CA3AF', marginBottom: '18px', lineHeight: 1.5 }}>
+            Configure the priority order of dynamic embed base URLs using <code style={{ color: '#FBBF24' }}>{'{tmdbId}'}</code>, <code style={{ color: '#FBBF24' }}>{'{season}'}</code>, and <code style={{ color: '#FBBF24' }}>{'{episode}'}</code> placeholders. When a title has no direct MP4/M3U8, the backend probes active servers in priority order and selects the first healthy host.
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {embedTemplates.map((tpl, index) => {
+              const probe = probeResults[tpl.id];
+              const isTesting = testingServerId === tpl.id;
+              return (
+                <div
+                  key={tpl.id}
+                  style={{
+                    padding: '14px 16px',
+                    borderRadius: '12px',
+                    backgroundColor: tpl.enabled ? 'rgba(255, 255, 255, 0.03)' : 'rgba(255, 255, 255, 0.01)',
+                    border: tpl.enabled ? '1px solid rgba(255, 255, 255, 0.1)' : '1px dashed rgba(255, 255, 255, 0.08)',
+                    opacity: tpl.enabled ? 1 : 0.6,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px'
+                  }}
+                >
+                  {/* Row Header: Order, Enable, Name, Sandbox Toggle, Test Live, Reorder, Delete */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <input
+                        type="checkbox"
+                        checked={tpl.enabled}
+                        onChange={e => handleUpdateTemplate(tpl.id, { enabled: e.target.checked })}
+                        style={{ width: '16px', height: '16px', accentColor: 'var(--brand-gold, #F5C518)', cursor: 'pointer' }}
+                        title="Enable or disable this server"
+                      />
+                      <span
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          backgroundColor: index === 0 ? 'rgba(229, 9, 20, 0.2)' : 'rgba(255, 255, 255, 0.08)',
+                          border: index === 0 ? '1px solid rgba(229, 9, 20, 0.5)' : '1px solid rgba(255, 255, 255, 0.12)',
+                          color: index === 0 ? '#FCA5A5' : '#FFFFFF',
+                          fontSize: '11px',
+                          fontWeight: 800
+                        }}
+                      >
+                        #{index + 1} ({tpl.shortLabel})
+                      </span>
+                      <input
+                        type="text"
+                        value={tpl.name}
+                        onChange={e => handleUpdateTemplate(tpl.id, { name: e.target.value })}
+                        placeholder="Server Name (e.g. vidsrc.pm)"
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          color: '#FFFFFF',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          width: '160px'
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateTemplate(tpl.id, { sandbox: !tpl.sandbox })}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 10px',
+                          borderRadius: '9999px',
+                          border: tpl.sandbox ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(245, 158, 11, 0.5)',
+                          backgroundColor: tpl.sandbox ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.16)',
+                          color: tpl.sandbox ? '#34D399' : '#FBBF24',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                        title="Toggle strict iframe sandbox vs Compat (un-sandboxed + window.open blocker)"
+                      >
+                        {tpl.sandbox ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}
+                        <span>{tpl.sandbox ? 'Sandbox (Ad-Free)' : 'Compat (Un-sandboxed)'}</span>
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {probe && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            backgroundColor: probe.healthy ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                            color: probe.healthy ? '#34D399' : '#F87171'
+                          }}
+                        >
+                          {probe.healthy ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                          <span>{probe.healthy ? `OK ${probe.latencyMs}ms` : (probe.reason || `HTTP ${probe.status}`)}</span>
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleTestLiveTemplate(tpl)}
+                        disabled={isTesting}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                          border: '1px solid rgba(255, 255, 255, 0.14)',
+                          color: '#FFFFFF',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {isTesting ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}
+                        <span>Test Live</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleMoveTemplate(index, 'up')}
+                        disabled={index === 0}
+                        style={{
+                          padding: '5px 7px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                          color: index === 0 ? '#4B5563' : '#FFFFFF',
+                          cursor: index === 0 ? 'not-allowed' : 'pointer'
+                        }}
+                        title="Move Up"
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleMoveTemplate(index, 'down')}
+                        disabled={index === embedTemplates.length - 1}
+                        style={{
+                          padding: '5px 7px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                          color: index === embedTemplates.length - 1 ? '#4B5563' : '#FFFFFF',
+                          cursor: index === embedTemplates.length - 1 ? 'not-allowed' : 'pointer'
+                        }}
+                        title="Move Down"
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTemplate(tpl.id)}
+                        style={{
+                          padding: '5px 7px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                          color: '#F87171',
+                          cursor: 'pointer'
+                        }}
+                        title="Remove Server"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Movie & TV Base URL Template Inputs */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
+                    <div>
+                      <label style={{ fontSize: '10.5px', fontWeight: 700, color: '#9CA3AF', textTransform: 'uppercase' }}>
+                        Movie Base URL Template
+                      </label>
+                      <input
+                        type="text"
+                        value={tpl.movieTemplate}
+                        onChange={e => handleUpdateTemplate(tpl.id, { movieTemplate: e.target.value })}
+                        placeholder="https://vidsrc.pm/embed/movie/{tmdbId}"
+                        style={{
+                          width: '100%',
+                          marginTop: '4px',
+                          padding: '8px 10px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          color: '#E5E7EB',
+                          fontSize: '12.5px',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '10.5px', fontWeight: 700, color: '#9CA3AF', textTransform: 'uppercase' }}>
+                        TV Series Base URL Template
+                      </label>
+                      <input
+                        type="text"
+                        value={tpl.tvTemplate}
+                        onChange={e => handleUpdateTemplate(tpl.id, { tvTemplate: e.target.value })}
+                        placeholder="https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}"
+                        style={{
+                          width: '100%',
+                          marginTop: '4px',
+                          padding: '8px 10px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          color: '#E5E7EB',
+                          fontSize: '12.5px',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 

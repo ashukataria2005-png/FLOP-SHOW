@@ -6,12 +6,15 @@ import {
   parseEmbedUrl,
   isHlsStreamUrl,
   buildFallbackEmbedServers,
+  withMaxVolumeEmbedParams,
+  inferServerSandboxDefault,
   PlayerServerOption,
 } from '../../utils/mediaUrl';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { AdPreroll, AdConfig } from './AdPreroll';
 import { ServerSwitcherBar } from './core/ServerSwitcherBar';
+import { useAudioBooster } from './hooks/useAudioBooster';
 import {
   usePopupBlocker,
   enterLandscapeFullscreen,
@@ -55,7 +58,7 @@ export interface MediaPlayerSource {
   seasonNumber?: number;
   episodeNumber?: number;
   servers?: PlayerServerOption[];
-  activeServerId?: 'direct' | 'server1' | 'server2';
+  activeServerId?: string;
   subtitles?: Array<{
     id?: string;
     label: string;
@@ -83,10 +86,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const { saveWatchProgress } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsTimeoutRef = useRef<number | null>(null);
   const progressIntervalRef = useRef<number | null>(null);
+  const failedServersRef = useRef<Set<string>>(new Set());
+  const iframeLoadedRef = useRef<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -136,6 +142,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         url: primaryUrl,
         mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
         format: source.format,
+        sandbox: !primaryEmbed.isEmbed ? true : inferServerSandboxDefault(primaryUrl),
       });
     }
 
@@ -148,14 +155,14 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     return list;
   }, [source]);
 
-  const [activeServerId, setActiveServerId] = useState<'direct' | 'server1' | 'server2'>(
+  const [activeServerId, setActiveServerId] = useState<string>(
     () => source?.activeServerId || serverOptions[0]?.id || 'direct'
   );
 
-  // Reset active server when source identity changes
+  // Reset active server and failed server list when source identity changes
   useEffect(() => {
+    failedServersRef.current.clear();
     setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
-    setCompatMode(false);
   }, [source?.url, source?.contentId, source?.episodeId]);
 
   const activeServer = useMemo(
@@ -211,6 +218,56 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const isYouTube = youtubeInfo.isYouTube;
   const embedInfo = parseEmbedUrl(activeUrl);
   const isEmbed = !isYouTube && embedInfo.isEmbed;
+  const resolvedEmbedSrc = isEmbed ? withMaxVolumeEmbedParams(embedInfo.embedUrl) : embedInfo.embedUrl;
+
+  // Smart Per-Server Sandbox Rule: keep sandbox ON for VidSrc servers, auto-compat for VidFast/VidLink
+  useEffect(() => {
+    if (!activeServer) {
+      setCompatMode(false);
+      return;
+    }
+    const shouldUseSandbox =
+      activeServer.sandbox !== undefined
+        ? activeServer.sandbox
+        : inferServerSandboxDefault(activeServer.url);
+    setCompatMode(!shouldUseSandbox);
+  }, [activeServer?.id, activeServer?.url, activeServer?.sandbox]);
+
+  // Web Audio Gain Booster (100% -> 200% -> 300%) + Cross-origin Iframe max-volume messaging
+  const { boostLevel, boostOsdMessage, cycleBoostLevel, sendIframeMaxVolume } = useAudioBooster({
+    videoRef,
+    iframeRef,
+    isEmbed: isEmbed || isYouTube,
+    activeUrl,
+  });
+
+  // Advance to the next healthy server in the configured chain
+  const advanceToNextServer = useCallback((reason?: string) => {
+    if (serverOptions.length <= 1) return false;
+    failedServersRef.current.add(activeServerId);
+    const next =
+      serverOptions.find(s => s.id !== activeServerId && !failedServersRef.current.has(s.id)) ||
+      serverOptions.find(s => s.id !== activeServerId);
+    if (!next) return false;
+    setErrorMessage(null);
+    setActiveServerId(next.id);
+    if (reason) {
+      console.info(`[MediaPlayer] Auto-failover -> ${next.label} (${next.provider}): ${reason}`);
+    }
+    return true;
+  }, [serverOptions, activeServerId]);
+
+  // Client-Side Watchdog Auto-Failover: if iframe fails to initialize within 5s, advance cleanly
+  useEffect(() => {
+    if (!isEmbed || serverOptions.length <= 1) return;
+    iframeLoadedRef.current = false;
+    const timer = window.setTimeout(() => {
+      if (!iframeLoadedRef.current) {
+        advanceToNextServer('5s embed load watchdog timeout');
+      }
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [isEmbed, activeServerId, activeUrl, serverOptions.length, advanceToNextServer]);
 
   // Track mobile viewport (< 768px)
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -1000,14 +1057,22 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
         >
           <iframe
-            key={`${embedInfo.embedUrl}-${compatMode ? 'compat' : 'sandbox'}`}
-            src={embedInfo.embedUrl}
+            ref={iframeRef}
+            key={`${resolvedEmbedSrc}-${compatMode ? 'compat' : 'sandbox'}`}
+            src={resolvedEmbedSrc}
             title={source.title}
             className="w-full h-full border-0"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
             referrerPolicy="no-referrer"
             sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
+            onLoad={() => {
+              iframeLoadedRef.current = true;
+              sendIframeMaxVolume();
+            }}
+            onError={() => {
+              advanceToNextServer('iframe error event');
+            }}
             style={{
               width: '100%',
               height: '100%',
@@ -1549,8 +1614,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           </div>
         </div>
 
-        {/* Center/Right: Floating Server Switcher Pill (Direct / Server 1 / Server 2) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        {/* Center/Right: Floating Server Switcher, Audio Booster & Controls */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}
+        >
           {source.mediaType !== 'TRAILER' && (serverOptions.length > 0 || isEmbed) && (
             <ServerSwitcherBar
               servers={serverOptions}
@@ -1559,9 +1628,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 setErrorMessage(null);
                 setActiveServerId(srv.id);
               }}
+              onNextServer={() => advanceToNextServer('manual next server')}
               isEmbed={isEmbed}
               compatMode={compatMode}
               onToggleCompatMode={() => setCompatMode(prev => !prev)}
+              boostLevel={boostLevel}
+              onCycleBoost={cycleBoostLevel}
               compact={isMobile}
             />
           )}
@@ -1573,6 +1645,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 e.stopPropagation();
                 toggleFullscreen();
               }}
+              onTouchStart={(e) => e.stopPropagation()}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1599,6 +1672,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               e.stopPropagation();
               handleClose();
             }}
+            onTouchStart={(e) => e.stopPropagation()}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1621,6 +1695,32 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Audio Booster OSD helper pill */}
+      {boostOsdMessage && (
+        <div
+          style={{
+            position: 'absolute',
+            top: isMobile ? '62px' : '74px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 45,
+            padding: '8px 16px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid rgba(250, 204, 21, 0.45)',
+            color: '#FEF08A',
+            fontSize: '12px',
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55)',
+            backdropFilter: 'blur(10px)',
+          }}
+        >
+          {boostOsdMessage}
+        </div>
+      )}
 
       {/* -------------------------------------------------------------------- */}
       {/* BOTTOM CONTROLS BAR (For HTML5 playback) */}

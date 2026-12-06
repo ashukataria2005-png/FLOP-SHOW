@@ -10,6 +10,10 @@ import {
   findContentForEntitlement,
   isSafeExternalUrl,
   buildHlsProxyUrl,
+  getConfiguredEmbedTemplates,
+  buildEmbedServers,
+  probeEmbedServerChain,
+  resolveTmdbIdForStream,
 } from '../services/streamExtractorService.js';
 
 export const streamRouter = Router();
@@ -72,6 +76,74 @@ streamRouter.get('/movie/:tmdbId', optionalAuth, async (req: AuthenticatedReques
     });
 
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/stream/embed-config
+ * Public endpoint returning Admin-configured Embed Base URL Templates (with 5-server defaults).
+ */
+streamRouter.get('/embed-config', async (_req: Request, res: Response, next) => {
+  try {
+    const templates = await getConfiguredEmbedTemplates();
+    res.json({ success: true, templates });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/stream/probe
+ * Probes candidate embed URLs concurrently (2.5s timeout + non-parked HTML check)
+ * and selects the first healthy server in priority order.
+ */
+streamRouter.post('/probe', async (req: Request, res: Response, next) => {
+  try {
+    const body = req.body || {};
+    let candidates: Array<{ id: string; url: string }> = [];
+    let resolvedTmdbId: string | null = null;
+    let builtServers: ReturnType<typeof buildEmbedServers> = [];
+
+    if (Array.isArray(body.candidates) && body.candidates.length > 0) {
+      candidates = body.candidates
+        .filter((c: any) => c && typeof c.url === 'string' && c.url.trim())
+        .map((c: any, idx: number) => ({
+          id: String(c.id || `server${idx + 1}`),
+          url: String(c.url).trim(),
+        }));
+    } else if (Array.isArray(body.urls) && body.urls.length > 0) {
+      candidates = body.urls
+        .filter((u: any) => typeof u === 'string' && u.trim())
+        .map((u: string, idx: number) => ({
+          id: `server${idx + 1}`,
+          url: u.trim(),
+        }));
+    } else if (body.tmdbId) {
+      const mediaType: 'movie' | 'tv' = body.mediaType === 'tv' || body.mediaType === 'series' ? 'tv' : 'movie';
+      const season = Math.max(1, parseInt(String(body.season || '1'), 10) || 1);
+      const episode = Math.max(1, parseInt(String(body.episode || '1'), 10) || 1);
+      resolvedTmdbId = await resolveTmdbIdForStream(String(body.tmdbId), mediaType);
+      const templates = await getConfiguredEmbedTemplates();
+      builtServers = buildEmbedServers(resolvedTmdbId, mediaType, season, episode, templates);
+      candidates = builtServers.map(s => ({ id: s.id, url: s.embedUrl }));
+    }
+
+    if (candidates.length === 0) {
+      res.status(400).json({
+        error: { code: 'INVALID_PROBE_INPUT', message: 'Provide candidates, urls, or tmdbId to probe.' },
+      });
+      return;
+    }
+
+    const probeResult = await probeEmbedServerChain(candidates);
+    res.json({
+      success: true,
+      tmdbId: resolvedTmdbId,
+      servers: builtServers,
+      ...probeResult,
+    });
   } catch (err) {
     next(err);
   }

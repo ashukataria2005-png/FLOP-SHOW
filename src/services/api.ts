@@ -851,7 +851,7 @@ export const api = {
           quality?: string;
           providerName?: string;
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
-          servers: Array<{ id: 'server1' | 'server2'; name: string; provider: string; embedUrl: string }>;
+          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
           reason?: string;
         }>(`/stream/movie/${encodeURIComponent(tmdbOrContentId)}`, {
           signal: controller.signal
@@ -887,7 +887,7 @@ export const api = {
           quality?: string;
           providerName?: string;
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
-          servers: Array<{ id: 'server1' | 'server2'; name: string; provider: string; embedUrl: string }>;
+          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
           reason?: string;
         }>(`/stream/tv/${encodeURIComponent(tmdbOrContentId)}/${season}/${episode}`, {
           signal: controller.signal
@@ -902,6 +902,56 @@ export const api = {
           }));
         }
         return res;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async getEmbedConfig() {
+      return request<{
+        success: boolean;
+        templates: Array<{
+          id: string;
+          shortLabel: string;
+          name: string;
+          movieTemplate: string;
+          tvTemplate: string;
+          sandbox: boolean;
+          enabled: boolean;
+        }>;
+      }>('/stream/embed-config');
+    },
+
+    async probe(payload: {
+      candidates?: Array<{ id: string; url: string }>;
+      urls?: string[];
+      tmdbId?: string;
+      mediaType?: 'movie' | 'tv' | 'series';
+      season?: number;
+      episode?: number;
+    }) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3200);
+      try {
+        return await request<{
+          success: boolean;
+          tmdbId?: string | null;
+          servers?: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
+          selectedId: string | null;
+          selectedUrl: string | null;
+          results: Array<{
+            id: string;
+            url: string;
+            healthy: boolean;
+            status: number;
+            latencyMs: number;
+            reason?: string;
+          }>;
+        }>('/stream/probe', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
       } finally {
         clearTimeout(timer);
       }

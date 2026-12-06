@@ -16,6 +16,7 @@ import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
   buildFallbackEmbedServers,
+  saveEmbedTemplates,
   PlayerServerOption,
 } from '../utils/mediaUrl';
 import { DEMO_CATALOG } from '../data/catalog';
@@ -527,6 +528,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }).catch(() => {
       // Keep local default
+    });
+
+    // Sync Admin-configured Embed Base URL templates from backend
+    api.stream.getEmbedConfig().then(res => {
+      if (res?.templates && Array.isArray(res.templates) && res.templates.length > 0) {
+        saveEmbedTemplates(res.templates);
+      }
+    }).catch(() => {
+      // Keep local cached/default 5-server templates
     });
 
     const token = tokenStorage.get();
@@ -1093,7 +1103,69 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let resolvedTmdbId: string | undefined = content.tmdbId || content.tmdb_id;
     let activeFormat: 'hls' | 'mp4' | 'embed' | 'dash' | undefined = undefined;
     let extractedServers: PlayerServerOption[] = [];
-    let preferredServerId: 'direct' | 'server1' | 'server2' = 'direct';
+    let preferredServerId = 'direct';
+
+    const resolveAutoEmbedChain = async (
+      contentId: string,
+      mediaType: 'movie' | 'tv',
+      tmdbIdCandidate?: string,
+      season = 1,
+      episodeNum = 1
+    ): Promise<{
+      tmdbId?: string;
+      servers: PlayerServerOption[];
+      selectedId: string;
+      selectedUrl: string;
+    }> => {
+      let currentTmdb = tmdbIdCandidate;
+      let candidates = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum);
+
+      try {
+        const probeRes = candidates.length > 0
+          ? await api.stream.probe({
+              candidates: candidates.map(c => ({ id: c.id, url: c.url }))
+            })
+          : await api.stream.probe({
+              tmdbId: contentId,
+              mediaType,
+              season,
+              episode: episodeNum
+            });
+
+        if (probeRes?.tmdbId) {
+          currentTmdb = probeRes.tmdbId;
+        }
+        if (Array.isArray(probeRes?.servers) && probeRes.servers.length > 0) {
+          candidates = probeRes.servers.map((s, idx) => ({
+            id: s.id,
+            shortLabel: s.shortLabel || `S${idx + 1}`,
+            label: s.name,
+            provider: s.provider,
+            url: s.embedUrl,
+            mode: 'embed' as const,
+            format: 'embed' as const,
+            sandbox: s.sandbox,
+          }));
+        }
+
+        const chosenId = probeRes?.selectedId || candidates[0]?.id || 'server1';
+        const chosenServer = candidates.find(c => c.id === chosenId) || candidates[0];
+        return {
+          tmdbId: currentTmdb,
+          servers: candidates,
+          selectedId: chosenServer?.id || chosenId,
+          selectedUrl: chosenServer?.url || probeRes?.selectedUrl || '',
+        };
+      } catch {
+        const fallback = candidates[0];
+        return {
+          tmdbId: currentTmdb,
+          servers: candidates,
+          selectedId: fallback?.id || 'server1',
+          selectedUrl: fallback?.url || '',
+        };
+      }
+    };
 
     if (content.type === 'series') {
       // If no specific episode was provided, try to find from progress or first season episode
@@ -1185,43 +1257,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Priority 2: Built-in Backend HLS Stream Extractor (/api/stream/tv/:tmdbId/:season/:episode)
+      // Priority 2 & 3: Dynamic Base URL Auto-Probing Fallback Chain (S1..S5)
       if (!sourceUrl || sourceUrl.trim() === '') {
-        try {
-          const extractTarget = resolvedTmdbId || content.id;
-          const extractRes = await api.stream.extractTv(
-            extractTarget,
-            ep.seasonNumber || 1,
-            ep.episodeNumber || 1
-          );
-          if (extractRes?.tmdbId) {
-            resolvedTmdbId = extractRes.tmdbId;
-          }
-          if (Array.isArray(extractRes?.servers) && extractRes.servers.length > 0) {
-            extractedServers = extractRes.servers.map(s => ({
-              id: s.id,
-              label: s.name,
-              provider: s.provider,
-              url: s.embedUrl,
-              mode: 'embed' as const,
-              format: 'embed' as const,
-            }));
-          }
-          if (extractRes?.success && extractRes.streamUrl) {
-            sourceUrl = extractRes.streamUrl;
-            activeFormat = 'hls';
-            preferredServerId = 'direct';
-            if (extractRes.subtitles && extractRes.subtitles.length > 0) {
-              activeSubtitles = extractRes.subtitles;
-            }
-          }
-        } catch (err: any) {
-          if (err?.code === 'SUBSCRIPTION_REQUIRED' || err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
-            exitLandscapeFullscreen();
-            showToast('Subscribe or get a Watch Pass to watch this title', 'info');
-            openPlanSelector(content);
-            return;
-          }
+        const autoEmbed = await resolveAutoEmbedChain(
+          content.id,
+          'tv',
+          resolvedTmdbId,
+          ep.seasonNumber || 1,
+          ep.episodeNumber || 1
+        );
+        if (autoEmbed.tmdbId) resolvedTmdbId = autoEmbed.tmdbId;
+        if (autoEmbed.servers.length > 0) {
+          extractedServers = autoEmbed.servers;
+        }
+        if (autoEmbed.selectedUrl) {
+          sourceUrl = autoEmbed.selectedUrl;
+          activeFormat = 'embed';
+          preferredServerId = autoEmbed.selectedId;
         }
       }
 
@@ -1237,11 +1289,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             }
           }
         } catch {
-          // Proceed to Priority 3 embed servers
+          // Keep empty
         }
       }
 
-      // Priority 3: Instant Embed Fallback (VidFast Server 1 / VidSrc Server 2)
       const fallbackServers =
         extractedServers.length > 0
           ? extractedServers
@@ -1250,7 +1301,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if ((!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) && fallbackServers.length > 0) {
         sourceUrl = fallbackServers[0].url;
         activeFormat = 'embed';
-        preferredServerId = 'server1';
+        preferredServerId = fallbackServers[0].id;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
@@ -1309,39 +1360,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Priority 2: Built-in Backend HLS Stream Extractor (/api/stream/movie/:tmdbId)
+      // Priority 2 & 3: Dynamic Base URL Auto-Probing Fallback Chain (S1..S5)
       if (!sourceUrl || sourceUrl.trim() === '') {
-        try {
-          const extractTarget = resolvedTmdbId || content.id;
-          const extractRes = await api.stream.extractMovie(extractTarget);
-          if (extractRes?.tmdbId) {
-            resolvedTmdbId = extractRes.tmdbId;
-          }
-          if (Array.isArray(extractRes?.servers) && extractRes.servers.length > 0) {
-            extractedServers = extractRes.servers.map(s => ({
-              id: s.id,
-              label: s.name,
-              provider: s.provider,
-              url: s.embedUrl,
-              mode: 'embed' as const,
-              format: 'embed' as const,
-            }));
-          }
-          if (extractRes?.success && extractRes.streamUrl) {
-            sourceUrl = extractRes.streamUrl;
-            activeFormat = 'hls';
-            preferredServerId = 'direct';
-            if (extractRes.subtitles && extractRes.subtitles.length > 0) {
-              activeSubtitles = extractRes.subtitles;
-            }
-          }
-        } catch (err: any) {
-          if (err?.code === 'SUBSCRIPTION_REQUIRED' || err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
-            exitLandscapeFullscreen();
-            showToast('Subscribe or get a Watch Pass to watch this title', 'info');
-            openPlanSelector(content);
-            return;
-          }
+        const autoEmbed = await resolveAutoEmbedChain(
+          content.id,
+          'movie',
+          resolvedTmdbId,
+          1,
+          1
+        );
+        if (autoEmbed.tmdbId) resolvedTmdbId = autoEmbed.tmdbId;
+        if (autoEmbed.servers.length > 0) {
+          extractedServers = autoEmbed.servers;
+        }
+        if (autoEmbed.selectedUrl) {
+          sourceUrl = autoEmbed.selectedUrl;
+          activeFormat = 'embed';
+          preferredServerId = autoEmbed.selectedId;
         }
       }
 
@@ -1357,11 +1392,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             }
           }
         } catch {
-          // Proceed to Priority 3 embed servers
+          // Keep empty
         }
       }
 
-      // Priority 3: Instant Embed Fallback (VidFast Server 1 / VidSrc Server 2)
       const fallbackServers =
         extractedServers.length > 0
           ? extractedServers
@@ -1370,7 +1404,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if ((!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) && fallbackServers.length > 0) {
         sourceUrl = fallbackServers[0].url;
         activeFormat = 'embed';
-        preferredServerId = 'server1';
+        preferredServerId = fallbackServers[0].id;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {

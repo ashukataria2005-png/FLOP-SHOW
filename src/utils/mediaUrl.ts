@@ -1,6 +1,6 @@
 /**
  * Utility functions for parsing, validating, classifying, and converting media URLs
- * (YouTube, direct native video/HLS streams, internal proxies, and universal embed URLs)
+ * (YouTube, direct native video/HLS streams, internal proxies, and dynamic auto-embed templates)
  */
 
 export interface ParsedYouTube {
@@ -9,13 +9,193 @@ export interface ParsedYouTube {
   embedUrl?: string;
 }
 
+export interface EmbedServerTemplate {
+  id: string;
+  shortLabel: string;
+  name: string;
+  movieTemplate: string;
+  tvTemplate: string;
+  sandbox: boolean;
+  enabled: boolean;
+}
+
 export interface PlayerServerOption {
-  id: 'direct' | 'server1' | 'server2';
+  id: string;
+  shortLabel?: string;
   label: string;
   provider: string;
   url: string;
   mode: 'native' | 'embed';
   format?: 'hls' | 'mp4' | 'embed' | 'dash';
+  sandbox?: boolean;
+}
+
+export const EMBED_TEMPLATES_STORAGE_KEY = 'flopshow_embed_server_templates';
+export const AUDIO_BOOST_STORAGE_KEY = 'flopshow_audio_boost_level';
+
+export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
+  {
+    id: 'server1',
+    shortLabel: 'S1',
+    name: 'vidsrc.pm',
+    movieTemplate: 'https://vidsrc.pm/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server2',
+    shortLabel: 'S2',
+    name: 'vidsrc.cc',
+    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server3',
+    shortLabel: 'S3',
+    name: 'vidsrc.xyz',
+    movieTemplate: 'https://vidsrc.xyz/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.xyz/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server4',
+    shortLabel: 'S4',
+    name: 'vidfast.pro',
+    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}',
+    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}',
+    sandbox: false,
+    enabled: true,
+  },
+  {
+    id: 'server5',
+    shortLabel: 'S5',
+    name: 'vidlink.pro',
+    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}',
+    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}',
+    sandbox: false,
+    enabled: true,
+  },
+];
+
+/**
+ * Determines whether a URL belongs to a provider known to block iframe sandboxing
+ */
+export function inferServerSandboxDefault(urlOrName: string): boolean {
+  const lower = (urlOrName || '').toLowerCase();
+  if (lower.includes('vidfast') || lower.includes('vidlink')) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Loads saved Embed Server Templates from localStorage, falling back to DEFAULT_EMBED_SERVER_TEMPLATES
+ */
+export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
+  if (typeof window === 'undefined') return DEFAULT_EMBED_SERVER_TEMPLATES;
+  try {
+    const raw = localStorage.getItem(EMBED_TEMPLATES_STORAGE_KEY);
+    if (!raw) return DEFAULT_EMBED_SERVER_TEMPLATES;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return normalizeEmbedTemplates(parsed);
+    }
+  } catch {
+    // Fallback to defaults
+  }
+  return DEFAULT_EMBED_SERVER_TEMPLATES;
+}
+
+export function saveEmbedTemplates(templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
+  const normalized = normalizeEmbedTemplates(templates);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(EMBED_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(new CustomEvent('flopshow_embed_templates_updated', { detail: normalized }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return normalized;
+}
+
+export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return DEFAULT_EMBED_SERVER_TEMPLATES;
+  }
+  const cleaned: EmbedServerTemplate[] = rawList
+    .filter(item => item && (item.movieTemplate || item.tvTemplate))
+    .map((item, idx) => {
+      const id = String(item.id || `server${idx + 1}`).trim() || `server${idx + 1}`;
+      const shortLabel = String(item.shortLabel || `S${idx + 1}`).trim() || `S${idx + 1}`;
+      const movieTemplate = String(item.movieTemplate || '').trim();
+      const tvTemplate = String(item.tvTemplate || movieTemplate).trim();
+      const name =
+        String(item.name || '').trim() ||
+        (() => {
+          try {
+            return new URL(movieTemplate.replace(/\{[^}]+\}/g, '1')).hostname.replace(/^www\./, '');
+          } catch {
+            return `Server ${idx + 1}`;
+          }
+        })();
+      const sandbox =
+        typeof item.sandbox === 'boolean'
+          ? item.sandbox
+          : inferServerSandboxDefault(`${name} ${movieTemplate}`);
+      return {
+        id,
+        shortLabel,
+        name,
+        movieTemplate,
+        tvTemplate,
+        sandbox,
+        enabled: item.enabled !== false,
+      };
+    });
+
+  return cleaned.length > 0 ? cleaned : DEFAULT_EMBED_SERVER_TEMPLATES;
+}
+
+/**
+ * Interpolates a template string with {tmdbId}, {season}, {episode}
+ */
+export function interpolateEmbedTemplate(
+  template: string,
+  tmdbId: string,
+  season = 1,
+  episode = 1
+): string {
+  return template
+    .replace(/\{tmdbId\}|\$\{tmdbId\}/gi, encodeURIComponent(tmdbId))
+    .replace(/\{season\}|\$\{season\}/gi, String(Math.max(1, Number(season) || 1)))
+    .replace(/\{episode\}|\$\{episode\}/gi, String(Math.max(1, Number(episode) || 1)));
+}
+
+/**
+ * Appends autoplay=1 and volume=100 query params cleanly on supported embed URLs
+ */
+export function withMaxVolumeEmbedParams(rawUrl: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.searchParams.has('autoplay')) {
+      parsed.searchParams.set('autoplay', '1');
+    }
+    if (!parsed.searchParams.has('volume')) {
+      parsed.searchParams.set('volume', '100');
+    }
+    return parsed.toString();
+  } catch {
+    const sep = trimmed.includes('?') ? '&' : '?';
+    return `${trimmed}${sep}autoplay=1&volume=100`;
+  }
 }
 
 /**
@@ -90,7 +270,6 @@ export function isDirectMediaStreamUrl(rawUrl: string): boolean {
   if (!trimmed || trimmed.includes('<iframe')) return false;
   if (isStreamtapeUrl(trimmed)) return false;
 
-  // Check path without query/hash for direct video extensions (.mp4, .webm, .mkv, .m3u8, etc.)
   let pathname = trimmed;
   try {
     const parsed = new URL(trimmed, 'https://flopshow.local');
@@ -106,7 +285,6 @@ export function isDirectMediaStreamUrl(rawUrl: string): boolean {
     return true;
   }
 
-  // Internal HLS proxy & streaming endpoints
   if (
     lowerFull.includes('/api/proxy/hls') ||
     lowerFull.includes('/api/stream/hls') ||
@@ -119,7 +297,6 @@ export function isDirectMediaStreamUrl(rawUrl: string): boolean {
     return true;
   }
 
-  // Cloudinary direct video uploads
   if (lowerFull.includes('res.cloudinary.com') && lowerFull.includes('/video/upload/')) {
     return true;
   }
@@ -152,7 +329,7 @@ export interface ParsedEmbedUrl {
  * Universal media source classifier:
  * - Direct video files (.mp4, .webm, .mkv, .m3u8) and internal HLS proxies -> Native Player (isEmbed = false)
  * - YouTube URLs -> YouTube Player (handled separately via parseYouTubeUrl)
- * - Streamtape, vidfast.pro, vidsrc.pm, vidsrc.mov, vidlink.pro, 2embed, /embed/,
+ * - Streamtape, vidsrc.pm, vidsrc.cc, vidsrc.xyz, vidfast.pro, vidlink.pro, 2embed, /embed/,
  *   and ALL other HTTP/HTTPS URLs -> Secured Embed Iframe Player (isEmbed = true)
  */
 export function parseEmbedUrl(rawUrl: string): ParsedEmbedUrl {
@@ -162,13 +339,11 @@ export function parseEmbedUrl(rawUrl: string): ParsedEmbedUrl {
 
   const trimmed = rawUrl.trim();
 
-  // 1. Full <iframe> HTML string -> extract src
   const iframeSrc = extractIframeSrc(trimmed);
   if (iframeSrc) {
     return { isEmbed: true, embedUrl: iframeSrc };
   }
 
-  // 2. Streamtape links serve HTML pages even when ending in .mp4
   if (isStreamtapeUrl(trimmed)) {
     let cleanUrl = trimmed;
     if (cleanUrl.includes('/v/')) {
@@ -177,24 +352,19 @@ export function parseEmbedUrl(rawUrl: string): ParsedEmbedUrl {
     return { isEmbed: true, embedUrl: cleanUrl };
   }
 
-  // 3. YouTube is handled by its own dedicated YouTube embed branch
   if (parseYouTubeUrl(trimmed).isYouTube) {
     return { isEmbed: false, embedUrl: trimmed };
   }
 
-  // 4. Native direct video files & internal HLS proxy URLs
   if (isDirectMediaStreamUrl(trimmed)) {
     return { isEmbed: false, embedUrl: trimmed };
   }
 
-  // 5. ALL other HTTP/HTTPS URLs (vidfast.pro, vidlink.pro, vidsrc.pm, vidsrc.mov, 2embed, /embed/, etc.)
-  // automatically render inside the Secured Embed Iframe Player
   if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('//')) {
     const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
     return { isEmbed: true, embedUrl: normalized };
   }
 
-  // Fallback for known embed keywords without scheme
   const lower = trimmed.toLowerCase();
   if (
     lower.includes('/e/') ||
@@ -212,13 +382,14 @@ export function parseEmbedUrl(rawUrl: string): ParsedEmbedUrl {
 }
 
 /**
- * Builds Priority 3 fallback embed servers (VidFast & VidSrc) using TMDB ID
+ * Builds ordered fallback embed servers using configured Base URL templates & TMDB ID
  */
 export function buildFallbackEmbedServers(
   tmdbId?: string | number | null,
   contentType: 'movie' | 'series' | 'tv' = 'movie',
   season = 1,
-  episode = 1
+  episode = 1,
+  templatesOverride?: EmbedServerTemplate[]
 ): PlayerServerOption[] {
   const cleanId = tmdbId !== undefined && tmdbId !== null ? String(tmdbId).trim() : '';
   if (!cleanId || !/^\d+$/.test(cleanId)) {
@@ -228,46 +399,23 @@ export function buildFallbackEmbedServers(
   const isSeries = contentType === 'series' || contentType === 'tv';
   const s = Math.max(1, Number(season) || 1);
   const e = Math.max(1, Number(episode) || 1);
+  const templates = (templatesOverride && templatesOverride.length > 0 ? templatesOverride : getSavedEmbedTemplates())
+    .filter(t => t.enabled !== false);
 
-  if (isSeries) {
-    return [
-      {
-        id: 'server1',
-        label: 'Server 1',
-        provider: 'VidFast',
-        url: `https://vidfast.pro/tv/${cleanId}/${s}/${e}`,
-        mode: 'embed',
-        format: 'embed',
-      },
-      {
-        id: 'server2',
-        label: 'Server 2',
-        provider: 'VidSrc',
-        url: `https://vidsrc.pm/embed/tv/${cleanId}/${s}/${e}`,
-        mode: 'embed',
-        format: 'embed',
-      },
-    ];
-  }
-
-  return [
-    {
-      id: 'server1',
-      label: 'Server 1',
-      provider: 'VidFast',
-      url: `https://vidfast.pro/movie/${cleanId}`,
-      mode: 'embed',
-      format: 'embed',
-    },
-    {
-      id: 'server2',
-      label: 'Server 2',
-      provider: 'VidSrc',
-      url: `https://vidsrc.pm/embed/movie/${cleanId}`,
-      mode: 'embed',
-      format: 'embed',
-    },
-  ];
+  return templates.map((tpl, idx) => {
+    const rawTpl = isSeries ? (tpl.tvTemplate || tpl.movieTemplate) : (tpl.movieTemplate || tpl.tvTemplate);
+    const interpolated = interpolateEmbedTemplate(rawTpl, cleanId, s, e);
+    return {
+      id: tpl.id || `server${idx + 1}`,
+      shortLabel: tpl.shortLabel || `S${idx + 1}`,
+      label: `Server ${idx + 1}`,
+      provider: tpl.name,
+      url: interpolated,
+      mode: 'embed' as const,
+      format: 'embed' as const,
+      sandbox: tpl.sandbox,
+    };
+  });
 }
 
 /**

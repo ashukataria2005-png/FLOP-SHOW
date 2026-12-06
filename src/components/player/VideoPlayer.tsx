@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import Hls from 'hls.js';
 import { useApp } from '../../context/AppContext';
 import { Episode } from '../../types/content';
@@ -8,9 +8,12 @@ import {
   parseYouTubeUrl,
   isHlsStreamUrl,
   buildFallbackEmbedServers,
+  withMaxVolumeEmbedParams,
+  inferServerSandboxDefault,
   PlayerServerOption,
 } from '../../utils/mediaUrl';
 import { ServerSwitcherBar } from './core/ServerSwitcherBar';
+import { useAudioBooster } from './hooks/useAudioBooster';
 import {
   usePopupBlocker,
   enterLandscapeFullscreen,
@@ -47,9 +50,12 @@ export const VideoPlayer: React.FC = () => {
   } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsTimerRef = useRef<number | null>(null);
+  const failedServersRef = useRef<Set<string>>(new Set());
+  const iframeLoadedRef = useRef<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -68,7 +74,7 @@ export const VideoPlayer: React.FC = () => {
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(true);
   const [compatMode, setCompatMode] = useState(false);
-  const [activeServerId, setActiveServerId] = useState<'direct' | 'server1' | 'server2'>('direct');
+  const [activeServerId, setActiveServerId] = useState<string>('direct');
 
   // Parent-window popup & click-hijack blocker guard
   usePopupBlocker(Boolean(activePlayerContent));
@@ -193,8 +199,7 @@ export const VideoPlayer: React.FC = () => {
   useEffect(() => {
     if (!activePlayerContent) return;
     setCodecError(false);
-    setCompatMode(false);
-    setActiveServerId('direct');
+    failedServersRef.current.clear();
     const existing = getProgress(activePlayerContent.id);
     if (existing && existing.currentTime > 5 && videoRef.current) {
       videoRef.current.currentTime = existing.currentTime;
@@ -226,6 +231,7 @@ export const VideoPlayer: React.FC = () => {
         provider: isHlsStreamUrl(rawPrimarySrc) ? 'HLS' : 'Direct',
         url: rawPrimarySrc,
         mode: !yt.isYouTube && emb.isEmbed ? 'embed' : 'native',
+        sandbox: !emb.isEmbed ? true : inferServerSandboxDefault(rawPrimarySrc),
       });
     }
 
@@ -237,6 +243,13 @@ export const VideoPlayer: React.FC = () => {
     return list;
   }, [activePlayerContent, isSeries, activeEpisode?.seasonNumber, activeEpisode?.episodeNumber, rawPrimarySrc]);
 
+  // Reset active server to first available option when content/episode changes
+  useEffect(() => {
+    if (serverOptions.length > 0) {
+      setActiveServerId(serverOptions[0].id);
+    }
+  }, [activePlayerContent?.id, activeEpisode?.id, rawPrimarySrc]);
+
   const activeServer = useMemo(
     () => serverOptions.find(s => s.id === activeServerId) || serverOptions[0],
     [serverOptions, activeServerId]
@@ -246,7 +259,59 @@ export const VideoPlayer: React.FC = () => {
   const ytInfo = parseYouTubeUrl(currentVideoSrc || '');
   const embedInfo = parseEmbedUrl(currentVideoSrc || '');
   const isEmbed = ytInfo.isYouTube || embedInfo.isEmbed;
-  const resolvedEmbedUrl = ytInfo.isYouTube ? (ytInfo.embedUrl || currentVideoSrc) : embedInfo.embedUrl;
+  const rawEmbedUrl = ytInfo.isYouTube ? (ytInfo.embedUrl || currentVideoSrc) : embedInfo.embedUrl;
+  const resolvedEmbedUrl = !ytInfo.isYouTube && embedInfo.isEmbed
+    ? withMaxVolumeEmbedParams(rawEmbedUrl)
+    : rawEmbedUrl;
+
+  // Smart Per-Server Sandbox Rule: keep sandbox ON for VidSrc servers, auto-compat for VidFast/VidLink
+  useEffect(() => {
+    if (!activeServer) {
+      setCompatMode(false);
+      return;
+    }
+    const shouldUseSandbox =
+      activeServer.sandbox !== undefined
+        ? activeServer.sandbox
+        : inferServerSandboxDefault(activeServer.url);
+    setCompatMode(!shouldUseSandbox);
+  }, [activeServer?.id, activeServer?.url, activeServer?.sandbox]);
+
+  // Web Audio Gain Booster (100% -> 200% -> 300%) + Cross-origin Iframe max-volume messaging
+  const { boostLevel, boostOsdMessage, cycleBoostLevel, sendIframeMaxVolume } = useAudioBooster({
+    videoRef,
+    iframeRef,
+    isEmbed,
+    activeUrl: currentVideoSrc || '',
+  });
+
+  // Advance to the next healthy server in the configured chain
+  const advanceToNextServer = useCallback((reason?: string) => {
+    if (serverOptions.length <= 1) return false;
+    failedServersRef.current.add(activeServerId);
+    const next =
+      serverOptions.find(s => s.id !== activeServerId && !failedServersRef.current.has(s.id)) ||
+      serverOptions.find(s => s.id !== activeServerId);
+    if (!next) return false;
+    setCodecError(false);
+    setActiveServerId(next.id);
+    if (reason) {
+      console.info(`[VideoPlayer] Auto-failover -> ${next.label} (${next.provider}): ${reason}`);
+    }
+    return true;
+  }, [serverOptions, activeServerId]);
+
+  // Client-Side Watchdog Auto-Failover: if iframe fails to initialize within 5s, advance cleanly
+  useEffect(() => {
+    if (!activePlayerContent || !isEmbed || serverOptions.length <= 1) return;
+    iframeLoadedRef.current = false;
+    const timer = window.setTimeout(() => {
+      if (!iframeLoadedRef.current) {
+        advanceToNextServer('5s embed load watchdog timeout');
+      }
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [activePlayerContent, isEmbed, activeServerId, currentVideoSrc, serverOptions.length, advanceToNextServer]);
 
   // ── HLS.js + Native HTML5 Video Stream Initialization ────────────────────
   useEffect(() => {
@@ -574,6 +639,7 @@ export const VideoPlayer: React.FC = () => {
           }}
         >
           <iframe
+            ref={iframeRef}
             key={`${resolvedEmbedUrl}-${compatMode ? 'compat' : 'sandbox'}`}
             src={resolvedEmbedUrl}
             title={activePlayerContent.title}
@@ -582,6 +648,13 @@ export const VideoPlayer: React.FC = () => {
             allowFullScreen
             referrerPolicy="no-referrer"
             sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
+            onLoad={() => {
+              iframeLoadedRef.current = true;
+              sendIframeMaxVolume();
+            }}
+            onError={() => {
+              advanceToNextServer('iframe error event');
+            }}
             style={{
               width: '100%',
               height: '100%',
@@ -714,10 +787,11 @@ export const VideoPlayer: React.FC = () => {
         </div>
       )}
 
-      {/* ── ISOLATED TOP BAR (z-30+ with stopPropagation): Server Switcher, Episodes, Fullscreen, '✕' Close ── */}
+      {/* ── ISOLATED TOP BAR (z-30+ with stopPropagation): Server Switcher, Boost, Episodes, Fullscreen, '✕' Close ── */}
       <div
         className="player-controls-top"
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
           top: 0,
@@ -750,9 +824,12 @@ export const VideoPlayer: React.FC = () => {
                 setCodecError(false);
                 setActiveServerId(srv.id);
               }}
+              onNextServer={() => advanceToNextServer('manual next server')}
               isEmbed={isEmbed}
               compatMode={compatMode}
               onToggleCompatMode={() => setCompatMode(prev => !prev)}
+              boostLevel={boostLevel}
+              onCycleBoost={cycleBoostLevel}
               compact={isMobile}
             />
           )}
@@ -763,6 +840,7 @@ export const VideoPlayer: React.FC = () => {
                 e.stopPropagation();
                 setShowEpisodeDrawer(true);
               }}
+              onTouchStart={(e) => e.stopPropagation()}
               style={{
                 color: '#FFFFFF',
                 background: 'rgba(0, 0, 0, 0.45)',
@@ -836,6 +914,32 @@ export const VideoPlayer: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Audio Booster OSD helper pill */}
+      {boostOsdMessage && (
+        <div
+          style={{
+            position: 'absolute',
+            top: isMobile ? '62px' : '74px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 45,
+            padding: '8px 16px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid rgba(250, 204, 21, 0.45)',
+            color: '#FEF08A',
+            fontSize: '12px',
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55)',
+            backdropFilter: 'blur(10px)',
+          }}
+        >
+          {boostOsdMessage}
+        </div>
+      )}
 
       {/* ── CENTER CONTROLS: -10s, PROMINENT SOLID PLAY/PAUSE, +10s ───────── */}
       {!isEmbed && !codecError && (

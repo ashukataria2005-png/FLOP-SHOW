@@ -12,11 +12,325 @@ export interface ExtractedSubtitle {
   format?: string;
 }
 
+export interface EmbedServerTemplate {
+  id: string;
+  shortLabel: string;
+  name: string;
+  movieTemplate: string;
+  tvTemplate: string;
+  sandbox: boolean;
+  enabled: boolean;
+}
+
 export interface EmbedServerOption {
-  id: 'server1' | 'server2';
+  id: string;
+  shortLabel?: string;
   name: string;
   provider: string;
   embedUrl: string;
+  sandbox: boolean;
+}
+
+export interface ProbeResult {
+  id: string;
+  url: string;
+  healthy: boolean;
+  status: number;
+  latencyMs: number;
+  reason?: string;
+}
+
+export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
+  {
+    id: 'server1',
+    shortLabel: 'S1',
+    name: 'vidsrc.pm',
+    movieTemplate: 'https://vidsrc.pm/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server2',
+    shortLabel: 'S2',
+    name: 'vidsrc.cc',
+    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server3',
+    shortLabel: 'S3',
+    name: 'vidsrc.xyz',
+    movieTemplate: 'https://vidsrc.xyz/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.xyz/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'server4',
+    shortLabel: 'S4',
+    name: 'vidfast.pro',
+    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}',
+    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}',
+    sandbox: false,
+    enabled: true,
+  },
+  {
+    id: 'server5',
+    shortLabel: 'S5',
+    name: 'vidlink.pro',
+    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}',
+    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}',
+    sandbox: false,
+    enabled: true,
+  },
+];
+
+function inferSandboxDefault(nameOrUrl: string): boolean {
+  const lower = (nameOrUrl || '').toLowerCase();
+  return !(lower.includes('vidfast') || lower.includes('vidlink'));
+}
+
+export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return DEFAULT_EMBED_SERVER_TEMPLATES;
+  }
+  const cleaned: EmbedServerTemplate[] = rawList
+    .filter(item => item && (item.movieTemplate || item.tvTemplate))
+    .map((item, idx) => {
+      const id = String(item.id || `server${idx + 1}`).trim() || `server${idx + 1}`;
+      const shortLabel = String(item.shortLabel || `S${idx + 1}`).trim() || `S${idx + 1}`;
+      const movieTemplate = String(item.movieTemplate || '').trim();
+      const tvTemplate = String(item.tvTemplate || movieTemplate).trim();
+      const name = String(item.name || `Server ${idx + 1}`).trim();
+      const sandbox =
+        typeof item.sandbox === 'boolean'
+          ? item.sandbox
+          : inferSandboxDefault(`${name} ${movieTemplate}`);
+      return {
+        id,
+        shortLabel,
+        name,
+        movieTemplate,
+        tvTemplate,
+        sandbox,
+        enabled: item.enabled !== false,
+      };
+    });
+  return cleaned.length > 0 ? cleaned : DEFAULT_EMBED_SERVER_TEMPLATES;
+}
+
+export async function getConfiguredEmbedTemplates(): Promise<EmbedServerTemplate[]> {
+  try {
+    const db = getAdapter();
+    const { rows } = await db.query(
+      `SELECT value FROM app_settings WHERE key = 'embed_server_templates' LIMIT 1;`
+    );
+    const raw = (rows?.[0] as any)?.value;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return normalizeEmbedTemplates(parsed);
+    }
+  } catch {
+    // Table or setting might not exist yet
+  }
+  return DEFAULT_EMBED_SERVER_TEMPLATES;
+}
+
+function interpolateTemplate(tpl: string, tmdbId: string, season = 1, episode = 1): string {
+  return tpl
+    .replace(/\{tmdbId\}|\$\{tmdbId\}/gi, encodeURIComponent(tmdbId))
+    .replace(/\{season\}|\$\{season\}/gi, String(Math.max(1, Number(season) || 1)))
+    .replace(/\{episode\}|\$\{episode\}/gi, String(Math.max(1, Number(episode) || 1)));
+}
+
+/**
+ * Builds Priority 3 fallback embed servers from configured Base URL templates & TMDB ID
+ */
+export function buildEmbedServers(
+  tmdbId: string | null,
+  mediaType: 'movie' | 'tv',
+  season = 1,
+  episode = 1,
+  templates: EmbedServerTemplate[] = DEFAULT_EMBED_SERVER_TEMPLATES
+): EmbedServerOption[] {
+  if (!tmdbId || !/^\d+$/.test(tmdbId.trim())) {
+    return [];
+  }
+  const cleanId = tmdbId.trim();
+  const s = Math.max(1, Number(season) || 1);
+  const e = Math.max(1, Number(episode) || 1);
+
+  return templates
+    .filter(t => t.enabled !== false)
+    .map((tpl, idx) => {
+      const rawTpl = mediaType === 'tv' ? (tpl.tvTemplate || tpl.movieTemplate) : (tpl.movieTemplate || tpl.tvTemplate);
+      return {
+        id: tpl.id || `server${idx + 1}`,
+        shortLabel: tpl.shortLabel || `S${idx + 1}`,
+        name: `Server ${idx + 1}`,
+        provider: tpl.name,
+        embedUrl: interpolateTemplate(rawTpl, cleanId, s, e),
+        sandbox: tpl.sandbox,
+      };
+    });
+}
+
+const PARKED_OR_ERROR_PATTERNS = [
+  /this domain is for sale/i,
+  /domain is parked/i,
+  /buy this domain/i,
+  /cf-error-details/i,
+  /sorry,\s*you have been blocked/i,
+  /error 1020/i,
+  /attention required!\s*\|\s*cloudflare/i,
+  /<title>\s*404\b/i,
+  /page not found/i,
+];
+
+/**
+ * Probes a single embed URL using HEAD/GET with a 2.5s timeout and non-parked HTML validation.
+ */
+export async function probeUrlHealth(
+  url: string,
+  id = 'probe',
+  timeoutMs = 2500
+): Promise<ProbeResult> {
+  const startedAt = Date.now();
+  if (!url || !isSafeExternalUrl(url)) {
+    return {
+      id,
+      url,
+      healthy: false,
+      status: 0,
+      latencyMs: Date.now() - startedAt,
+      reason: 'Invalid or unsafe URL',
+    };
+  }
+
+  let parsedOrigin = '';
+  try {
+    parsedOrigin = new URL(url).origin;
+  } catch {}
+
+  const headers: Record<string, string> = {
+    'User-Agent': DEFAULT_USER_AGENT,
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    Referer: `${parsedOrigin}/`,
+  };
+
+  try {
+    // Fast GET probe reading only the first chunk (more reliable than HEAD for embed servers)
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const latencyMs = Date.now() - startedAt;
+
+    if (res.status >= 400) {
+      try { await res.body?.cancel(); } catch {}
+      return {
+        id,
+        url,
+        healthy: false,
+        status: res.status,
+        latencyMs,
+        reason: `HTTP ${res.status}`,
+      };
+    }
+
+    // Read up to ~8KB to detect parked domains / Cloudflare block pages / empty bodies
+    let snippet = '';
+    if (res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let total = 0;
+      while (total < 8192) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          snippet += decoder.decode(value, { stream: true });
+          total += value.byteLength;
+        }
+      }
+      try { await reader.cancel(); } catch {}
+    }
+
+    const trimmed = snippet.trim();
+    if (!trimmed) {
+      return {
+        id,
+        url,
+        healthy: false,
+        status: res.status,
+        latencyMs,
+        reason: 'Empty response body',
+      };
+    }
+
+    const matchedBlocked = PARKED_OR_ERROR_PATTERNS.find(rx => rx.test(trimmed));
+    if (matchedBlocked) {
+      return {
+        id,
+        url,
+        healthy: false,
+        status: res.status,
+        latencyMs,
+        reason: 'Blocked or parked page detected',
+      };
+    }
+
+    return {
+      id,
+      url,
+      healthy: true,
+      status: res.status,
+      latencyMs,
+    };
+  } catch (err: any) {
+    return {
+      id,
+      url,
+      healthy: false,
+      status: 0,
+      latencyMs: Date.now() - startedAt,
+      reason: err?.name === 'TimeoutError' || err?.name === 'AbortError'
+        ? 'Timed out (>2.5s)'
+        : (err?.message || 'Connection failed'),
+    };
+  }
+}
+
+/**
+ * Concurrently probes candidate embed servers and selects the FIRST healthy server
+ * in priority order (Server 1 vidsrc.pm first).
+ */
+export async function probeEmbedServerChain(
+  candidates: Array<{ id: string; url: string }>
+): Promise<{
+  selectedId: string | null;
+  selectedUrl: string | null;
+  results: ProbeResult[];
+}> {
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    return { selectedId: null, selectedUrl: null, results: [] };
+  }
+
+  const results = await Promise.all(
+    candidates.map(c => probeUrlHealth(c.url, c.id, 2500))
+  );
+
+  const firstHealthy = results.find(r => r.healthy);
+  return {
+    selectedId: firstHealthy ? firstHealthy.id : candidates[0].id,
+    selectedUrl: firstHealthy ? firstHealthy.url : candidates[0].url,
+    results,
+  };
 }
 
 export interface StreamExtractionResult {
@@ -40,55 +354,6 @@ const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 const EXTRACTION_TIMEOUT_MS = 4000;
-
-/**
- * Builds Priority 3 fallback embed servers from a TMDB ID
- */
-export function buildEmbedServers(
-  tmdbId: string | null,
-  mediaType: 'movie' | 'tv',
-  season = 1,
-  episode = 1
-): EmbedServerOption[] {
-  if (!tmdbId || !/^\d+$/.test(tmdbId.trim())) {
-    return [];
-  }
-  const cleanId = tmdbId.trim();
-  const s = Math.max(1, Number(season) || 1);
-  const e = Math.max(1, Number(episode) || 1);
-
-  if (mediaType === 'tv') {
-    return [
-      {
-        id: 'server1',
-        name: 'Server 1',
-        provider: 'VidFast',
-        embedUrl: `https://vidfast.pro/tv/${cleanId}/${s}/${e}`,
-      },
-      {
-        id: 'server2',
-        name: 'Server 2',
-        provider: 'VidSrc',
-        embedUrl: `https://vidsrc.pm/embed/tv/${cleanId}/${s}/${e}`,
-      },
-    ];
-  }
-
-  return [
-    {
-      id: 'server1',
-      name: 'Server 1',
-      provider: 'VidFast',
-      embedUrl: `https://vidfast.pro/movie/${cleanId}`,
-    },
-    {
-      id: 'server2',
-      name: 'Server 2',
-      provider: 'VidSrc',
-      embedUrl: `https://vidsrc.pm/embed/movie/${cleanId}`,
-    },
-  ];
-}
 
 /**
  * Wraps a raw upstream .m3u8 or .vtt URL in the FLOPSHOW HLS proxy so
@@ -442,8 +707,11 @@ export async function resolveHybridStream(params: {
   episode?: number;
 }): Promise<StreamExtractionResult> {
   const { mediaType, season = 1, episode = 1 } = params;
-  const tmdbId = await resolveTmdbIdForStream(params.idOrTmdbId, mediaType);
-  const servers = buildEmbedServers(tmdbId, mediaType, season, episode);
+  const [tmdbId, templates] = await Promise.all([
+    resolveTmdbIdForStream(params.idOrTmdbId, mediaType),
+    getConfiguredEmbedTemplates(),
+  ]);
+  const servers = buildEmbedServers(tmdbId, mediaType, season, episode, templates);
 
   if (!tmdbId) {
     return {

@@ -10,7 +10,7 @@
 - `authRoutes.ts` (`/api/auth`, `/api/admin/login`) — Login, register, `/me`, token refresh
 - `contentRoutes.ts` (`/api/content`, `/api/settings`, `/api/spotlights`) — Public catalog, genres, spotlights, theme, ads config, public settings (`plansEnabled`) with `Cache-Control` headers
 - `mediaRoutes.ts` (`/api/media`) — Playable media resolution & entitlement gating (respects `plans_enabled === 'false'`)
-- `streamRoutes.ts` (`/api/stream`, `/api/proxy`) — Hybrid multi-audio HLS extractor (`/movie/:tmdbId`, `/tv/:tmdbId/:s/:e`), `/embed-config`, `/probe`, `/api/proxy/hls` manifest/segment CORS proxy
+- `streamRoutes.ts` (`/api/stream`, `/api/proxy`) — Live stream extractor (`/movie/:tmdbId`, `/tv/:tmdbId/:s/:e` with optional `title`/`year` hints), `/api/proxy/hls` (`GET`/`HEAD` byte-range MP4 & M3U8 proxy with custom UA/Referer/Cookie + `.srt` → `.vtt` conversion)
 - `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress`, Watch History
 - `paymentRoutes.ts` (`/api/payments`, `/api/telegram/webhook`) — UPI config, payment request submission, `telegramWebhookHandler` (`approve_pay:` / `reject_pay:` + `/start`)
 - `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission
@@ -20,7 +20,8 @@
 - `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
 
 ## Services (`backend/src/services/`)
-- `streamExtractorService.ts` — `@movie-web/providers` + VidLink/VidSrc/CinePro extractors with strict 6s timeout (`AbortSignal.timeout(6000)`) & 4-server list (`Auto HLS` + `VidSrc` / `VidLink` / `VidFast`)
+- `movieBoxService.ts` — TypeScript port of `mesamirh/MovieBox-Tui`'s `moviebox` HTTP API + HMAC-MD5 request signing engine (`resolveMovieBoxStream` for movies, TV episodes, captions & dubs)
+- `streamExtractorService.ts` — Live stream resolver prioritizing `movieBoxService.ts` (20s timeout) with `@movie-web/providers` & CinePro secondary fallback (no VidSrc/embed servers)
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

@@ -70,9 +70,14 @@ streamRouter.get('/movie/:tmdbId', optionalAuth, async (req: AuthenticatedReques
 
     await checkEntitlementIfPaidContent(tmdbId, req.user?.id, req.user?.role);
 
+    const titleHint = typeof req.query.title === 'string' ? req.query.title.trim() : undefined;
+    const yearHint = typeof req.query.year === 'string' ? parseInt(req.query.year, 10) || undefined : undefined;
+
     const result = await resolveHybridStream({
       idOrTmdbId: tmdbId,
       mediaType: 'movie',
+      titleHint,
+      yearHint,
     });
 
     res.json(result);
@@ -171,11 +176,16 @@ streamRouter.get('/tv/:tmdbId/:season/:episode', optionalAuth, async (req: Authe
 
     await checkEntitlementIfPaidContent(tmdbId, req.user?.id, req.user?.role);
 
+    const titleHint = typeof req.query.title === 'string' ? req.query.title.trim() : undefined;
+    const yearHint = typeof req.query.year === 'string' ? parseInt(req.query.year, 10) || undefined : undefined;
+
     const result = await resolveHybridStream({
       idOrTmdbId: tmdbId,
       mediaType: 'tv',
       season,
       episode,
+      titleHint,
+      yearHint,
     });
 
     res.json(result);
@@ -247,12 +257,22 @@ function rewriteHlsManifest(
     .join('\n');
 }
 
+function convertSrtToVtt(srtText: string): string {
+  const normalized = srtText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const converted = normalized.replace(
+    /(\d{2}:\d{2}:\d{2}),(\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}),(\d{3})/g,
+    '$1.$2.$3'
+  );
+  return converted.startsWith('WEBVTT') ? converted : `WEBVTT\n\n${converted}\n`;
+}
+
 /**
- * GET /api/proxy/hls?url=...
- * Injects required Referer and Origin headers, sets permissive CORS headers,
- * supports byte-range requests, and rewrites relative .m3u8 segment paths.
+ * GET / HEAD /api/proxy/hls?url=...
+ * Injects required Referer, Origin, User-Agent, and Cookie headers, sets permissive CORS headers,
+ * supports byte-range requests (206 Partial Content for MP4 seeking), rewrites .m3u8 manifests,
+ * and converts .srt subtitles to .vtt for HTML5 <track> playback.
  */
-proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
+async function handleHlsOrMediaProxy(req: Request, res: Response, next: any) {
   try {
     const rawTargetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawTargetUrl) {
@@ -272,6 +292,13 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
     const customOrigin = typeof req.query.origin === 'string' && req.query.origin.trim()
       ? req.query.origin.trim()
       : parsedTarget.origin;
+    const customUa = typeof req.query.ua === 'string' && req.query.ua.trim()
+      ? req.query.ua.trim()
+      : PROXY_USER_AGENT;
+    const customCookie = typeof req.query.cookie === 'string' && req.query.cookie.trim()
+      ? req.query.cookie.trim()
+      : '';
+    const convertVtt = req.query.convert === 'vtt' || parsedTarget.pathname.toLowerCase().endsWith('.srt');
 
     // Set permissive CORS headers for HLS.js and HTML5 <video>/<track>
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -280,11 +307,14 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
     res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Content-Type, Accept-Ranges');
 
     const upstreamHeaders: Record<string, string> = {
-      'User-Agent': PROXY_USER_AGENT,
+      'User-Agent': customUa,
       Accept: '*/*',
       Referer: customReferer,
       Origin: customOrigin,
     };
+    if (customCookie) {
+      upstreamHeaders['Cookie'] = customCookie;
+    }
 
     if (req.headers.range) {
       upstreamHeaders['Range'] = String(req.headers.range);
@@ -293,16 +323,16 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
     let upstreamRes: globalThis.Response;
     try {
       upstreamRes = await fetch(rawTargetUrl, {
-        method: 'GET',
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
         headers: upstreamHeaders,
         redirect: 'follow',
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(25000),
       });
     } catch (err: any) {
       res.status(502).json({
         error: {
           code: 'PROXY_FETCH_FAILED',
-          message: `Upstream HLS fetch failed: ${err?.message || 'network error'}`,
+          message: `Upstream media fetch failed: ${err?.message || 'network error'}`,
         },
       });
       return;
@@ -314,6 +344,27 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
     const acceptRanges = upstreamRes.headers.get('accept-ranges') || 'bytes';
     const finalUrl = upstreamRes.url || rawTargetUrl;
 
+    if (req.method === 'HEAD') {
+      res.status(upstreamRes.status);
+      res.setHeader('Content-Type', convertVtt ? 'text/vtt; charset=utf-8' : contentType);
+      res.setHeader('Accept-Ranges', acceptRanges);
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      res.end();
+      return;
+    }
+
+    if (convertVtt && upstreamRes.ok) {
+      const subText = await upstreamRes.text();
+      const vttText = convertSrtToVtt(subText);
+      res.status(200);
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Content-Length', Buffer.byteLength(vttText, 'utf8'));
+      res.send(vttText);
+      return;
+    }
+
     const looksLikeM3u8 =
       contentType.toLowerCase().includes('mpegurl') ||
       contentType.toLowerCase().includes('m3u8') ||
@@ -321,7 +372,7 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
       parsedTarget.pathname.toLowerCase().includes('.m3u8') ||
       finalUrl.toLowerCase().includes('.m3u8');
 
-    if (looksLikeM3u8 && upstreamRes.ok) {
+    if (looksLikeM3u8 && upstreamRes.ok && !parsedTarget.pathname.toLowerCase().includes('.mp4')) {
       const text = await upstreamRes.text();
       if (text.trimStart().startsWith('#EXTM3U')) {
         const rewritten = rewriteHlsManifest(text, finalUrl, customReferer, customOrigin);
@@ -340,7 +391,7 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
       return;
     }
 
-    // Stream binary segments (.ts, .m4s, .mp4, .key) or .vtt subtitles directly
+    // Stream binary video (.mp4, .ts, .m4s, .key) or .vtt subtitles directly
     res.status(upstreamRes.status);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Accept-Ranges', acceptRanges);
@@ -356,4 +407,7 @@ proxyRouter.get('/hls', async (req: Request, res: Response, next) => {
   } catch (err) {
     next(err);
   }
-});
+}
+
+proxyRouter.get('/hls', handleHlsOrMediaProxy);
+proxyRouter.head('/hls', handleHlsOrMediaProxy);

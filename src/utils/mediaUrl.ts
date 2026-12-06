@@ -33,103 +33,22 @@ export interface PlayerServerOption {
 export const EMBED_TEMPLATES_STORAGE_KEY = 'flopshow_embed_server_templates';
 export const AUDIO_BOOST_STORAGE_KEY = 'flopshow_audio_boost_level';
 
-export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
-  {
-    id: 'server2',
-    shortLabel: 'S2',
-    name: 'Server 2 • VidSrc',
-    movieTemplate: 'https://vidsrc.mov/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.mov/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'server3',
-    shortLabel: 'S3',
-    name: 'Server 3 • VidLink',
-    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
-    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
-    sandbox: false,
-    enabled: true,
-  },
-  {
-    id: 'server4',
-    shortLabel: 'S4',
-    name: 'Server 4 • VidFast',
-    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}?autoPlay=true',
-    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}?autoPlay=true',
-    sandbox: false,
-    enabled: true,
-  },
-];
+export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [];
 
-/**
- * Infers sandbox policy: vidsrc embeds are sandboxed; vidlink/vidfast can opt out
- */
-export function inferServerSandboxDefault(urlOrName: string): boolean {
-  const lower = (urlOrName || '').toLowerCase();
-  if (lower.includes('vidlink.pro') || lower.includes('vidfast.pro')) {
-    return false;
-  }
+export function inferServerSandboxDefault(_urlOrName: string): boolean {
   return true;
 }
 
-/**
- * Loads saved Embed Server Templates locked exclusively to vidsrc.mov
- */
 export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
-  if (typeof window === 'undefined') return DEFAULT_EMBED_SERVER_TEMPLATES;
-  try {
-    const raw = localStorage.getItem(EMBED_TEMPLATES_STORAGE_KEY);
-    if (!raw) return DEFAULT_EMBED_SERVER_TEMPLATES;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return normalizeEmbedTemplates(parsed);
-    }
-  } catch {
-    // Fallback to default vidsrc.mov template
-  }
-  return DEFAULT_EMBED_SERVER_TEMPLATES;
+  return [];
 }
 
-export function saveEmbedTemplates(templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
-  const normalized = normalizeEmbedTemplates(templates);
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(EMBED_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
-      window.dispatchEvent(new CustomEvent('flopshow_embed_templates_updated', { detail: normalized }));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
-  return normalized;
+export function saveEmbedTemplates(_templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
+  return [];
 }
 
-export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
-  if (!Array.isArray(rawList) || rawList.length === 0) {
-    return DEFAULT_EMBED_SERVER_TEMPLATES;
-  }
-  const valid = rawList.filter(item => {
-    if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
-    const combined = `${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
-    // Migrate legacy single-server vidsrc.mov placeholder to the 3-server embed fallback list
-    if (rawList.length === 1 && combined.includes('vidsrc.mov')) return false;
-    return true;
-  });
-
-  if (valid.length === 0) {
-    return DEFAULT_EMBED_SERVER_TEMPLATES;
-  }
-
-  return valid.map((item, idx) => ({
-    id: String(item.id || `server${idx + 2}`).trim(),
-    shortLabel: String(item.shortLabel || `S${idx + 2}`).trim(),
-    name: String(item.name || `Server ${idx + 2}`).trim(),
-    movieTemplate: String(item.movieTemplate || item.tvTemplate || '').trim(),
-    tvTemplate: String(item.tvTemplate || item.movieTemplate || '').trim(),
-    sandbox: typeof item.sandbox === 'boolean' ? item.sandbox : inferServerSandboxDefault(`${item.name || ''} ${item.movieTemplate || ''}`),
-    enabled: item.enabled !== false,
-  }));
+export function normalizeEmbedTemplates(_rawList: any[]): EmbedServerTemplate[] {
+  return [];
 }
 
 /**
@@ -280,15 +199,34 @@ export function isDirectMediaStreamUrl(rawUrl: string): boolean {
  */
 export function isHlsStreamUrl(rawUrl: string, mimeType?: string, format?: string): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (format === 'mp4') return false;
+
   const lower = rawUrl.toLowerCase();
-  return (
+  if (
     format === 'hls' ||
     lower.includes('.m3u8') ||
-    lower.includes('/api/proxy/hls') ||
     lower.includes('stream.vcdn.me') ||
     lower.includes('/master.m3u8') ||
     Boolean(mimeType && (mimeType.toLowerCase().includes('mpegurl') || mimeType.toLowerCase().includes('m3u8')))
-  );
+  ) {
+    return true;
+  }
+
+  if (lower.includes('/api/proxy/hls')) {
+    try {
+      const parsed = new URL(rawUrl, 'https://flopshow.local');
+      const inner = (parsed.searchParams.get('url') || '').toLowerCase();
+      if (/\.(mp4|webm|mkv|mov|m4v)(\?|$)/i.test(inner)) {
+        return false;
+      }
+      return true;
+    } catch {
+      if (lower.includes('.mp4')) return false;
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export interface ParsedEmbedUrl {
@@ -457,15 +395,6 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     return true;
   }
 
-  if (
-    lower.includes('vidsrc.mov') ||
-    lower.includes('vidsrc.mov') ||
-    lower.includes('vidlink.pro') ||
-    lower.includes('vidfast.pro')
-  ) {
-    return false;
-  }
-
   const legacyHosts = [
     'voe.sx',
     'voe.',
@@ -473,10 +402,9 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     'dood',
     'mixdrop',
     'filemoon',
-    'vidsrc.xyz',
-    'vidsrc.me',
-    'vidsrc.to',
-    'vidsrc.in',
+    'vidsrc',
+    'vidlink',
+    'vidfast',
     '2embed',
     'superembed',
     '/embed/',

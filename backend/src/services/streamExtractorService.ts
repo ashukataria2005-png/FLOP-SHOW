@@ -3,6 +3,7 @@ import { config, isCineproConfigured } from '../config/env.js';
 import { contentProviderMappingRepository } from '../repositories/contentProviderMappingRepository.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { cineproService } from './cineproService.js';
+import { resolveMovieBoxStream } from './movieBoxService.js';
 import {
   makeProviders,
   makeStandardFetcher,
@@ -57,59 +58,10 @@ export interface ProbeResult {
   reason?: string;
 }
 
-export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
-  {
-    id: 'server2',
-    shortLabel: 'S2',
-    name: 'Server 2 • VidSrc',
-    movieTemplate: 'https://vidsrc.mov/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.mov/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'server3',
-    shortLabel: 'S3',
-    name: 'Server 3 • VidLink',
-    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
-    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
-    sandbox: false,
-    enabled: true,
-  },
-  {
-    id: 'server4',
-    shortLabel: 'S4',
-    name: 'Server 4 • VidFast',
-    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}?autoPlay=true',
-    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}?autoPlay=true',
-    sandbox: false,
-    enabled: true,
-  },
-];
+export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [];
 
-export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
-  if (!Array.isArray(rawList) || rawList.length === 0) {
-    return DEFAULT_EMBED_SERVER_TEMPLATES;
-  }
-  const valid = rawList.filter(item => {
-    if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
-    const combined = `${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
-    // Skip old single-server vidsrc.mov-only placeholder if it was the only saved entry
-    if (rawList.length === 1 && combined.includes('vidsrc.mov')) return false;
-    return true;
-  });
-  if (valid.length === 0) {
-    return DEFAULT_EMBED_SERVER_TEMPLATES;
-  }
-  return valid.map((item, idx) => ({
-    id: String(item.id || `server${idx + 2}`).trim(),
-    shortLabel: String(item.shortLabel || `S${idx + 2}`).trim(),
-    name: String(item.name || `Server ${idx + 2}`).trim(),
-    movieTemplate: String(item.movieTemplate || item.tvTemplate || '').trim(),
-    tvTemplate: String(item.tvTemplate || item.movieTemplate || '').trim(),
-    sandbox: item.sandbox !== false,
-    enabled: item.enabled !== false,
-  }));
+export function normalizeEmbedTemplates(_rawList: any[]): EmbedServerTemplate[] {
+  return [];
 }
 
 export async function getConfiguredEmbedTemplates(): Promise<EmbedServerTemplate[]> {
@@ -347,7 +299,7 @@ export interface StreamExtractionResult {
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-const EXTRACTION_TIMEOUT_MS = 6000;
+const EXTRACTION_TIMEOUT_MS = 20000;
 
 const LANGUAGE_NAME_MAP: Record<string, string> = {
   hi: 'Hindi',
@@ -498,11 +450,21 @@ export function parseTracksFromM3u8Manifest(
  * Wraps a raw upstream .m3u8 or .vtt URL in the FLOPSHOW HLS proxy so
  * required Referer/Origin headers and CORS headers are injected cleanly.
  */
-export function buildHlsProxyUrl(rawUrl: string, referer?: string, origin?: string): string {
+export function buildHlsProxyUrl(
+  rawUrl: string,
+  referer?: string,
+  origin?: string,
+  userAgent?: string,
+  cookie?: string,
+  convertVtt?: boolean
+): string {
   const params = new URLSearchParams();
   params.set('url', rawUrl);
   if (referer) params.set('referer', referer);
   if (origin) params.set('origin', origin);
+  if (userAgent) params.set('ua', userAgent);
+  if (cookie) params.set('cookie', cookie);
+  if (convertVtt) params.set('convert', 'vtt');
   return `/api/proxy/hls?${params.toString()}`;
 }
 
@@ -740,10 +702,12 @@ async function inspectM3u8Manifest(
  */
 async function resolveMediaMetadata(
   idOrTmdbId: string,
-  tmdbId: string,
+  tmdbId: string | null,
   mediaType: 'movie' | 'tv',
   season: number,
-  episode: number
+  episode: number,
+  titleHint?: string,
+  yearHint?: number
 ): Promise<{
   title: string;
   releaseYear: number;
@@ -751,33 +715,33 @@ async function resolveMediaMetadata(
   seasonTmdbId: string;
   episodeTmdbId: string;
 }> {
-  let title = '';
-  let releaseYear = new Date().getFullYear();
+  let title = (titleHint || '').trim();
+  let releaseYear = yearHint || new Date().getFullYear();
   let imdbId: string | undefined;
 
   try {
     const content = await contentRepository.findByIdOrSlug(idOrTmdbId);
     if (content) {
-      title = content.title || '';
-      if (content.release_year) releaseYear = Number(content.release_year) || releaseYear;
+      title = title || content.title || '';
+      if (!yearHint && content.release_year) releaseYear = Number(content.release_year) || releaseYear;
     }
   } catch {
     // Continue to TMDB lookup
   }
 
   const apiKey = (config.tmdbApiKey || '').trim();
-  if (apiKey && (!title || !imdbId)) {
+  if (tmdbId && apiKey && (!title || !imdbId)) {
     try {
       const tmdbUrl = `https://api.themoviedb.org/3/${mediaType}/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`;
       const res = await fetch(tmdbUrl, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(1400),
+        signal: AbortSignal.timeout(2500),
       });
       if (res.ok) {
         const data: any = await res.json();
         title = title || data?.title || data?.name || '';
         const dateStr = data?.release_date || data?.first_air_date || '';
-        if (dateStr && /^\d{4}/.test(dateStr)) {
+        if (!yearHint && dateStr && /^\d{4}/.test(dateStr)) {
           releaseYear = parseInt(dateStr.slice(0, 4), 10) || releaseYear;
         }
         imdbId = data?.imdb_id || data?.external_ids?.imdb_id || undefined;
@@ -787,18 +751,18 @@ async function resolveMediaMetadata(
     }
   }
 
-  let seasonTmdbId = `${tmdbId}-${season}`;
-  let episodeTmdbId = `${tmdbId}-${season}-${episode}`;
+  let seasonTmdbId = `${tmdbId || idOrTmdbId}-${season}`;
+  let episodeTmdbId = `${tmdbId || idOrTmdbId}-${season}-${episode}`;
 
-  if (mediaType === 'tv' && apiKey) {
+  if (tmdbId && mediaType === 'tv' && apiKey) {
     try {
       const seasonUrl = `https://api.themoviedb.org/3/tv/${encodeURIComponent(tmdbId)}/season/${season}?api_key=${encodeURIComponent(apiKey)}`;
       const sRes = await fetch(seasonUrl, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(1200),
+        signal: AbortSignal.timeout(2000),
       });
       if (sRes.ok) {
-        const sData: any = await sRes.json();
+        const sData: any = await resJsonSafe(sRes);
         if (sData?.id) seasonTmdbId = String(sData.id);
         const epObj = Array.isArray(sData?.episodes)
           ? sData.episodes.find((e: any) => Number(e.episode_number) === episode)
@@ -811,12 +775,20 @@ async function resolveMediaMetadata(
   }
 
   return {
-    title: title || `TMDB ${tmdbId}`,
+    title: title || (tmdbId ? `TMDB ${tmdbId}` : ''),
     releaseYear,
     imdbId,
     seasonTmdbId,
     episodeTmdbId,
   };
+}
+
+async function resJsonSafe(res: globalThis.Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -926,351 +898,7 @@ async function extractFromMovieWebProviders(
 }
 
 /**
- * Provider 1: Lightweight VidLink JSON/HLS Extractor
- */
-async function extractFromVidLink(
-  tmdbId: string,
-  mediaType: 'movie' | 'tv',
-  season: number,
-  episode: number,
-  signal: AbortSignal
-): Promise<{
-  streamUrl: string;
-  audioTracks: ExtractedAudioTrack[];
-  subtitles: ExtractedSubtitle[];
-  referer: string;
-  origin: string;
-  quality?: string;
-} | null> {
-  const referer = 'https://vidlink.pro/';
-  const origin = 'https://vidlink.pro';
-  const endpoints =
-    mediaType === 'tv'
-      ? [
-        `https://vidlink.pro/api/b/tv/${tmdbId}/${season}/${episode}`,
-        `https://vidlink.pro/api/tv/${tmdbId}/${season}/${episode}`,
-      ]
-      : [
-        `https://vidlink.pro/api/b/movie/${tmdbId}`,
-        `https://vidlink.pro/api/movie/${tmdbId}`,
-      ];
-
-  for (const endpoint of endpoints) {
-    try {
-      const res = await fetch(endpoint, {
-        headers: {
-          'User-Agent': DEFAULT_USER_AGENT,
-          Accept: 'application/json, text/plain, */*',
-          Referer: referer,
-          Origin: origin,
-        },
-        signal,
-      });
-
-      if (!res.ok) continue;
-      const text = await res.text();
-      if (!text || text.trim().startsWith('<')) continue;
-
-      let json: any = null;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        continue;
-      }
-
-      const rawPlaylist: string | undefined =
-        json?.stream?.playlist ||
-        json?.stream?.url ||
-        json?.url ||
-        json?.source ||
-        (Array.isArray(json?.sources) ? json.sources.find((s: any) => s?.url || s?.file)?.url || json.sources[0]?.file : undefined);
-
-      if (rawPlaylist && typeof rawPlaylist === 'string' && rawPlaylist.startsWith('http')) {
-        const inspected = await inspectM3u8Manifest(rawPlaylist, referer, origin, signal);
-        if (!inspected.valid) continue;
-
-        const rawSubs = Array.isArray(json?.stream?.captions)
-          ? json.stream.captions
-          : Array.isArray(json?.subtitles)
-            ? json.subtitles
-            : Array.isArray(json?.tracks)
-              ? json.tracks
-              : [];
-
-        const subtitles: ExtractedSubtitle[] = rawSubs
-          .filter((s: any) => s && (s.url || s.file))
-          .map((s: any, idx: number) => {
-            const subUrl = String(s.url || s.file).trim();
-            return {
-              id: s.id || `vl-sub-${idx}`,
-              label: s.label || s.language || 'English',
-              language: String(s.language || s.lang || 'en').toLowerCase().slice(0, 2),
-              url: isSafeExternalUrl(subUrl) ? buildHlsProxyUrl(subUrl, referer, origin) : subUrl,
-              format: subUrl.includes('.srt') ? 'srt' : 'vtt',
-            };
-          });
-
-        return {
-          streamUrl: rawPlaylist,
-          audioTracks: inspected.audioTracks,
-          subtitles: [...inspected.subtitles, ...subtitles],
-          referer,
-          origin,
-          quality: json?.stream?.quality || '1080p',
-        };
-      }
-    } catch {
-      if (signal.aborted) return null;
-    }
-  }
-
-  return null;
-}
-
-/**
- * Provider 1B: AutoEmbed / Hindi-Dubbed Multi-Audio HLS Scraper
- */
-async function extractFromAutoEmbed(
-  tmdbId: string,
-  mediaType: 'movie' | 'tv',
-  season: number,
-  episode: number,
-  signal: AbortSignal
-): Promise<{
-  streamUrl: string;
-  audioTracks: ExtractedAudioTrack[];
-  subtitles: ExtractedSubtitle[];
-  referer: string;
-  origin: string;
-  quality?: string;
-} | null> {
-  const candidates =
-    mediaType === 'tv'
-      ? [
-        {
-          url: `https://tom.autoembed.cc/api/getVideoSource?type=tv&id=${tmdbId}/${season}/${episode}`,
-          referer: 'https://player.autoembed.cc/',
-          origin: 'https://player.autoembed.cc',
-        },
-        {
-          url: `https://player.autoembed.cc/embed/tv/${tmdbId}/${season}/${episode}`,
-          referer: 'https://player.autoembed.cc/',
-          origin: 'https://player.autoembed.cc',
-        },
-      ]
-      : [
-        {
-          url: `https://tom.autoembed.cc/api/getVideoSource?type=movie&id=${tmdbId}`,
-          referer: 'https://player.autoembed.cc/',
-          origin: 'https://player.autoembed.cc',
-        },
-        {
-          url: `https://player.autoembed.cc/embed/movie/${tmdbId}`,
-          referer: 'https://player.autoembed.cc/',
-          origin: 'https://player.autoembed.cc',
-        },
-      ];
-
-  for (const candidate of candidates) {
-    try {
-      const res = await fetch(candidate.url, {
-        headers: {
-          'User-Agent': DEFAULT_USER_AGENT,
-          Accept: 'application/json, text/html, */*',
-          Referer: candidate.referer,
-          Origin: candidate.origin,
-        },
-        signal,
-      });
-      if (!res.ok) continue;
-      const bodyText = await res.text();
-      if (!bodyText) continue;
-
-      let candidateM3u8: string | null = null;
-      let subs: ExtractedSubtitle[] = [];
-
-      if (bodyText.trimStart().startsWith('{')) {
-        try {
-          const json: any = JSON.parse(bodyText);
-          candidateM3u8 =
-            json?.videoSource ||
-            json?.stream?.url ||
-            json?.url ||
-            (Array.isArray(json?.sources)
-              ? json.sources.find((s: any) => typeof s?.file === 'string' && s.file.includes('.m3u8'))?.file ||
-              json.sources[0]?.url ||
-              json.sources[0]?.file
-              : null);
-          const rawSubs = Array.isArray(json?.subtitles) ? json.subtitles : [];
-          subs = rawSubs
-            .filter((s: any) => s && (s.url || s.file))
-            .map((s: any, idx: number) => {
-              const subUrl = String(s.url || s.file).trim();
-              return {
-                id: `ae-sub-${idx}`,
-                label: s.label || s.lang || 'English',
-                language: String(s.lang || s.language || 'en').toLowerCase().slice(0, 2),
-                url: isSafeExternalUrl(subUrl)
-                  ? buildHlsProxyUrl(subUrl, candidate.referer, candidate.origin)
-                  : subUrl,
-                format: subUrl.includes('.srt') ? 'srt' : 'vtt',
-              };
-            });
-        } catch {
-          // Ignore malformed JSON
-        }
-      } else {
-        const m3u8Match = bodyText.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
-        if (m3u8Match) {
-          candidateM3u8 = m3u8Match[0];
-        }
-        subs = extractVttFromHtml(bodyText, candidate.origin);
-      }
-
-      if (candidateM3u8 && isSafeExternalUrl(candidateM3u8)) {
-        const inspected = await inspectM3u8Manifest(
-          candidateM3u8,
-          candidate.referer,
-          candidate.origin,
-          signal
-        );
-        if (!inspected.valid) continue;
-
-        return {
-          streamUrl: candidateM3u8,
-          audioTracks: inspected.audioTracks,
-          subtitles: [...inspected.subtitles, ...subs],
-          referer: candidate.referer,
-          origin: candidate.origin,
-          quality: '1080p',
-        };
-      }
-    } catch {
-      if (signal.aborted) return null;
-    }
-  }
-
-  return null;
-}
-
-/**
- * Provider 2: Lightweight VidSrc HTML/Iframe HLS Extractor
- */
-async function extractFromVidSrc(
-  tmdbId: string,
-  mediaType: 'movie' | 'tv',
-  season: number,
-  episode: number,
-  signal: AbortSignal
-): Promise<{
-  streamUrl: string;
-  audioTracks: ExtractedAudioTrack[];
-  subtitles: ExtractedSubtitle[];
-  referer: string;
-  origin: string;
-  quality?: string;
-} | null> {
-  const hosts = ['https://vidsrc.mov', 'https://vidsrc.xyz'];
-
-  for (const host of hosts) {
-    try {
-      const embedUrl =
-        mediaType === 'tv'
-          ? `${host}/embed/tv/${tmdbId}/${season}/${episode}`
-          : `${host}/embed/movie/${tmdbId}`;
-
-      const res = await fetch(embedUrl, {
-        headers: {
-          'User-Agent': DEFAULT_USER_AGENT,
-          Referer: `${host}/`,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-        signal,
-      });
-      if (!res.ok) continue;
-      const html = await res.text();
-
-      // Direct .m3u8 match inside embed page if available
-      const directM3u8 = html.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
-      if (directM3u8 && isSafeExternalUrl(directM3u8[0])) {
-        const inspected = await inspectM3u8Manifest(directM3u8[0], embedUrl, host, signal);
-        if (inspected.valid) {
-          const subs = extractVttFromHtml(html, host);
-          return {
-            streamUrl: directM3u8[0],
-            audioTracks: inspected.audioTracks,
-            subtitles: [...inspected.subtitles, ...subs],
-            referer: embedUrl,
-            origin: host,
-            quality: '1080p',
-          };
-        }
-      }
-
-      // Follow inner player iframe src (e.g. cloudnestra / rcp)
-      const iframeMatch = html.match(/<iframe[^>]*src=["']([^"']+)["']/i);
-      if (iframeMatch && iframeMatch[1]) {
-        let rcpUrl = iframeMatch[1].trim();
-        if (rcpUrl.startsWith('//')) rcpUrl = `https:${rcpUrl}`;
-        else if (rcpUrl.startsWith('/')) rcpUrl = `${host}${rcpUrl}`;
-
-        if (!isSafeExternalUrl(rcpUrl)) continue;
-        const rcpOrigin = new URL(rcpUrl).origin;
-        const rcpRes = await fetch(rcpUrl, {
-          headers: {
-            'User-Agent': DEFAULT_USER_AGENT,
-            Referer: embedUrl,
-          },
-          signal,
-        });
-        if (!rcpRes.ok) continue;
-        const rcpHtml = await rcpRes.text();
-
-        const rcpM3u8 = rcpHtml.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
-        if (rcpM3u8 && isSafeExternalUrl(rcpM3u8[0])) {
-          const inspected = await inspectM3u8Manifest(rcpM3u8[0], rcpUrl, rcpOrigin, signal);
-          if (inspected.valid) {
-            const subs = extractVttFromHtml(rcpHtml, rcpOrigin);
-            return {
-              streamUrl: rcpM3u8[0],
-              audioTracks: inspected.audioTracks,
-              subtitles: [...inspected.subtitles, ...subs],
-              referer: rcpUrl,
-              origin: rcpOrigin,
-              quality: '1080p',
-            };
-          }
-        }
-      }
-    } catch {
-      if (signal.aborted) return null;
-    }
-  }
-
-  return null;
-}
-
-function extractVttFromHtml(html: string, baseOrigin: string): ExtractedSubtitle[] {
-  const matches = html.match(/https?:\/\/[^"'\s<>]+\.vtt[^"'\s<>]*/gi) || [];
-  const seen = new Set<string>();
-  const subs: ExtractedSubtitle[] = [];
-
-  for (const raw of matches) {
-    if (seen.has(raw) || !isSafeExternalUrl(raw)) continue;
-    seen.add(raw);
-    subs.push({
-      id: `vs-sub-${subs.length}`,
-      label: subs.length === 0 ? 'English' : `Subtitle ${subs.length + 1}`,
-      language: 'en',
-      url: buildHlsProxyUrl(raw, `${baseOrigin}/`, baseOrigin),
-      format: 'vtt',
-    });
-  }
-  return subs;
-}
-
-/**
- * Provider 3: CinePro OMSS Core Extractor (if configured)
+ * Provider 2: CinePro OMSS Core Extractor (if configured)
  */
 async function extractFromCinepro(
   tmdbId: string,
@@ -1323,39 +951,42 @@ async function extractFromCinepro(
 }
 
 /**
- * Unified Hybrid Stream Resolver:
- * - Queries @movie-web/providers + VidLink + AutoEmbed + VidSrc + CinePro in parallel (5s timeout).
- * - Validates and parses multi-audio #EXT-X-MEDIA:TYPE=AUDIO & subtitle tracks from .m3u8 playlists.
- * - Proxies extracted .m3u8 through /api/proxy/hls so CORS and Referer never fail.
- * - Gracefully returns { mode: 'embed', embedUrl: 'https://vidsrc.mov/...' } on timeout or failure.
+ * Unified Live Stream Resolver:
+ * - Resolves movie/episode metadata and runs the ported MovieBox-Tui HTTP API engine (20s timeout).
+ * - Falls back internally to @movie-web/providers / CinePro direct streams if MovieBox returns nothing.
+ * - Proxies direct MP4/HLS streams and VTT/SRT subtitles through /api/proxy/hls without any VidSrc / embed servers.
  */
 export async function resolveHybridStream(params: {
   idOrTmdbId: string;
   mediaType: 'movie' | 'tv';
   season?: number;
   episode?: number;
+  titleHint?: string;
+  yearHint?: number;
 }): Promise<StreamExtractionResult> {
   const { mediaType, season = 1, episode = 1 } = params;
-  const [tmdbId, templates] = await Promise.all([
-    resolveTmdbIdForStream(params.idOrTmdbId, mediaType),
-    getConfiguredEmbedTemplates(),
-  ]);
-  const servers = buildEmbedServers(tmdbId, mediaType, season, episode, templates);
-  const fallbackEmbedUrl = servers[0]?.embedUrl || '';
+  const tmdbId = await resolveTmdbIdForStream(params.idOrTmdbId, mediaType);
+  const meta = await resolveMediaMetadata(
+    params.idOrTmdbId,
+    tmdbId,
+    mediaType,
+    season,
+    episode,
+    params.titleHint,
+    params.yearHint
+  );
 
-  if (!tmdbId) {
+  if (!tmdbId && !meta.title) {
     return {
       success: false,
-      fallback: true,
+      fallback: false,
       mode: 'embed',
       tmdbId: null,
       mediaType,
       season: mediaType === 'tv' ? season : undefined,
       episode: mediaType === 'tv' ? episode : undefined,
-      embedUrl: '',
-      fallbackEmbedUrl: '',
       servers: [],
-      reason: 'TMDB ID could not be resolved for this title.',
+      reason: 'Could not resolve title metadata for live streaming.',
     };
   }
 
@@ -1368,89 +999,124 @@ export async function resolveHybridStream(params: {
   const timeoutTimer = setTimeout(() => controller.abort(), EXTRACTION_TIMEOUT_MS);
 
   try {
-    const extractionPromise = Promise.any([
-      extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, combinedSignal).then(res => {
-        if (!res) throw new Error('No MovieWeb provider stream');
-        return { ...res, providerName: res.providerName || 'MovieWeb HLS' };
-      }),
-      extractFromAutoEmbed(tmdbId, mediaType, season, episode, combinedSignal).then(res => {
-        if (!res) throw new Error('No AutoEmbed stream');
-        return { ...res, providerName: 'AutoEmbed HLS' };
-      }),
-      extractFromVidLink(tmdbId, mediaType, season, episode, combinedSignal).then(res => {
-        if (!res) throw new Error('No VidLink stream');
-        return { ...res, providerName: 'VidLink HLS' };
-      }),
-      extractFromVidSrc(tmdbId, mediaType, season, episode, combinedSignal).then(res => {
-        if (!res) throw new Error('No VidSrc stream');
-        return { ...res, providerName: 'VidSrc HLS' };
-      }),
-      extractFromCinepro(tmdbId, mediaType, season, episode).then(res => {
-        if (!res) throw new Error('No CinePro stream');
-        return { ...res, providerName: 'CinePro HLS' };
-      }),
-    ]);
+    // 1. Primary Live Engine: Ported MovieBox-Tui Scraper (searches & fetches live MP4/HLS + captions)
+    if (meta.title) {
+      try {
+        const mbResult = await resolveMovieBoxStream({
+          title: meta.title,
+          releaseYear: meta.releaseYear,
+          mediaType,
+          season,
+          episode,
+          signal: combinedSignal,
+        });
 
-    const timeoutPromise = new Promise<null>(resolve => {
-      setTimeout(() => resolve(null), EXTRACTION_TIMEOUT_MS);
-    });
+        if (mbResult?.stream?.url) {
+          const s = mbResult.stream;
+          const proxiedUrl = buildHlsProxyUrl(
+            s.url,
+            s.headers.referer,
+            s.headers.origin,
+            s.headers.userAgent,
+            s.headers.cookie
+          );
+          const proxiedSubs: ExtractedSubtitle[] = mbResult.subtitles.map(sub => ({
+            id: sub.id,
+            label: sub.label,
+            language: sub.language,
+            url: buildHlsProxyUrl(
+              sub.url,
+              s.headers.referer,
+              s.headers.origin,
+              s.headers.userAgent,
+              undefined,
+              sub.format === 'srt'
+            ),
+            format: 'vtt',
+          }));
 
-    const winner = await Promise.race([
-      extractionPromise.catch(() => null),
-      timeoutPromise,
-    ]);
+          return {
+            success: true,
+            fallback: false,
+            mode: 'hls',
+            tmdbId,
+            mediaType,
+            season: mediaType === 'tv' ? season : undefined,
+            episode: mediaType === 'tv' ? episode : undefined,
+            streamUrl: proxiedUrl,
+            rawStreamUrl: s.url,
+            format: s.format === 'hls' ? 'hls' : 'mp4',
+            quality: s.quality || '1080p',
+            providerName: 'MovieBox',
+            audioTracks: [],
+            subtitles: proxiedSubs,
+            servers: [],
+          };
+        }
+      } catch (err) {
+        if (config.nodeEnv !== 'production') {
+          console.warn('[MovieBox] Extraction failed, trying secondary direct providers:', err);
+        }
+      }
+    }
 
-    if (winner && winner.streamUrl) {
-      // Ensure external HLS manifests go through our /api/proxy/hls endpoint
-      const isAlreadyProxied =
-        winner.streamUrl.startsWith('/api/proxy/hls') ||
-        winner.streamUrl.startsWith('/api/streaming/cinepro/proxy');
+    // 2. Secondary Direct-Stream Fallback (no VidSrc/VidLink/VidFast embeds)
+    if (tmdbId && !combinedSignal.aborted) {
+      const secondaryPromise = Promise.any([
+        extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, combinedSignal).then(res => {
+          if (!res) throw new Error('No MovieWeb provider stream');
+          return { ...res, providerName: res.providerName || 'MovieWeb HLS', format: 'hls' as const };
+        }),
+        extractFromCinepro(tmdbId, mediaType, season, episode).then(res => {
+          if (!res) throw new Error('No CinePro stream');
+          return { ...res, providerName: 'CinePro HLS', format: 'hls' as const };
+        }),
+      ]).catch(() => null);
 
-      const proxiedStreamUrl = isAlreadyProxied
-        ? winner.streamUrl
-        : buildHlsProxyUrl(winner.streamUrl, winner.referer, winner.origin);
+      const winner = await Promise.race([
+        secondaryPromise,
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 8000)),
+      ]);
 
-      const hlsServerOption: EmbedServerOption = {
-        id: 'server1',
-        shortLabel: 'S1',
-        name: 'Server 1 • Auto HLS',
-        provider: winner.providerName || 'Auto HLS',
-        embedUrl: proxiedStreamUrl,
-        sandbox: false,
-      };
+      if (winner && winner.streamUrl) {
+        const isAlreadyProxied =
+          winner.streamUrl.startsWith('/api/proxy/hls') ||
+          winner.streamUrl.startsWith('/api/streaming/cinepro/proxy');
 
-      return {
-        success: true,
-        fallback: false,
-        mode: 'hls',
-        tmdbId,
-        mediaType,
-        season: mediaType === 'tv' ? season : undefined,
-        episode: mediaType === 'tv' ? episode : undefined,
-        streamUrl: proxiedStreamUrl,
-        rawStreamUrl: winner.streamUrl,
-        fallbackEmbedUrl,
-        format: 'hls',
-        quality: winner.quality || '1080p',
-        providerName: winner.providerName,
-        audioTracks: winner.audioTracks || [],
-        subtitles: winner.subtitles || [],
-        servers: [hlsServerOption, ...servers],
-      };
+        const proxiedStreamUrl = isAlreadyProxied
+          ? winner.streamUrl
+          : buildHlsProxyUrl(winner.streamUrl, winner.referer, winner.origin);
+
+        return {
+          success: true,
+          fallback: false,
+          mode: 'hls',
+          tmdbId,
+          mediaType,
+          season: mediaType === 'tv' ? season : undefined,
+          episode: mediaType === 'tv' ? episode : undefined,
+          streamUrl: proxiedStreamUrl,
+          rawStreamUrl: winner.streamUrl,
+          format: winner.format,
+          quality: winner.quality || '1080p',
+          providerName: winner.providerName,
+          audioTracks: winner.audioTracks || [],
+          subtitles: winner.subtitles || [],
+          servers: [],
+        };
+      }
     }
 
     return {
       success: false,
-      fallback: true,
+      fallback: false,
       mode: 'embed',
       tmdbId,
       mediaType,
       season: mediaType === 'tv' ? season : undefined,
       episode: mediaType === 'tv' ? episode : undefined,
-      embedUrl: fallbackEmbedUrl,
-      fallbackEmbedUrl,
-      servers,
-      reason: 'Stream extraction timed out or returned no direct HLS stream. Falling back to embed servers.',
+      servers: [],
+      reason: 'Stream extraction returned no direct playable stream for this title.',
     };
   } finally {
     clearTimeout(timeoutTimer);

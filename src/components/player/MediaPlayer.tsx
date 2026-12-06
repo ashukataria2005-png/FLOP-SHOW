@@ -5,7 +5,6 @@ import {
   parseYouTubeUrl,
   parseEmbedUrl,
   isHlsStreamUrl,
-  buildFallbackEmbedServers,
   PlayerServerOption,
 } from '../../utils/mediaUrl';
 import { api } from '../../services/api';
@@ -44,9 +43,6 @@ import {
   Languages,
   Smartphone,
   Cast,
-  Server,
-  ChevronDown,
-  RefreshCw,
 } from 'lucide-react';
 
 export interface MediaPlayerSource {
@@ -133,80 +129,39 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeSubtitleIndex, setActiveSubtitleIndex] = useState<number>(0);
-  const [showServerMenu, setShowServerMenu] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [serverNotice, setServerNotice] = useState<string | null>(null);
 
   // Parent-window popup & click-hijack blocker guard
   usePopupBlocker(true);
 
-  // Source options: Priority 1 Auto HLS + VidSrc / VidLink / VidFast embed fallback
   const serverOptions = useMemo<PlayerServerOption[]>(() => {
     if (!source) return [];
     const providedServers = Array.isArray(source.servers) ? source.servers.filter(s => s && s.url) : [];
     const primaryUrl = (source.url || '').trim();
-
-    if (providedServers.length > 0) {
-      if (primaryUrl && !providedServers.some(s => s.url === primaryUrl)) {
-        const primaryYt = parseYouTubeUrl(primaryUrl);
-        const primaryEmbed = parseEmbedUrl(primaryUrl);
-        const directOption: PlayerServerOption = {
-          id: 'server1',
-          shortLabel: 'S1',
-          label: isHlsStreamUrl(primaryUrl, source.mimeType, source.format)
-            ? 'Server 1 • Auto HLS'
-            : 'Server 1 • Direct',
-          provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'Auto HLS' : 'Direct',
+    if (primaryUrl) {
+      if (providedServers.length > 0) return providedServers;
+      const primaryYt = parseYouTubeUrl(primaryUrl);
+      const primaryEmbed = parseEmbedUrl(primaryUrl);
+      return [
+        {
+          id: 'direct',
+          label: 'Direct',
+          provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
           url: primaryUrl,
           mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
           format: source.format,
           sandbox: primaryEmbed.isEmbed,
-        };
-        return [directOption, ...providedServers.filter(s => s.id !== 'server1')];
-      }
-      return providedServers;
+        },
+      ];
     }
-
-    if (primaryUrl) {
-      const primaryYt = parseYouTubeUrl(primaryUrl);
-      const primaryEmbed = parseEmbedUrl(primaryUrl);
-      const directOption: PlayerServerOption = {
-        id: 'server1',
-        shortLabel: 'S1',
-        label: isHlsStreamUrl(primaryUrl, source.mimeType, source.format)
-          ? 'Server 1 • Auto HLS'
-          : 'Server 1 • Direct',
-        provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'Auto HLS' : 'Direct',
-        url: primaryUrl,
-        mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
-        format: source.format,
-        sandbox: primaryEmbed.isEmbed,
-      };
-      const fallbackServers = buildFallbackEmbedServers(
-        source.tmdbId,
-        source.episodeId ? 'series' : 'movie',
-        source.seasonNumber,
-        source.episodeNumber
-      );
-      return [directOption, ...fallbackServers];
-    }
-
-    return buildFallbackEmbedServers(
-      source.tmdbId,
-      source.episodeId ? 'series' : 'movie',
-      source.seasonNumber,
-      source.episodeNumber
-    );
+    return providedServers;
   }, [source]);
 
   const [activeServerId, setActiveServerId] = useState<string>(
-    () => source?.activeServerId || serverOptions[0]?.id || 'server1'
+    () => source?.activeServerId || serverOptions[0]?.id || 'direct'
   );
 
   useEffect(() => {
-    setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'server1');
-    setShowServerMenu(false);
-    setServerNotice(null);
+    setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
   }, [source?.url, source?.contentId, source?.episodeId]);
 
   const activeServer = useMemo(
@@ -598,61 +553,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, [source?.contentId, source?.episodeId, source?.vcdnStatus]);
 
-  const switchToServer = useCallback((srvId: string, notice?: string) => {
-    setActiveServerId(srvId);
-    setShowServerMenu(false);
-    setErrorMessage(null);
-    setIsInitialLoading(false);
-    setIsBuffering(false);
-    if (notice) {
-      setServerNotice(notice);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!serverNotice) return;
-    const t = window.setTimeout(() => setServerNotice(null), 3200);
-    return () => window.clearTimeout(t);
-  }, [serverNotice]);
-
-  // 7-second buffering / stall watchdog for native HLS streams -> auto-switch to Server 2 (VidSrc)
-  useEffect(() => {
-    if (!source || isEmbed || isYouTube || !activeUrl || adChecking || (!adFinished && adConfig?.enabled)) {
-      return;
-    }
-    if (!isInitialLoading && !isBuffering) return;
-
-    const currentIdx = serverOptions.findIndex(s => s.id === activeServerId);
-    const nextFallback =
-      (currentIdx >= 0 ? serverOptions[currentIdx + 1] : undefined) ||
-      serverOptions.find(s => s.id !== activeServerId && s.mode === 'embed');
-
-    if (!nextFallback) return;
-
-    const timer = window.setTimeout(() => {
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
-      switchToServer(nextFallback.id, `Switching to ${nextFallback.label}...`);
-    }, 7000);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    source,
-    isEmbed,
-    isYouTube,
-    activeUrl,
-    adChecking,
-    adFinished,
-    adConfig?.enabled,
-    isInitialLoading,
-    isBuffering,
-    serverOptions,
-    activeServerId,
-    switchToServer,
-  ]);
-
   // Initialize video stream: Adaptive HLS via hls.js or native HTML5 video
   useEffect(() => {
     if (!activeUrl || isYouTube || isEmbed || adChecking || (!adFinished && adConfig?.enabled)) return;
@@ -748,16 +648,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               setIsInitialLoading(false);
               setIsBuffering(false);
               setIsPlaying(false);
-              // Auto-fallback to next available server (e.g. Server 2 VidSrc) if HLS fails
-              const currentIdx = serverOptions.findIndex(s => s.id === activeServerId);
-              const nextFallback =
-                (currentIdx >= 0 ? serverOptions[currentIdx + 1] : undefined) ||
-                serverOptions.find(s => s.id !== activeServerId);
-              if (nextFallback) {
-                switchToServer(nextFallback.id, `Switching to ${nextFallback.label}...`);
-                return;
-              }
-              setErrorMessage('Adaptive HLS stream failed to load. Please switch server or retry.');
+              setErrorMessage('Stream failed to load. Please retry playback.');
               break;
           }
         }
@@ -772,9 +663,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
       // Safari native HLS support
       video.src = activeUrl;
+      video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
     } else {
       // Standard MP4 / WebM / direct URL video file
       video.src = activeUrl;
+      video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
     }
   }, [activeUrl, isYouTube, isEmbed, adChecking, adFinished, adConfig?.enabled, source?.initialTimeSeconds]);
 
@@ -1287,7 +1180,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
         >
           <iframe
-            key={`${embedInfo.embedUrl}-${refreshKey}`}
+            key={embedInfo.embedUrl}
             src={embedInfo.embedUrl}
             title={source.title}
             className="w-full h-full border-0"
@@ -1739,29 +1632,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             >
               Retry Playback
             </button>
-            {serverOptions
-              .filter(s => s.id !== activeServerId)
-              .map(srv => (
-                <button
-                  key={srv.id}
-                  onClick={() => {
-                    setErrorMessage(null);
-                    setActiveServerId(srv.id);
-                  }}
-                  style={{
-                    padding: '10px 18px',
-                    backgroundColor: '#E50914',
-                    borderRadius: '8px',
-                    color: '#FFFFFF',
-                    fontWeight: 700,
-                    fontSize: '14px',
-                    border: 'none',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Try {srv.label} ({srv.provider})
-                </button>
-              ))}
             <button
               onClick={handleClose}
               style={{
@@ -1781,34 +1651,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         </div>
       )}
 
-      {/* Auto-fallback toast pill */}
-      {serverNotice && (
-        <div
-          style={{
-            position: 'absolute',
-            top: isMobile ? '56px' : '68px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 45,
-            backgroundColor: 'rgba(15, 23, 42, 0.92)',
-            border: '1px solid rgba(245, 197, 24, 0.5)',
-            backdropFilter: 'blur(12px)',
-            borderRadius: '9999px',
-            padding: '7px 14px',
-            color: '#F5C518',
-            fontSize: '12px',
-            fontWeight: 700,
-            pointerEvents: 'none',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.6)',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {serverNotice}
-        </div>
-      )}
-
       {/* -------------------------------------------------------------------- */}
-      {/* MINIMALIST TOP-RIGHT SERVER SWITCHER, ORIENTATION, ZOOM & CLOSE      */}
+      {/* MINIMALIST TOP-RIGHT ORIENTATION, ZOOM TOGGLE & CLOSE BUTTON         */}
       {/* -------------------------------------------------------------------- */}
       <div
         className="player-controls-top"
@@ -1823,156 +1667,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           justifyContent: 'flex-end',
           gap: '8px',
           zIndex: 40,
-          opacity: (showControls || isEmbed || isYouTube || showServerMenu) ? 1 : 0,
+          opacity: (showControls || isEmbed || isYouTube) ? 1 : 0,
           transition: 'opacity 0.3s ease',
           pointerEvents: 'none'
         }}
       >
-        {serverOptions.length > 0 && (
-          <div style={{ position: 'relative', pointerEvents: (showControls || isEmbed || isYouTube || showServerMenu) ? 'auto' : 'none' }}>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowServerMenu(prev => !prev);
-              }}
-              onTouchStart={(e) => e.stopPropagation()}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                color: showServerMenu ? '#F5C518' : '#FFFFFF',
-                height: isMobile ? '34px' : '38px',
-                padding: isMobile ? '0 10px' : '0 13px',
-                borderRadius: '9999px',
-                backgroundColor: 'rgba(12, 12, 18, 0.78)',
-                backdropFilter: 'blur(10px)',
-                border: showServerMenu
-                  ? '1px solid rgba(245, 197, 24, 0.65)'
-                  : '1px solid rgba(255, 255, 255, 0.18)',
-                fontSize: '11px',
-                fontWeight: 800,
-                letterSpacing: '0.03em',
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                flexShrink: 0,
-                whiteSpace: 'nowrap',
-              }}
-              aria-label="Change Server"
-              title="Change Streaming Server"
-            >
-              <Server size={13} color="#F5C518" />
-              <span>{isMobile ? (activeServer?.shortLabel || 'Server') : (activeServer?.label || 'Change Server')}</span>
-              <ChevronDown
-                size={12}
-                style={{
-                  transform: showServerMenu ? 'rotate(180deg)' : 'rotate(0deg)',
-                  transition: 'transform 0.2s ease',
-                }}
-              />
-            </button>
-
-            {showServerMenu && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                onTouchStart={(e) => e.stopPropagation()}
-                style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 8px)',
-                  right: 0,
-                  minWidth: '210px',
-                  backgroundColor: 'rgba(14, 15, 22, 0.96)',
-                  border: '1px solid rgba(255, 255, 255, 0.14)',
-                  borderRadius: '14px',
-                  padding: '6px',
-                  boxShadow: '0 14px 36px rgba(0, 0, 0, 0.75)',
-                  backdropFilter: 'blur(16px)',
-                  zIndex: 60,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '3px',
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.08em',
-                    color: 'rgba(255, 255, 255, 0.5)',
-                    padding: '4px 10px 6px',
-                  }}
-                >
-                  Change Server
-                </div>
-                {serverOptions.map((srv) => {
-                  const isActive = srv.id === activeServer?.id;
-                  return (
-                    <button
-                      key={srv.id}
-                      type="button"
-                      onClick={() => switchToServer(srv.id, `Switched to ${srv.label}`)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        width: '100%',
-                        padding: '8px 10px',
-                        borderRadius: '9px',
-                        border: 'none',
-                        backgroundColor: isActive ? 'rgba(245, 197, 24, 0.16)' : 'transparent',
-                        color: isActive ? '#F5C518' : '#FFFFFF',
-                        fontSize: '12px',
-                        fontWeight: isActive ? 700 : 600,
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                      }}
-                    >
-                      <span style={{ whiteSpace: 'nowrap' }}>{srv.label}</span>
-                      {isActive && <Check size={14} color="#F5C518" />}
-                    </button>
-                  );
-                })}
-                <div style={{ height: '1px', backgroundColor: 'rgba(255, 255, 255, 0.1)', margin: '3px 6px' }} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRefreshKey(k => k + 1);
-                    setShowServerMenu(false);
-                    if (!isEmbed && !isYouTube && videoRef.current) {
-                      if (hlsRef.current) {
-                        hlsRef.current.startLoad();
-                      } else {
-                        videoRef.current.load();
-                      }
-                    }
-                    setServerNotice('Refreshing stream...');
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: '9px',
-                    border: 'none',
-                    backgroundColor: 'transparent',
-                    color: 'rgba(255, 255, 255, 0.85)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                >
-                  <RefreshCw size={13} />
-                  <span>Refresh Stream</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
         <button
           type="button"
           onClick={(e) => {

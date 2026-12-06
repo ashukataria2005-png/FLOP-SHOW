@@ -856,10 +856,14 @@ export const api = {
   // HYBRID HLS STREAM EXTRACTOR (/api/stream/*)
   // --------------------------------------------------------------------------
   stream: {
-    async extractMovie(tmdbOrContentId: string) {
+    async extractMovie(tmdbOrContentId: string, hints?: { title?: string; year?: number }) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
+      const timer = setTimeout(() => controller.abort(), 25000);
       try {
+        const params = new URLSearchParams();
+        if (hints?.title) params.set('title', hints.title);
+        if (hints?.year) params.set('year', String(hints.year));
+        const qs = params.toString() ? `?${params.toString()}` : '';
         const res = await request<{
           success: boolean;
           fallback: boolean;
@@ -884,7 +888,7 @@ export const api = {
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
           servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
           reason?: string;
-        }>(`/stream/movie/${encodeURIComponent(tmdbOrContentId)}`, {
+        }>(`/stream/movie/${encodeURIComponent(tmdbOrContentId)}${qs}`, {
           signal: controller.signal
         });
         if (res.streamUrl) {
@@ -902,10 +906,14 @@ export const api = {
       }
     },
 
-    async extractTv(tmdbOrContentId: string, season: number, episode: number) {
+    async extractTv(tmdbOrContentId: string, season: number, episode: number, hints?: { title?: string; year?: number }) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
+      const timer = setTimeout(() => controller.abort(), 25000);
       try {
+        const params = new URLSearchParams();
+        if (hints?.title) params.set('title', hints.title);
+        if (hints?.year) params.set('year', String(hints.year));
+        const qs = params.toString() ? `?${params.toString()}` : '';
         const res = await request<{
           success: boolean;
           fallback: boolean;
@@ -932,7 +940,7 @@ export const api = {
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
           servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
           reason?: string;
-        }>(`/stream/tv/${encodeURIComponent(tmdbOrContentId)}/${season}/${episode}`, {
+        }>(`/stream/tv/${encodeURIComponent(tmdbOrContentId)}/${season}/${episode}${qs}`, {
           signal: controller.signal
         });
         if (res.streamUrl) {

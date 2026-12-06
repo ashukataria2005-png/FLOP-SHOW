@@ -15,7 +15,6 @@ import { enterLandscapeFullscreen, exitLandscapeFullscreen } from '../components
 import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
-  buildFallbackEmbedServers,
   isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
@@ -1329,7 +1328,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let activeAudioTracks: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }> | undefined = undefined;
     let resolvedTmdbId: string | undefined = content.tmdbId || content.tmdb_id;
     let activeFormat: 'hls' | 'mp4' | 'embed' | 'dash' | undefined = undefined;
-    let activeFallbackEmbedUrl: string | undefined = undefined;
     let extractedServers: PlayerServerOption[] = [];
     let preferredServerId = 'direct';
 
@@ -1340,10 +1338,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       season = 1,
       episodeNum = 1
     ): Promise<{
-      mode: 'hls' | 'embed';
+      mode: 'hls' | 'mp4';
       tmdbId?: string;
       streamUrl?: string;
-      fallbackEmbedUrl?: string;
       audioTracks?: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }>;
       subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
       servers: PlayerServerOption[];
@@ -1356,122 +1353,52 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           : contentId;
 
       try {
+        const hints = { title: content.title, year: content.releaseYear };
         const extractRes =
           mediaType === 'tv'
-            ? await api.stream.extractTv(lookupId, season, episodeNum)
-            : await api.stream.extractMovie(lookupId);
+            ? await api.stream.extractTv(lookupId, season, episodeNum, hints)
+            : await api.stream.extractMovie(lookupId, hints);
 
         const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
-        const apiEmbedServers: PlayerServerOption[] = Array.isArray(extractRes?.servers)
-          ? extractRes.servers
-            .filter(s => s && s.id !== 'server1' && s.embedUrl)
-            .map((s, idx) => ({
-              id: s.id || `server${idx + 2}`,
-              shortLabel: s.shortLabel || `S${idx + 2}`,
-              label: s.name || `Server ${idx + 2}`,
-              provider: s.provider || s.name || 'Embed',
-              url: s.embedUrl,
-              mode: 'embed' as const,
-              format: 'embed' as const,
-              sandbox: s.sandbox !== false,
-            }))
-          : [];
-        const mappedServers: PlayerServerOption[] =
-          apiEmbedServers.length > 0
-            ? apiEmbedServers
-            : buildFallbackEmbedServers(resolvedTmdb, mediaType, season, episodeNum);
-
-        const fallbackEmbed =
-          extractRes?.fallbackEmbedUrl ||
-          extractRes?.embedUrl ||
-          mappedServers[0]?.url ||
-          '';
 
         if (
           (extractRes?.mode === 'hls' || extractRes?.success) &&
           extractRes?.streamUrl &&
           extractRes.streamUrl.trim() !== ''
         ) {
-          const directHlsServer: PlayerServerOption = {
-            id: 'server1',
-            shortLabel: 'S1',
-            label: 'Server 1 • Auto HLS',
-            provider: extractRes.providerName || 'Auto HLS',
+          const streamFmt: 'hls' | 'mp4' = extractRes.format === 'mp4' ? 'mp4' : 'hls';
+          const directServer: PlayerServerOption = {
+            id: 'direct',
+            shortLabel: 'HD',
+            label: extractRes.providerName || 'MovieBox',
+            provider: extractRes.providerName || 'MovieBox',
             url: extractRes.streamUrl,
             mode: 'native',
-            format: 'hls',
+            format: streamFmt,
             sandbox: false,
           };
-          const combinedServers = [directHlsServer, ...mappedServers];
 
           return {
-            mode: 'hls',
+            mode: streamFmt,
             tmdbId: resolvedTmdb || undefined,
             streamUrl: extractRes.streamUrl,
-            fallbackEmbedUrl: fallbackEmbed || undefined,
             audioTracks: extractRes.audioTracks,
             subtitles: extractRes.subtitles,
-            servers: combinedServers,
-            selectedId: 'server1',
+            servers: [directServer],
+            selectedId: 'direct',
             selectedUrl: extractRes.streamUrl,
           };
         }
-
-        if (fallbackEmbed || mappedServers.length > 0) {
-          const primaryServer = mappedServers[0];
-          return {
-            mode: 'embed',
-            tmdbId: resolvedTmdb || undefined,
-            fallbackEmbedUrl: fallbackEmbed || primaryServer?.url,
-            servers:
-              mappedServers.length > 0
-                ? mappedServers
-                : [
-                  {
-                    id: 'server2',
-                    shortLabel: 'S2',
-                    label: 'Server 2 • VidSrc',
-                    provider: 'VidSrc',
-                    url: fallbackEmbed,
-                    mode: 'embed' as const,
-                    format: 'embed' as const,
-                    sandbox: true,
-                  },
-                ],
-            selectedId: primaryServer?.id || 'server2',
-            selectedUrl: primaryServer?.url || fallbackEmbed,
-          };
-        }
       } catch {
-        // Fall through to probe / vidsrc.mov embed fallback
+        // Extraction unavailable
       }
 
-      let currentTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
-      if (!/^\d+$/.test(currentTmdb)) {
-        try {
-          const probeRes = await api.stream.probe({
-            tmdbId: contentId,
-            mediaType,
-            season,
-            episode: episodeNum,
-          });
-          if (probeRes?.tmdbId) {
-            currentTmdb = probeRes.tmdbId;
-          }
-        } catch {
-          // Keep currentTmdb if resolution unavailable
-        }
-      }
-
-      const servers = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum);
-      const primary = servers[0];
       return {
-        mode: 'embed',
-        tmdbId: currentTmdb || undefined,
-        fallbackEmbedUrl: primary?.url || undefined,
-        servers,
-        selectedId: primary?.id || 'server2',
-        selectedUrl: primary?.url || '',
+        mode: 'mp4',
+        tmdbId: tmdbIdCandidate ? String(tmdbIdCandidate).trim() : undefined,
+        servers: [],
+        selectedId: 'direct',
+        selectedUrl: '',
       };
     };
 
@@ -1565,7 +1492,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.mov embed fallback
+      // Fallback when no Priority 1 Direct URL is set: Live MovieBox / direct stream extractor
       if (!sourceUrl || sourceUrl.trim() === '') {
         const resolvedStream = await resolveHybridOrEmbedStream(
           content.id,
@@ -1578,9 +1505,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (resolvedStream.servers.length > 0) {
           extractedServers = resolvedStream.servers;
         }
-        if (resolvedStream.fallbackEmbedUrl) {
-          activeFallbackEmbedUrl = resolvedStream.fallbackEmbedUrl;
-        }
         if (resolvedStream.audioTracks && resolvedStream.audioTracks.length > 0) {
           activeAudioTracks = resolvedStream.audioTracks;
         }
@@ -1589,7 +1513,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         if (resolvedStream.selectedUrl) {
           sourceUrl = resolvedStream.selectedUrl;
-          activeFormat = resolvedStream.mode === 'hls' ? 'hls' : 'embed';
+          activeFormat = resolvedStream.mode;
           preferredServerId = resolvedStream.selectedId;
         }
       }
@@ -1648,7 +1572,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: Open-source HLS extractor -> vidsrc.mov embed fallback
+      // Fallback when no Priority 1 Direct URL is set: Live MovieBox / direct stream extractor
       if (!sourceUrl || sourceUrl.trim() === '') {
         const resolvedStream = await resolveHybridOrEmbedStream(
           content.id,
@@ -1661,9 +1585,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (resolvedStream.servers.length > 0) {
           extractedServers = resolvedStream.servers;
         }
-        if (resolvedStream.fallbackEmbedUrl) {
-          activeFallbackEmbedUrl = resolvedStream.fallbackEmbedUrl;
-        }
         if (resolvedStream.audioTracks && resolvedStream.audioTracks.length > 0) {
           activeAudioTracks = resolvedStream.audioTracks;
         }
@@ -1672,7 +1593,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         if (resolvedStream.selectedUrl) {
           sourceUrl = resolvedStream.selectedUrl;
-          activeFormat = resolvedStream.mode === 'hls' ? 'hls' : 'embed';
+          activeFormat = resolvedStream.mode;
           preferredServerId = resolvedStream.selectedId;
         }
       }
@@ -1708,7 +1629,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       episodeNumber: ep?.episodeNumber,
       servers: extractedServers.length > 0 ? extractedServers : undefined,
       activeServerId: preferredServerId,
-      fallbackEmbedUrl: activeFallbackEmbedUrl,
       audioTracks: activeAudioTracks,
       subtitles: activeSubtitles
     });

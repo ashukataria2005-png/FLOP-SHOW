@@ -300,7 +300,7 @@ export interface ParsedEmbedUrl {
  * Universal media source classifier:
  * - Direct video files (.mp4, .webm, .mkv, .m3u8) and internal HLS proxies -> Native Player (isEmbed = false)
  * - YouTube URLs -> YouTube Player (handled separately via parseYouTubeUrl)
- * - Streamtape, vidsrc.pm, vidsrc.cc, vidsrc.xyz, vidfast.pro, vidlink.pro, 2embed, /embed/,
+ * - Streamtape, vidsrc.pm, vidsrc.pm, vidsrc.xyz, vidfast.pro, vidlink.pro, 2embed, /embed/,
  *   and ALL other HTTP/HTTPS URLs -> Secured Embed Iframe Player (isEmbed = true)
  */
 export function parseEmbedUrl(rawUrl: string): ParsedEmbedUrl {
@@ -459,7 +459,7 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
 
   if (
     lower.includes('vidsrc.pm') ||
-    lower.includes('vidsrc.cc') ||
+    lower.includes('vidsrc.pm') ||
     lower.includes('vidlink.pro') ||
     lower.includes('vidfast.pro')
   ) {

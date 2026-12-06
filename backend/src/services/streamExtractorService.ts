@@ -558,7 +558,7 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     'filemoon',
     'vidfast',
     'vidlink',
-    'vidsrc.cc',
+    'vidsrc.pm',
     'vidsrc.xyz',
     'vidsrc.me',
     'vidsrc.to',

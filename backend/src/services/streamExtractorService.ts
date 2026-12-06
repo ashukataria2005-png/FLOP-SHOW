@@ -62,8 +62,8 @@ export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
     id: 'server2',
     shortLabel: 'S2',
     name: 'Server 2 • VidSrc',
-    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
+    movieTemplate: 'https://vidsrc.pm/v2/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.pm/v2/embed/tv/{tmdbId}/{season}/{episode}',
     sandbox: true,
     enabled: true,
   },
@@ -203,7 +203,7 @@ export async function probeUrlHealth(
   let parsedOrigin = '';
   try {
     parsedOrigin = new URL(url).origin;
-  } catch {}
+  } catch { }
 
   const headers: Record<string, string> = {
     'User-Agent': DEFAULT_USER_AGENT,
@@ -223,7 +223,7 @@ export async function probeUrlHealth(
     const latencyMs = Date.now() - startedAt;
 
     if (res.status >= 400) {
-      try { await res.body?.cancel(); } catch {}
+      try { await res.body?.cancel(); } catch { }
       return {
         id,
         url,
@@ -248,7 +248,7 @@ export async function probeUrlHealth(
           total += value.byteLength;
         }
       }
-      try { await reader.cancel(); } catch {}
+      try { await reader.cancel(); } catch { }
     }
 
     const trimmed = snippet.trim();
@@ -685,7 +685,7 @@ export async function resolveTmdbIdForStream(
           first.media_type === 'tv' || searchType === 'tv' ? 'tv' : 'movie';
         contentProviderMappingRepository
           .setMapping(content.id, resolvedId, mappedType, 'CINEPRO')
-          .catch(() => {});
+          .catch(() => { });
         return resolvedId;
       }
     } catch {
@@ -866,21 +866,21 @@ async function extractFromMovieWebProviders(
     const media: ScrapeMedia =
       mediaType === 'tv'
         ? {
-            type: 'show',
-            title: meta.title,
-            releaseYear: meta.releaseYear,
-            tmdbId,
-            imdbId: meta.imdbId,
-            season: { number: season, tmdbId: meta.seasonTmdbId },
-            episode: { number: episode, tmdbId: meta.episodeTmdbId },
-          }
+          type: 'show',
+          title: meta.title,
+          releaseYear: meta.releaseYear,
+          tmdbId,
+          imdbId: meta.imdbId,
+          season: { number: season, tmdbId: meta.seasonTmdbId },
+          episode: { number: episode, tmdbId: meta.episodeTmdbId },
+        }
         : {
-            type: 'movie',
-            title: meta.title,
-            releaseYear: meta.releaseYear,
-            tmdbId,
-            imdbId: meta.imdbId,
-          };
+          type: 'movie',
+          title: meta.title,
+          releaseYear: meta.releaseYear,
+          tmdbId,
+          imdbId: meta.imdbId,
+        };
 
     const output = await providers.runAll({ media });
     if (!output || !output.stream || output.stream.type !== 'hls') {
@@ -947,13 +947,13 @@ async function extractFromVidLink(
   const endpoints =
     mediaType === 'tv'
       ? [
-          `https://vidlink.pro/api/b/tv/${tmdbId}/${season}/${episode}`,
-          `https://vidlink.pro/api/tv/${tmdbId}/${season}/${episode}`,
-        ]
+        `https://vidlink.pro/api/b/tv/${tmdbId}/${season}/${episode}`,
+        `https://vidlink.pro/api/tv/${tmdbId}/${season}/${episode}`,
+      ]
       : [
-          `https://vidlink.pro/api/b/movie/${tmdbId}`,
-          `https://vidlink.pro/api/movie/${tmdbId}`,
-        ];
+        `https://vidlink.pro/api/b/movie/${tmdbId}`,
+        `https://vidlink.pro/api/movie/${tmdbId}`,
+      ];
 
   for (const endpoint of endpoints) {
     try {
@@ -992,10 +992,10 @@ async function extractFromVidLink(
         const rawSubs = Array.isArray(json?.stream?.captions)
           ? json.stream.captions
           : Array.isArray(json?.subtitles)
-          ? json.subtitles
-          : Array.isArray(json?.tracks)
-          ? json.tracks
-          : [];
+            ? json.subtitles
+            : Array.isArray(json?.tracks)
+              ? json.tracks
+              : [];
 
         const subtitles: ExtractedSubtitle[] = rawSubs
           .filter((s: any) => s && (s.url || s.file))
@@ -1047,29 +1047,29 @@ async function extractFromAutoEmbed(
   const candidates =
     mediaType === 'tv'
       ? [
-          {
-            url: `https://tom.autoembed.cc/api/getVideoSource?type=tv&id=${tmdbId}/${season}/${episode}`,
-            referer: 'https://player.autoembed.cc/',
-            origin: 'https://player.autoembed.cc',
-          },
-          {
-            url: `https://player.autoembed.cc/embed/tv/${tmdbId}/${season}/${episode}`,
-            referer: 'https://player.autoembed.cc/',
-            origin: 'https://player.autoembed.cc',
-          },
-        ]
+        {
+          url: `https://tom.autoembed.cc/api/getVideoSource?type=tv&id=${tmdbId}/${season}/${episode}`,
+          referer: 'https://player.autoembed.cc/',
+          origin: 'https://player.autoembed.cc',
+        },
+        {
+          url: `https://player.autoembed.cc/embed/tv/${tmdbId}/${season}/${episode}`,
+          referer: 'https://player.autoembed.cc/',
+          origin: 'https://player.autoembed.cc',
+        },
+      ]
       : [
-          {
-            url: `https://tom.autoembed.cc/api/getVideoSource?type=movie&id=${tmdbId}`,
-            referer: 'https://player.autoembed.cc/',
-            origin: 'https://player.autoembed.cc',
-          },
-          {
-            url: `https://player.autoembed.cc/embed/movie/${tmdbId}`,
-            referer: 'https://player.autoembed.cc/',
-            origin: 'https://player.autoembed.cc',
-          },
-        ];
+        {
+          url: `https://tom.autoembed.cc/api/getVideoSource?type=movie&id=${tmdbId}`,
+          referer: 'https://player.autoembed.cc/',
+          origin: 'https://player.autoembed.cc',
+        },
+        {
+          url: `https://player.autoembed.cc/embed/movie/${tmdbId}`,
+          referer: 'https://player.autoembed.cc/',
+          origin: 'https://player.autoembed.cc',
+        },
+      ];
 
   for (const candidate of candidates) {
     try {
@@ -1098,8 +1098,8 @@ async function extractFromAutoEmbed(
             json?.url ||
             (Array.isArray(json?.sources)
               ? json.sources.find((s: any) => typeof s?.file === 'string' && s.file.includes('.m3u8'))?.file ||
-                json.sources[0]?.url ||
-                json.sources[0]?.file
+              json.sources[0]?.url ||
+              json.sources[0]?.file
               : null);
           const rawSubs = Array.isArray(json?.subtitles) ? json.subtitles : [];
           subs = rawSubs
@@ -1291,20 +1291,20 @@ async function extractFromCinepro(
     const source =
       mediaType === 'tv'
         ? await cineproService.getEpisodeStream(tmdbId, `ep-${tmdbId}-${season}-${episode}`, {
-            seasonNumber: season,
-            episodeNumber: episode,
-          })
+          seasonNumber: season,
+          episodeNumber: episode,
+        })
         : await cineproService.getMovieStream(tmdbId);
 
     if (source?.streamUrl && (source.format === 'hls' || source.streamUrl.includes('.m3u8'))) {
       const audioTracks: ExtractedAudioTrack[] = Array.isArray(source.audioTracks)
         ? source.audioTracks.map((a, idx) => ({
-            index: idx,
-            label: normalizeLanguageLabel(a.language, a.label),
-            language: a.language || 'und',
-            name: a.label,
-            isDefault: idx === 0,
-          }))
+          index: idx,
+          label: normalizeLanguageLabel(a.language, a.label),
+          language: a.language || 'und',
+          name: a.label,
+          isDefault: idx === 0,
+        }))
         : [];
       return {
         streamUrl: source.streamUrl,

@@ -1,0 +1,48 @@
+# FLOPSHOW Frontend Map (`src/`)
+
+## Global State & API Client
+- `src/context/AppContext.tsx` — Central `useApp()` provider:
+  - Auth session (`user`, `isAuthenticated`, `login`, `signup`, `logout`)
+  - Catalog & stale-while-revalidate cache (`flopshow_catalog_cache_v1`)
+  - Watch progress & Continue Watching cache (`flopshow_continue_watching_v1`)
+  - Monetization & Plans master switch (`plansEnabled`, `canWatch`, `monetizationMode`, `activeSubscription`, `userWatchPasses`)
+  - Player orchestration (`startPlaying`, `playTrailer`, `closePlayer`, `activeMediaSource`)
+- `src/services/api.ts` — Typed REST client (`api.auth`, `api.content`, `api.media`, `api.stream`, `api.library`, `api.payments`, `api.subscriptions`, `api.watchPasses`, `api.admin.*`, `api.admin.telegram.*`)
+
+## Viewer Pages (`src/pages/`)
+- `src/pages/DiscoverPage.tsx` — Homepage hero carousel, Continue Watching row, Top 10 row, Spotlights (`flopshow_spotlights_cache_v1`), Telegram promo card
+- `src/pages/DetailsPage.tsx` — Movie/Series details, genre metadata, Audio & Language pills, Episodes drawer, Watch/Download/Watch Pass CTAs
+- `src/pages/SearchPage.tsx` — Search bar, filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
+- `src/pages/PlansPage.tsx` — Unified Watch Passes & VIP Subscriptions showcase
+- `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`)
+- `src/pages/ProfilePage.tsx` — Account profile, Saved List, Preferences & Password Settings
+- `src/pages/BonusHubPage.tsx` — Rewards / Promo hub
+
+## Navigation & Home Components
+- `src/components/navigation/Header.tsx` — Desktop top bar & plan pill (`plansEnabled`-aware)
+- `src/components/navigation/BottomNav.tsx` — Mobile bottom nav (`Discover`, `Search`, `All Plans`, `My Library`, `Profile`)
+- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer
+- `src/components/home/HeroBanner.tsx` — Multi-slide hero banner
+- `src/components/home/Top10Row.tsx` — Top 10 ranked poster carousel
+- `src/components/home/TelegramPromoCard.tsx` — Compact community Telegram banner
+- `src/components/cards/ContentCard.tsx` — Catalog poster card with badges
+
+## Video Player (`src/components/player/`)
+- `src/components/player/MediaPlayer.tsx` — Primary full-screen player (HLS + MP4 + Embed + Pre-roll Ads + Multi-Audio + Orientation + Zoom + Cast)
+- `src/components/player/VideoPlayer.tsx` — Context-bound player overlay
+- `src/components/player/AdPreroll.tsx` — Pre-roll ad countdown & sponsor fallback
+- `src/components/player/core/MediaPlayerContainer.tsx` & `PlayerControls.tsx` — Core player container & control bar
+- `src/components/player/hooks/useHlsPlayer.ts` — `hls.js` + audio/quality track switching
+- `src/components/player/hooks/usePopupBlocker.ts` — Anti-popup guard + `togglePlayerOrientation` / `enterLandscapeFullscreen`
+- `src/utils/audioTracks.ts` — `formatAudioTrackLabel`, `mapHlsAudioTracks`, `mapNativeVideoAudioTracks`
+- `src/utils/mediaUrl.ts` — URL classification (`isHlsStreamUrl`, `parseEmbedUrl`, `parseYouTubeUrl`, `buildFallbackEmbedServers`)
+
+## Admin Pages (`src/pages/admin/`)
+- `src/pages/admin/AdminLayout.tsx` — Admin sidebar / hamburger layout (`PURCHASES` includes `Verify Payments`, `UPI Settings`, `Telegram Bot`)
+- `src/pages/admin/AdminDashboardPage.tsx` — Revenue & platform overview
+- `src/pages/admin/AdminPaymentsPage.tsx` — Pending/approved UPI payment verification
+- `src/pages/admin/AdminUpiSettingsPage.tsx` — UPI ID & approval mode config
+- `src/pages/admin/AdminTelegramBotPage.tsx` — DB-driven Telegram Bot credentials, webhook health, test alert & disconnect
+- `src/pages/admin/AdminSettingsPage.tsx` — General settings, **Plans & Monetization System (ON/OFF)** toggle, Theme, Embed templates
+- `src/pages/admin/AdminPlansPricingPage.tsx`, `AdminWatchPassPage.tsx`, `AdminMonetizationPage.tsx` — Pricing & pass management
+- `src/pages/admin/AdminContentPage.tsx`, `AdminContentEditorPage.tsx`, `AdminQuickAddPage.tsx`, `AdminIngestionPage.tsx`, `AdminAdsPage.tsx` — Catalog, ingestion & ads management

@@ -319,93 +319,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
           <span>Account Profile</span>
         </button>
 
-        {/* Unified Active Passes & Subscriptions Tab */}
-        {plansEnabled && (
-        <button
-          onClick={() => setActiveSection('subscription')}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '8px 14px',
-            borderRadius: '10px',
-            border: activeSection === 'subscription' || activeSection === 'watchpasses' ? '1px solid rgba(245, 166, 35, 0.4)' : '1px solid transparent',
-            backgroundColor: activeSection === 'subscription' || activeSection === 'watchpasses' ? 'rgba(245, 166, 35, 0.12)' : 'rgba(255, 255, 255, 0.04)',
-            color: activeSection === 'subscription' || activeSection === 'watchpasses' ? 'var(--brand-gold, #F5C518)' : 'var(--text-secondary)',
-            fontWeight: activeSection === 'subscription' || activeSection === 'watchpasses' ? 700 : 500,
-            fontSize: '14px',
-            cursor: 'pointer',
-            transition: 'all var(--transition-fast)'
-          }}
-        >
-          <Crown size={16} />
-          <span>Active Passes &amp; Subscriptions</span>
-          {hasAnyActivePlan ? (
-            <span
-              style={{
-                padding: '2px 8px',
-                borderRadius: '9999px',
-                backgroundColor: 'rgba(16, 185, 129, 0.2)',
-                color: '#10B981',
-                fontSize: '11px',
-                fontWeight: 800
-              }}
-            >
-              ACTIVE
-            </span>
-          ) : (pendingSubscription || userWatchPasses.pendingPasses.length > 0) ? (
-            <span
-              style={{
-                padding: '2px 8px',
-                borderRadius: '9999px',
-                backgroundColor: 'rgba(245, 166, 35, 0.2)',
-                color: 'var(--brand-gold)',
-                fontSize: '11px',
-                fontWeight: 800
-              }}
-            >
-              PENDING
-            </span>
-          ) : null}
-        </button>
-        )}
-
-        {/* My Saved List / Watchlist Tab */}
-        <button
-          onClick={() => setActiveSection('watchlist')}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '10px 18px',
-            borderRadius: '12px',
-            border: activeSection === 'watchlist' ? '1px solid rgba(245, 166, 35, 0.4)' : '1px solid transparent',
-            backgroundColor: activeSection === 'watchlist' ? 'rgba(245, 166, 35, 0.12)' : 'rgba(255, 255, 255, 0.04)',
-            color: activeSection === 'watchlist' ? 'var(--brand-gold, #F5C518)' : 'var(--text-secondary)',
-            fontWeight: activeSection === 'watchlist' ? 700 : 500,
-            fontSize: '14px',
-            cursor: 'pointer',
-            transition: 'all var(--transition-fast)'
-          }}
-        >
-          <Bookmark size={16} />
-          <span>My Saved List / Watchlist</span>
-          {savedItems.length > 0 && (
-            <span
-              style={{
-                padding: '2px 8px',
-                borderRadius: '9999px',
-                backgroundColor: activeSection === 'watchlist' ? 'rgba(0, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.12)',
-                color: activeSection === 'watchlist' ? 'var(--brand-gold, #F5C518)' : '#FFFFFF',
-                fontSize: '11px',
-                fontWeight: 800
-              }}
-            >
-              {savedItems.length}
-            </span>
-          )}
-        </button>
-
         <button
           onClick={() => setActiveSection('settings')}
           style={{
@@ -579,95 +492,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
             )}
           </div>
 
-          {/* Active Passes & Subscriptions Shortcut Strip */}
-          {plansEnabled && (
-          <div
-            onClick={() => {
-              if (!hasAnyActivePlan) {
-                openPlanSelector();
-              } else {
-                setActiveSection('subscription');
-              }
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              backgroundColor: hasAnyActivePlan ? 'rgba(16, 185, 129, 0.08)' : 'rgba(245, 166, 35, 0.08)',
-              border: `1px solid ${hasAnyActivePlan ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 166, 35, 0.3)'}`,
-              borderRadius: '14px',
-              padding: '12px 14px',
-              marginBottom: '14px',
-              cursor: 'pointer',
-              transition: 'all var(--transition-fast)'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-              <div
-                style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '50%',
-                  backgroundColor: hasAnyActivePlan ? '#10B981' : 'var(--brand-gold)',
-                  color: '#0E0E12',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
-              >
-                {hasActiveSubscription ? <Crown size={22} /> : userWatchPasses.activePasses.length > 0 ? <Zap size={22} /> : <Crown size={22} />}
-              </div>
-              <div>
-                <span style={{ fontSize: '12px', color: hasAnyActivePlan ? '#10B981' : 'var(--brand-gold)', fontWeight: 700, textTransform: 'uppercase' }}>
-                  Active Passes &amp; Subscriptions
-                </span>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF' }}>
-                  {hasAnyActivePlan
-                    ? `${currentPlanName} Active`
-                    : (pendingSubscription || userWatchPasses.pendingPasses.length > 0)
-                    ? 'Payment Verification Pending'
-                    : 'No active plans currently. Explore passes & subscriptions.'}
-                </div>
-                {hasAnyActivePlan && (
-                  <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '2px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                    {hasActiveSubscription && activeSubscription && (
-                      <>
-                        <span>Expires: {new Date(activeSubscription.end_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                        <span style={{ color: '#10B981', fontWeight: 600 }}>({formatCountdown(activeSubscription.end_date)})</span>
-                      </>
-                    )}
-                    {!hasActiveSubscription && userWatchPasses.activePasses.length > 0 && (
-                      <>
-                        <span>Expires: {new Date(userWatchPasses.activePasses[0].expires_at || userWatchPasses.activePasses[0].expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                        <span style={{ color: '#10B981', fontWeight: 600 }}>({formatCountdown(userWatchPasses.activePasses[0].expires_at || userWatchPasses.activePasses[0].expiresAt)})</span>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              {hasAnyActivePlan ? (
-                <span style={{ fontSize: '13px', color: '#10B981', fontWeight: 600 }}>
-                  View Plan Details →
-                </span>
-              ) : (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openPlanSelector();
-                  }}
-                  className="btn btn-primary btn-sm"
-                  style={{ fontWeight: 700 }}
-                >
-                  View Plans →
-                </button>
-              )}
-            </div>
-          </div>
-          )}
-
           {/* Navigation Shortcuts List */}
           <div
             style={{
@@ -698,7 +522,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
             </button>
 
             <button
-              onClick={() => onNavigate('library')}
+              onClick={() => setActiveSection('watchlist')}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1659,28 +1483,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                 <Settings size={22} color="var(--brand-gold)" />
                 <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#FFFFFF' }}>Preferences & Account Settings</h2>
               </div>
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                Customize your streaming experience, language, privacy, and account security.
-              </p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 14px',
-                  borderRadius: '9999px',
-                  backgroundColor: 'rgba(34, 197, 94, 0.12)',
-                  border: '1px solid rgba(34, 197, 94, 0.25)',
-                  color: '#4ADE80',
-                  fontSize: '12px',
-                  fontWeight: 700
-                }}
-              >
-                <ShieldCheck size={14} />
-                Bcrypt Encrypted Session
-              </span>
             </div>
           </div>
 
@@ -1795,13 +1597,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
               padding: '24px'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
               <Lock size={18} color="var(--brand-gold)" />
               <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>Security & Password Change</h3>
             </div>
-            <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-              Your password is encrypted with cryptographic bcrypt hashing. It is never stored or transmitted in plaintext.
-            </p>
 
             {isAuthenticated ? (
               <form onSubmit={handlePasswordChange} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>

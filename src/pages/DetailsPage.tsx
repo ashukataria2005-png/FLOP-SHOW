@@ -342,19 +342,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       >
         {/* Title and Category Tag */}
         <div style={{ marginBottom: '14px' }}>
-          <div
-            style={{
-              fontSize: '12px',
-              fontWeight: 800,
-              letterSpacing: '0.14em',
-              color: 'var(--brand-gold, #F5C518)',
-              textTransform: 'uppercase',
-              marginBottom: '6px'
-            }}
-          >
-            {currentItem.categoryLabel || `${currentItem.type.toUpperCase()} • ${currentItem.genres?.join(' • ')}`}
-          </div>
-
           <h1
             style={{
               fontSize: 'clamp(28px, 4.8vw, 50px)',
@@ -367,6 +354,18 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           >
             {currentItem.title}
           </h1>
+
+          <div
+            style={{
+              fontSize: '12px',
+              fontWeight: 500,
+              letterSpacing: '0.01em',
+              color: 'rgba(255, 255, 255, 0.6)',
+              marginTop: '6px'
+            }}
+          >
+            {currentItem.categoryLabel || `${currentItem.type === 'series' ? 'Series' : 'Movie'} • ${currentItem.genres?.join(' • ')}`}
+          </div>
         </div>
 
         {/* Metadata Badges Row: Match %, Release Year, Maturity Badge, Seasons / Runtime, HD, Star Rating */}
@@ -485,22 +484,20 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                     flex: '0 0 auto',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 16px',
-                    borderRadius: '9999px',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    backgroundColor: isActive ? 'var(--brand-gold, #F5C518)' : 'rgba(255, 255, 255, 0.08)',
-                    color: isActive ? '#0E0E12' : '#FFFFFF',
-                    border: isActive ? '1px solid var(--brand-gold, #F5C518)' : '1px solid rgba(255, 255, 255, 0.12)',
+                    gap: '5px',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    fontWeight: isActive ? 600 : 500,
+                    backgroundColor: isActive ? 'rgba(251, 191, 36, 0.15)' : 'rgba(255, 255, 255, 0.06)',
+                    color: isActive ? '#FDE68A' : 'rgba(255, 255, 255, 0.85)',
+                    border: isActive ? '1px solid rgba(252, 211, 77, 0.4)' : '1px solid rgba(255, 255, 255, 0.1)',
                     cursor: 'pointer',
                     transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                    boxShadow: isActive ? '0 0 16px rgba(245, 197, 24, 0.35)' : 'none'
                   }}
                 >
-                  {isActive && <Play size={12} fill="#0E0E12" />}
+                  {isActive && <Play size={10} fill="#FDE68A" />}
                   <span>{lang}</span>
-                  {isActive && <span style={{ fontSize: '10px', opacity: 0.85 }}>[Active]</span>}
                 </button>
               );
             })}

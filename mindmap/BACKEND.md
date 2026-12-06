@@ -1,0 +1,26 @@
+# FLOPSHOW Backend Map (`backend/src/`)
+
+## Server & Middleware
+- `backend/src/index.ts` — Runs `runMigrationsAsync()`, `seedDatabase()`, starts Express server, invokes `telegramService.initDefaultTelegramSettings()` and `metadataCron.start()`
+- `backend/src/server.ts` — Configures CORS, `compression()`, static `/uploads` range streaming, public `/api/settings` & `/api/spotlights` aliases, unauthenticated `/api/telegram/webhook`, and mounts all `/api/*` routers
+- `backend/src/middlewares/authMiddleware.ts` — `requireAuth`, `optionalAuth`
+- `backend/src/middlewares/adminMiddleware.ts` — `requireAdmin`, `requireSuperAdmin`, `requirePermission`, `requireAnyPermission`
+
+## Route Modules (`backend/src/routes/`)
+- `authRoutes.ts` (`/api/auth`, `/api/admin/login`) — Login, register, `/me`, token refresh
+- `contentRoutes.ts` (`/api/content`, `/api/settings`, `/api/spotlights`) — Public catalog, genres, spotlights, theme, ads config, public settings (`plansEnabled`) with `Cache-Control` headers
+- `mediaRoutes.ts` (`/api/media`) — Playable media resolution & entitlement gating (respects `plans_enabled === 'false'`)
+- `streamRoutes.ts` (`/api/stream`, `/api/proxy`) — Hybrid multi-audio HLS extractor (`/movie/:tmdbId`, `/tv/:tmdbId/:s/:e`), `/embed-config`, `/probe`, `/api/proxy/hls` manifest/segment CORS proxy
+- `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress`, Watch History
+- `paymentRoutes.ts` (`/api/payments`, `/api/telegram/webhook`) — UPI config, payment request submission, `telegramWebhookHandler` (`approve_pay:` / `reject_pay:` + `/start`)
+- `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission
+- `watchPassRoutes.ts` (`/api/watch-passes`) — Time-based Watch Pass plans, status, request submission
+- `monetizationRoutes.ts` (`/api/monetization`) — Public & admin monetization config
+- `adminRoutes.ts` (`/api/admin`) — Settings, catalog CRUD, ads library, spotlights, `/api/admin/telegram/*` (`GET/POST/DELETE /config`, `POST /test`)
+- `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
+
+## Services (`backend/src/services/`)
+- `streamExtractorService.ts` — `@movie-web/providers` + VidLink/VidSrc/CinePro extractors with 5s timeout & `vidsrc.pm` fallback
+- `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION`
+- `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
+- `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

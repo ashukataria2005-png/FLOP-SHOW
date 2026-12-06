@@ -11,7 +11,7 @@ interface SearchPageProps {
 }
 
 export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFilter }) => {
-  const { catalog, searchHistory, addSearchHistory, removeSearchHistoryItem } = useApp();
+  const { catalog, searchHistory, addSearchHistory, removeSearchHistoryItem, purchases, watchProgress } = useApp();
   const activeCatalog = catalog || [];
   const [query, setQuery] = useState('');
   const [isFocused, setIsFocused] = useState(false);
@@ -48,9 +48,9 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
     }
   }, [initialFilter]);
 
-  // Filter logic
+  // Filter & prioritize purchased + in-progress Continue Watching items first
   const filteredItems = useMemo(() => {
-    return activeCatalog.filter(item => {
+    const matched = activeCatalog.filter(item => {
       // Query match (title, cast, director, description)
       const matchesQuery =
         query.trim() === '' ||
@@ -75,7 +75,28 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
 
       return matchesQuery && matchesType && matchesGenre && matchesPrice;
     });
-  }, [query, typeFilter, selectedGenre, priceFilter, activeCatalog]);
+
+    const ownedSet = new Set(purchases.filter(p => !p.isExpired).map(p => p.contentId));
+    const continueSet = new Set(
+      watchProgress
+        .filter(wp => !wp.completed && ((wp.percent || 0) >= 5 || (wp.currentTime || 0) > 2))
+        .map(wp => wp.contentId)
+    );
+
+    const priority: ContentItem[] = [];
+    const rest: ContentItem[] = [];
+    const seen = new Set<string>();
+    for (const item of matched) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      if (ownedSet.has(item.id) || continueSet.has(item.id)) {
+        priority.push(item);
+      } else {
+        rest.push(item);
+      }
+    }
+    return [...priority, ...rest];
+  }, [query, typeFilter, selectedGenre, priceFilter, activeCatalog, purchases, watchProgress]);
 
   const freeItems = useMemo(() => {
     return activeCatalog.filter(item => item.isFree || item.price === 0);

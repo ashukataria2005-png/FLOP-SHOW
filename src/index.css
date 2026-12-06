@@ -92,6 +92,18 @@ body[data-theme="netflix-red"] {
   padding: 0;
 }
 
+html, body, #root, button, a, nav, img, svg {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input, textarea, select, [contenteditable="true"], .selectable-text {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
 html {
   font-family: var(--font-family);
   background-color: var(--bg-black);

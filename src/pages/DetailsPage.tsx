@@ -47,6 +47,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     hasActiveSubscription,
     hasActiveWatchPass,
     entitlementLoading,
+    plansEnabled,
     openWatchPassModal,
     isAuthenticated,
     showToast
@@ -193,8 +194,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const isFreeItem = Boolean(currentItem.isFree || currentItem.price === 0);
   const hasPass = Boolean(passStatus.hasActivePass || hasActiveWatchPass);
-  // Any active subscription (Monthly / 3-Months / Yearly / Weekly) OR active Watch Pass OR ownership grants watch access
-  const canWatch = isFreeItem || owned || hasPass || hasActiveSubscription;
+  // Any active subscription (Monthly / 3-Months / Yearly / Weekly) OR active Watch Pass OR ownership OR plansEnabled=false grants watch access
+  const canWatch = !plansEnabled || isFreeItem || owned || hasPass || hasActiveSubscription;
   const checkingAccess = Boolean(isAuthenticated && !canWatch && (entitlementLoading || passStatusLoading));
 
   const handlePrimaryAction = async () => {
@@ -573,8 +574,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             </button>
           )}
 
-          {/* Watch Pass CTA (Shown when user does NOT already permanently own this title and it is not free) */}
-          {!isFreeItem && !owned && (
+          {/* Watch Pass CTA (Shown when Plans & Monetization is ON and user does NOT already permanently own this title and it is not free) */}
+          {plansEnabled && !isFreeItem && !owned && (
             <>
               {passStatus.hasActivePass ? (
                 <div

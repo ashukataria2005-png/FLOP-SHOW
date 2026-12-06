@@ -27,11 +27,32 @@ function byGenre(catalog: ContentItem[], ...genres: string[]): ContentItem[] {
   );
 }
  
-// Fast in-memory cache to ensure instant rendering on tab switch/return
-let cachedSpotlights: ContentItem[] = [];
+const SPOTLIGHTS_CACHE_KEY = 'flopshow_spotlights_cache_v1';
+
+function readCachedSpotlights(): ContentItem[] {
+  try {
+    const raw = localStorage.getItem(SPOTLIGHTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedSpotlights(items: ContentItem[]): void {
+  try {
+    localStorage.setItem(SPOTLIGHTS_CACHE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+// Fast in-memory cache seeded synchronously from localStorage for <100ms render
+let cachedSpotlights: ContentItem[] = typeof window !== 'undefined' ? readCachedSpotlights() : [];
 
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavigate }) => {
-  const { watchProgress, catalog, catalogLoading } = useApp();
+  const { watchProgress, catalog, catalogLoading, startPlaying, getProgress } = useApp();
   const activeCatalog = catalog || [];
   const [spotlights, setSpotlights] = useState<ContentItem[]>(() => cachedSpotlights);
   const [spotlightsLoaded, setSpotlightsLoaded] = useState<boolean>(() => cachedSpotlights.length > 0);
@@ -94,12 +115,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         if (!mounted) return;
         if (items && items.length > 0) {
           cachedSpotlights = items;
+          writeCachedSpotlights(items);
           setSpotlights(items);
         } else {
           try {
             const s = await api.content.getSpotlight();
             if (mounted && s) {
               cachedSpotlights = [s];
+              writeCachedSpotlights([s]);
               setSpotlights([s]);
             }
           } catch {
@@ -112,6 +135,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           const s = await api.content.getSpotlight();
           if (mounted && s) {
             cachedSpotlights = [s];
+            writeCachedSpotlights([s]);
             setSpotlights([s]);
           }
         } catch {
@@ -147,7 +171,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   const inProgressItems = React.useMemo(() => {
     const activeProgress = watchProgress.filter(wp => {
       const isCompleted = Boolean(wp.completed || (typeof wp.percent === 'number' && wp.percent >= 90));
-      const hasStarted = typeof wp.currentTime === 'number' && wp.currentTime > 2;
+      const hasStarted =
+        (typeof wp.currentTime === 'number' && wp.currentTime > 2) ||
+        (typeof wp.percent === 'number' && wp.percent >= 5);
       return !isCompleted && hasStarted;
     });
 
@@ -164,6 +190,15 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     }
     return result;
   }, [watchProgress, activeCatalog]);
+
+  const handleResumeContinueWatching = (item: ContentItem) => {
+    const wp = getProgress(item.id);
+    let savedEp = undefined;
+    if (item.type === 'series' && wp?.episodeId && Array.isArray(item.seasons)) {
+      savedEp = item.seasons.flatMap(s => s.episodes).find(e => e.id === wp.episodeId);
+    }
+    startPlaying(item, savedEp);
+  };
 
   // Memoize all category & genre slices for instant smooth rendering
   const {
@@ -258,7 +293,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         categoryLabel="IN PROGRESS"
         title="Continue Watching"
         items={inProgressItems}
-        onSelect={onSelectItem}
+        onSelect={handleResumeContinueWatching}
         onSeeAll={() => onNavigate('library')}
       />
     );

@@ -55,6 +55,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
     activeSubscription,
     pendingSubscription,
     hasActiveSubscription,
+    plansEnabled,
     openSubscriptionModal,
     openWatchPassModal,
     openPlanSelector,
@@ -319,14 +320,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
         </button>
 
         {/* Unified Active Passes & Subscriptions Tab */}
+        {plansEnabled && (
         <button
           onClick={() => setActiveSection('subscription')}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            padding: '10px 18px',
-            borderRadius: '12px',
+            padding: '8px 14px',
+            borderRadius: '10px',
             border: activeSection === 'subscription' || activeSection === 'watchpasses' ? '1px solid rgba(245, 166, 35, 0.4)' : '1px solid transparent',
             backgroundColor: activeSection === 'subscription' || activeSection === 'watchpasses' ? 'rgba(245, 166, 35, 0.12)' : 'rgba(255, 255, 255, 0.04)',
             color: activeSection === 'subscription' || activeSection === 'watchpasses' ? 'var(--brand-gold, #F5C518)' : 'var(--text-secondary)',
@@ -366,6 +368,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
             </span>
           ) : null}
         </button>
+        )}
 
         {/* My Saved List / Watchlist Tab */}
         <button
@@ -433,20 +436,20 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
             style={{
               backgroundColor: 'var(--bg-surface)',
               border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: '24px',
-              padding: 'clamp(20px, 4vw, 32px)',
+              borderRadius: '16px',
+              padding: '14px 16px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '20px',
-              marginBottom: '24px',
-              boxShadow: '0 12px 30px rgba(0, 0, 0, 0.4)'
+              gap: '12px',
+              marginBottom: '14px',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '18px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
               <div
                 style={{
-                  width: '72px',
-                  height: '72px',
+                  width: '54px',
+                  height: '54px',
                   borderRadius: '50%',
                   backgroundColor: '#161624',
                   border: '2px solid var(--brand-gold)',
@@ -454,9 +457,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                   alignItems: 'center',
                   justifyContent: 'center',
                   color: 'var(--brand-gold)',
-                  fontSize: '24px',
+                  fontSize: '20px',
                   fontWeight: 800,
-                  boxShadow: '0 4px 16px rgba(245, 166, 35, 0.3)',
+                  boxShadow: '0 4px 12px rgba(245, 166, 35, 0.25)',
                   flexShrink: 0
                 }}
               >
@@ -464,8 +467,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
               </div>
 
               <div style={{ flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#FFFFFF' }}>{user.name}</h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>{user.name}</h2>
                   {isAuthenticated && (
                     <span
                       style={{
@@ -481,17 +484,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                     </span>
                   )}
                 </div>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginTop: '2px' }}>{user.email}</p>
-                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>Plan:</span>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginTop: '2px', marginBottom: 0 }}>{user.email}</p>
+                {plansEnabled && (
+                <div style={{ marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Plan:</span>
                   <span style={{
-                    fontSize: '13px',
+                    fontSize: '12px',
                     fontWeight: 800,
                     color: hasActiveSubscription || userWatchPasses.activePasses.length > 0 ? '#10B981' : 'var(--brand-gold, #F5C518)'
                   }}>
                     {currentPlanName}
                   </span>
                 </div>
+                )}
               </div>
 
               {isAuthenticated && (
@@ -575,6 +580,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
           </div>
 
           {/* Active Passes & Subscriptions Shortcut Strip */}
+          {plansEnabled && (
           <div
             onClick={() => {
               if (!hasAnyActivePlan) {
@@ -589,9 +595,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
               justifyContent: 'space-between',
               backgroundColor: hasAnyActivePlan ? 'rgba(16, 185, 129, 0.08)' : 'rgba(245, 166, 35, 0.08)',
               border: `1px solid ${hasAnyActivePlan ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 166, 35, 0.3)'}`,
-              borderRadius: '16px',
-              padding: '18px 20px',
-              marginBottom: '24px',
+              borderRadius: '14px',
+              padding: '12px 14px',
+              marginBottom: '14px',
               cursor: 'pointer',
               transition: 'all var(--transition-fast)'
             }}
@@ -660,15 +666,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
               )}
             </div>
           </div>
+          )}
 
           {/* Navigation Shortcuts List */}
           <div
             style={{
               backgroundColor: 'var(--bg-surface)',
               border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: '20px',
+              borderRadius: '14px',
               overflow: 'hidden',
-              marginBottom: '24px'
+              marginBottom: '14px'
             }}
           >
             <button
@@ -678,16 +685,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 width: '100%',
-                padding: '16px 20px',
+                padding: '11px 14px',
                 borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
                 color: '#FFFFFF'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <Film size={18} color="var(--brand-gold)" />
-                <span style={{ fontSize: '15px', fontWeight: 600 }}>Purchased Films & Series</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Film size={17} color="var(--brand-gold)" />
+                <span style={{ fontSize: '14px', fontWeight: 600 }}>Purchased Films & Series</span>
               </div>
-              <ChevronRight size={18} color="var(--text-muted)" />
+              <ChevronRight size={17} color="var(--text-muted)" />
             </button>
 
             <button
@@ -697,18 +704,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 width: '100%',
-                padding: '16px 20px',
+                padding: '11px 14px',
                 borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
                 color: '#FFFFFF'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <Bookmark size={18} color="var(--brand-gold)" />
-                <span style={{ fontSize: '15px', fontWeight: 600 }}>My Saved List</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Bookmark size={17} color="var(--brand-gold)" />
+                <span style={{ fontSize: '14px', fontWeight: 600 }}>My Saved List</span>
               </div>
-              <ChevronRight size={18} color="var(--text-muted)" />
+              <ChevronRight size={17} color="var(--text-muted)" />
             </button>
 
+            {plansEnabled && (
             <button
               onClick={() => setActiveSection('subscription')}
               style={{
@@ -716,17 +724,18 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 width: '100%',
-                padding: '16px 20px',
+                padding: '11px 14px',
                 borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
                 color: '#FFFFFF'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <Crown size={18} color="var(--brand-gold)" />
-                <span style={{ fontSize: '15px', fontWeight: 600 }}>My Subscription & OTT Plans</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Crown size={17} color="var(--brand-gold)" />
+                <span style={{ fontSize: '14px', fontWeight: 600 }}>My Subscription & OTT Plans</span>
               </div>
-              <ChevronRight size={18} color="var(--text-muted)" />
+              <ChevronRight size={17} color="var(--text-muted)" />
             </button>
+            )}
 
             <button
               onClick={() => setActiveSection('settings')}
@@ -735,15 +744,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 width: '100%',
-                padding: '16px 20px',
+                padding: '11px 14px',
                 color: '#FFFFFF'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <Settings size={18} color="var(--brand-gold)" />
-                <span style={{ fontSize: '15px', fontWeight: 600 }}>Settings & Security Preferences</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Settings size={17} color="var(--brand-gold)" />
+                <span style={{ fontSize: '14px', fontWeight: 600 }}>Settings & Security Preferences</span>
               </div>
-              <ChevronRight size={18} color="var(--text-muted)" />
+              <ChevronRight size={17} color="var(--text-muted)" />
             </button>
           </div>
 

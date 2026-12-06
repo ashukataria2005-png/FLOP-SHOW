@@ -40,6 +40,7 @@ import {
   Check,
   Languages,
   Smartphone,
+  Cast,
 } from 'lucide-react';
 import { AdPreroll, AdConfig } from './AdPreroll';
 import { api } from '../../services/api';
@@ -52,6 +53,7 @@ export const VideoPlayer: React.FC = () => {
     closePlayer,
     getProgress,
     saveWatchProgress,
+    showToast,
   } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -182,14 +184,36 @@ export const VideoPlayer: React.FC = () => {
     };
   }, []);
 
+  // Reset zoomMode to 'fit' (scale 1, object-contain) on every new video/episode launch
+  useEffect(() => {
+    setZoomMode('fit');
+  }, [activePlayerContent?.id, activeEpisode?.id]);
+
+  // Keep --app-vh synced to exact innerHeight across mobile orientation changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const updateAppVh = () => {
+      document.documentElement.style.setProperty('--app-vh', `${window.innerHeight * 0.01}px`);
+    };
+    updateAppVh();
+    window.addEventListener('resize', updateAppVh);
+    window.addEventListener('orientationchange', updateAppVh);
+    return () => {
+      window.removeEventListener('resize', updateAppVh);
+      window.removeEventListener('orientationchange', updateAppVh);
+    };
+  }, []);
+
   // Fetch native advertisement config for active content
   useEffect(() => {
     let active = true;
+    setAdConfig(null);
+    setAdFinished(false);
     setAdChecking(true);
     api.content.getAdsConfig()
       .then(cfg => {
         if (active) {
-          if (cfg && cfg.enabled && cfg.mediaUrl && cfg.mediaUrl.trim() !== '') {
+          if (cfg && cfg.enabled) {
             setAdConfig(cfg);
             setAdFinished(false);
           } else {
@@ -302,6 +326,13 @@ export const VideoPlayer: React.FC = () => {
         const parsedAudio = mapHlsAudioTracks(hls.audioTracks);
         setAudioTracks(parsedAudio);
         setActiveAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
+        const existing = getProgress(activePlayerContent.id, activeEpisode?.id);
+        if (existing && !existing.completed && (existing.percent || 0) < 90 && existing.currentTime > 2) {
+          try {
+            video.currentTime = existing.currentTime;
+            setCurrentTime(existing.currentTime);
+          } catch {}
+        }
         video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
       });
 
@@ -353,6 +384,77 @@ export const VideoPlayer: React.FC = () => {
       setAudioTracks([]);
     }
   }, [activePlayerContent, currentVideoSrc, isEmbed, adChecking, adFinished, adConfig?.enabled]);
+
+  const isEmbedForEffect = Boolean(
+    activePlayerContent &&
+    (parseYouTubeUrl(currentVideoSrc || '').isYouTube || parseEmbedUrl(currentVideoSrc || '').isEmbed)
+  );
+  const lastProgressSyncRef = useRef<number>(0);
+
+  // Record embed playback start immediately in Continue Watching
+  useEffect(() => {
+    if (!activePlayerContent || !isEmbedForEffect || adChecking || (!adFinished && adConfig?.enabled)) return;
+    saveWatchProgress({
+      contentId: activePlayerContent.id,
+      contentType: activePlayerContent.type,
+      title: activePlayerContent.title,
+      posterUrl: activePlayerContent.posterUrl,
+      percent: 10,
+      currentTime: 0,
+      duration: 0,
+      episodeId: activeEpisode?.id,
+      seasonNumber: activeEpisode?.seasonNumber,
+      episodeNumber: activeEpisode?.episodeNumber,
+      completed: false,
+    });
+    api.library.saveProgress({
+      contentId: activePlayerContent.id,
+      episodeId: activeEpisode?.id,
+      progressPercent: 10,
+      currentTimeSeconds: 0,
+      durationSeconds: 0,
+    }).catch(() => {});
+  }, [activePlayerContent?.id, activeEpisode?.id, isEmbedForEffect, adChecking, adFinished, adConfig?.enabled]);
+
+  // Save watch progress on beforeunload / visibilitychange
+  useEffect(() => {
+    if (!activePlayerContent) return;
+    const flushOnExit = () => {
+      const vid = videoRef.current;
+      if (vid && vid.duration > 0 && vid.currentTime > 1) {
+        const pct = Math.min(100, Math.round((vid.currentTime / vid.duration) * 100));
+        saveWatchProgress({
+          contentId: activePlayerContent.id,
+          contentType: activePlayerContent.type,
+          title: activePlayerContent.title,
+          posterUrl: activePlayerContent.posterUrl,
+          percent: pct,
+          currentTime: Math.round(vid.currentTime),
+          duration: Math.round(vid.duration),
+          episodeId: activeEpisode?.id,
+          seasonNumber: activeEpisode?.seasonNumber,
+          episodeNumber: activeEpisode?.episodeNumber,
+        });
+        api.library.saveProgress({
+          contentId: activePlayerContent.id,
+          episodeId: activeEpisode?.id,
+          progressPercent: pct,
+          currentTimeSeconds: Math.round(vid.currentTime),
+          durationSeconds: Math.round(vid.duration),
+        }).catch(() => {});
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushOnExit();
+    };
+    window.addEventListener('beforeunload', flushOnExit);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      flushOnExit();
+      window.removeEventListener('beforeunload', flushOnExit);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [activePlayerContent?.id, activeEpisode?.id]);
 
   const activeAudioLabel = useMemo(() => {
     if (audioTracks.length === 0) return 'Original';
@@ -414,30 +516,49 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
-  // ── Time update → save progress ───────────────────────────────────────────
+  // ── Time update → save progress (throttled to 5s, guarded against initial 0s overwrite) ───
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
     const cur = videoRef.current.currentTime;
     const dur = videoRef.current.duration || 1;
     setCurrentTime(cur);
     setDuration(dur);
-    saveWatchProgress({
-      contentId: activePlayerContent.id,
-      contentType: activePlayerContent.type,
-      title: activePlayerContent.title,
-      posterUrl: activePlayerContent.posterUrl,
-      percent: Math.round((cur / dur) * 100),
-      currentTime: cur,
-      duration: dur,
-      episodeId: activeEpisode?.id,
-      seasonNumber: activeEpisode?.seasonNumber,
-      episodeNumber: activeEpisode?.episodeNumber,
-    });
+    const now = Date.now();
+    if (cur > 1 && dur > 0 && now - lastProgressSyncRef.current >= 5000) {
+      lastProgressSyncRef.current = now;
+      const pct = Math.min(100, Math.round((cur / dur) * 100));
+      saveWatchProgress({
+        contentId: activePlayerContent.id,
+        contentType: activePlayerContent.type,
+        title: activePlayerContent.title,
+        posterUrl: activePlayerContent.posterUrl,
+        percent: pct,
+        currentTime: Math.round(cur),
+        duration: Math.round(dur),
+        episodeId: activeEpisode?.id,
+        seasonNumber: activeEpisode?.seasonNumber,
+        episodeNumber: activeEpisode?.episodeNumber,
+      });
+      api.library.saveProgress({
+        contentId: activePlayerContent.id,
+        episodeId: activeEpisode?.id,
+        progressPercent: pct,
+        currentTimeSeconds: Math.round(cur),
+        durationSeconds: Math.round(dur),
+      }).catch(() => {});
+    }
   };
 
   const handleLoadedMetadata = () => {
     if (!videoRef.current) return;
     setDuration(videoRef.current.duration || 0);
+    const existing = getProgress(activePlayerContent.id, activeEpisode?.id);
+    if (existing && !existing.completed && (existing.percent || 0) < 90 && existing.currentTime > 2) {
+      try {
+        videoRef.current.currentTime = existing.currentTime;
+        setCurrentTime(existing.currentTime);
+      } catch {}
+    }
     if (!hlsRef.current) {
       const native = mapNativeVideoAudioTracks(videoRef.current);
       if (native.tracks.length > 0) {
@@ -582,7 +703,47 @@ export const VideoPlayer: React.FC = () => {
     setShowAudioMenu(false);
   };
 
+  const handleCast = async () => {
+    const vid = videoRef.current as any;
+    try {
+      if (vid?.remote && typeof vid.remote.prompt === 'function') {
+        await vid.remote.prompt();
+        return;
+      }
+      if (typeof vid?.webkitShowPlaybackTargetPicker === 'function') {
+        vid.webkitShowPlaybackTargetPicker();
+        return;
+      }
+      showToast('Use your browser or device Cast / AirPlay menu to cast to TV.', 'info');
+    } catch {
+      showToast('No Cast / AirPlay devices available right now.', 'info');
+    }
+  };
+
   const handleClose = async () => {
+    const vid = videoRef.current;
+    if (vid && vid.duration > 0 && vid.currentTime > 1) {
+      const pct = Math.min(100, Math.round((vid.currentTime / vid.duration) * 100));
+      saveWatchProgress({
+        contentId: activePlayerContent.id,
+        contentType: activePlayerContent.type,
+        title: activePlayerContent.title,
+        posterUrl: activePlayerContent.posterUrl,
+        percent: pct,
+        currentTime: Math.round(vid.currentTime),
+        duration: Math.round(vid.duration),
+        episodeId: activeEpisode?.id,
+        seasonNumber: activeEpisode?.seasonNumber,
+        episodeNumber: activeEpisode?.episodeNumber,
+      });
+      api.library.saveProgress({
+        contentId: activePlayerContent.id,
+        episodeId: activeEpisode?.id,
+        progressPercent: pct,
+        currentTimeSeconds: Math.round(vid.currentTime),
+        durationSeconds: Math.round(vid.duration),
+      }).catch(() => {});
+    }
     setCssRotated(false);
     await exitLandscapeFullscreen();
     closePlayer();
@@ -616,13 +777,35 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
+  // Defer mounting main movie/iframe while checking Admin Ad configuration
+  if (adChecking) {
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 2500,
+          backgroundColor: '#000000',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: 'rgba(255, 255, 255, 0.72)',
+          fontSize: '14px',
+          fontWeight: 600,
+        }}
+      >
+        Preparing playback...
+      </div>
+    );
+  }
+
   // Render native advertisement pre-roll before main playback
-  if (!adFinished && adConfig && adConfig.enabled && adConfig.mediaUrl && !adChecking) {
+  if (!adFinished && adConfig && adConfig.enabled) {
     return (
       <AdPreroll
         adConfig={adConfig}
         onComplete={() => setAdFinished(true)}
-        onClose={closePlayer}
+        onClose={handleClose}
       />
     );
   }
@@ -661,8 +844,8 @@ export const VideoPlayer: React.FC = () => {
               inset: 0,
               width: '100vw',
               maxWidth: '100vw',
-              height: '100dvh',
-              maxHeight: '100dvh',
+              height: 'calc(var(--app-vh, 1dvh) * 100)',
+              maxHeight: 'calc(var(--app-vh, 1dvh) * 100)',
             }),
       }}
     >
@@ -790,6 +973,32 @@ export const VideoPlayer: React.FC = () => {
             webkit-playsinline="true"
             onTimeUpdate={handleTimeUpdate}
             onLoadedMetadata={handleLoadedMetadata}
+            onPause={() => {
+              setIsPlaying(false);
+              const vid = videoRef.current;
+              if (vid && vid.duration > 0 && vid.currentTime > 1) {
+                const pct = Math.min(100, Math.round((vid.currentTime / vid.duration) * 100));
+                saveWatchProgress({
+                  contentId: activePlayerContent.id,
+                  contentType: activePlayerContent.type,
+                  title: activePlayerContent.title,
+                  posterUrl: activePlayerContent.posterUrl,
+                  percent: pct,
+                  currentTime: Math.round(vid.currentTime),
+                  duration: Math.round(vid.duration),
+                  episodeId: activeEpisode?.id,
+                  seasonNumber: activeEpisode?.seasonNumber,
+                  episodeNumber: activeEpisode?.episodeNumber,
+                });
+                api.library.saveProgress({
+                  contentId: activePlayerContent.id,
+                  episodeId: activeEpisode?.id,
+                  progressPercent: pct,
+                  currentTimeSeconds: Math.round(vid.currentTime),
+                  durationSeconds: Math.round(vid.duration),
+                }).catch(() => {});
+              }
+            }}
             onError={handleVideoError}
             onClick={togglePlay}
             onEnded={() => {
@@ -1342,6 +1551,27 @@ export const VideoPlayer: React.FC = () => {
                 aria-label="Toggle Video Zoom"
               >
                 {zoomMode.toUpperCase()}
+              </button>
+
+              {/* Cast / AirPlay */}
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); handleCast(); }}
+                onTouchStart={(e) => e.stopPropagation()}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  padding: '4px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                title="Cast to TV / AirPlay"
+                aria-label="Cast Video"
+              >
+                <Cast size={18} />
               </button>
 
               {/* Settings Gear */}

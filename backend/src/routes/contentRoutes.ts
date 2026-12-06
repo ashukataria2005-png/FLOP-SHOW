@@ -4,10 +4,13 @@ import { adminService } from '../services/adminService.js';
 
 export const contentRouter = Router();
 
+const PUBLIC_CACHE_HEADER = 'public, max-age=60, stale-while-revalidate=300';
+
 // GET /api/content/featured
 contentRouter.get('/featured', async (_req, res, next) => {
   try {
     const items = await contentService.getFeatured();
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ items });
   } catch (err) {
     next(err);
@@ -18,6 +21,7 @@ contentRouter.get('/featured', async (_req, res, next) => {
 const getGenresHandler = async (_req: any, res: any, next: any) => {
   try {
     const genres = await contentService.getGenres();
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ genres, categories: genres });
   } catch (err) {
     next(err);
@@ -38,6 +42,7 @@ contentRouter.get('/movies', async (req, res, next) => {
       limit,
       all: isAll,
     });
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ count: items.length, items });
   } catch (err) {
     next(err);
@@ -56,6 +61,7 @@ contentRouter.get('/series', async (req, res, next) => {
       limit,
       all: isAll,
     });
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ count: items.length, items });
   } catch (err) {
     next(err);
@@ -95,6 +101,7 @@ contentRouter.get('/', async (req, res, next) => {
       all: isAll,
     });
 
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ count: items.length, items });
   } catch (err) {
     next(err);
@@ -105,6 +112,7 @@ contentRouter.get('/', async (req, res, next) => {
 contentRouter.get('/hero', async (_req, res, next) => {
   try {
     const hero = await contentService.getHero();
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ hero });
   } catch (err) {
     next(err);
@@ -115,6 +123,7 @@ contentRouter.get('/hero', async (_req, res, next) => {
 contentRouter.get('/spotlight', async (_req, res, next) => {
   try {
     const spotlights = await contentService.getSpotlights();
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ spotlight: spotlights[0] || null, spotlights });
   } catch (err) {
     next(err);
@@ -125,6 +134,7 @@ contentRouter.get('/spotlight', async (_req, res, next) => {
 contentRouter.get('/spotlights', async (_req, res, next) => {
   try {
     const spotlights = await contentService.getSpotlights();
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ spotlights });
   } catch (err) {
     next(err);
@@ -146,7 +156,26 @@ contentRouter.get('/theme', async (_req, res, next) => {
   try {
     const settings = await adminService.getSettings();
     const theme = settings.app_theme || 'flopshow-gold';
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ theme });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/content/settings (Public App Settings including Plans & Monetization master toggle)
+contentRouter.get('/settings', async (_req, res, next) => {
+  try {
+    const settings = await adminService.getSettings();
+    const plansEnabled = settings.plans_enabled !== 'false';
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({
+      plansEnabled,
+      plans_enabled: plansEnabled,
+      app_theme: settings.app_theme || 'flopshow-gold',
+      maintenance_mode: settings.maintenance_mode === 'true',
+      allow_guest_browsing: settings.allow_guest_browsing !== 'false',
+    });
   } catch (err) {
     next(err);
   }

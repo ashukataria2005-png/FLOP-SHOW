@@ -43,6 +43,7 @@ import {
   Check,
   Languages,
   Smartphone,
+  Cast,
 } from 'lucide-react';
 
 export interface MediaPlayerSource {
@@ -99,7 +100,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   onNextEpisode,
   hasNextEpisode,
 }) => {
-  const { saveWatchProgress } = useApp();
+  const { saveWatchProgress, showToast } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -342,15 +343,37 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
   // ─── ALL HOOKS UNCONDITIONAL — Rules of Hooks requires this ─────────────────
 
+  // Reset zoomMode to 'fit' (scale 1, object-contain) on every new video/episode launch
+  useEffect(() => {
+    setZoomMode('fit');
+  }, [source?.contentId, source?.episodeId, activeUrl]);
+
+  // Keep --app-vh synced to exact innerHeight across mobile orientation changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const updateAppVh = () => {
+      document.documentElement.style.setProperty('--app-vh', `${window.innerHeight * 0.01}px`);
+    };
+    updateAppVh();
+    window.addEventListener('resize', updateAppVh);
+    window.addEventListener('orientationchange', updateAppVh);
+    return () => {
+      window.removeEventListener('resize', updateAppVh);
+      window.removeEventListener('orientationchange', updateAppVh);
+    };
+  }, []);
+
   // Fetch ad config once per content/episode for MAIN type
   useEffect(() => {
     let active = true;
     if (source?.mediaType === 'MAIN') {
+      setAdConfig(null);
+      setAdFinished(false);
       setAdChecking(true);
       api.content.getAdsConfig()
         .then(cfg => {
           if (active) {
-            if (cfg && cfg.enabled && cfg.mediaUrl && cfg.mediaUrl.trim() !== '') {
+            if (cfg && cfg.enabled) {
               setAdConfig(cfg);
               setAdFinished(false);
             } else {
@@ -366,6 +389,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           if (active) setAdChecking(false);
         });
     } else {
+      setAdConfig(null);
       setAdFinished(true);
       setAdChecking(false);
     }
@@ -675,6 +699,31 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     }
   }, [activeUrl, isYouTube, isEmbed, adChecking, adFinished, adConfig?.enabled, source?.initialTimeSeconds]);
 
+  // Record embed playback start immediately in Continue Watching (since cross-origin iframes hide currentTime)
+  useEffect(() => {
+    if (!source || !source.contentId || source.mediaType === 'TRAILER') return;
+    if (!isEmbed || isYouTube || adChecking || (!adFinished && adConfig?.enabled)) return;
+
+    saveWatchProgress({
+      contentId: source.contentId,
+      contentType: source.episodeId ? 'series' : 'movie',
+      title: source.title,
+      posterUrl: source.poster || '',
+      percent: 10,
+      currentTime: 0,
+      duration: 0,
+      episodeId: source.episodeId,
+      completed: false,
+    });
+    api.library.saveProgress({
+      contentId: source.contentId,
+      episodeId: source.episodeId,
+      progressPercent: 10,
+      currentTimeSeconds: 0,
+      durationSeconds: 0,
+    }).catch(() => {});
+  }, [isEmbed, isYouTube, adChecking, adFinished, adConfig?.enabled, source?.contentId, source?.episodeId]);
+
   // Cleanup HLS instance on component unmount
   useEffect(() => {
     return () => {
@@ -751,7 +800,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   }
 
   // Render Pre-roll Advertisement if active and not yet finished
-  if (!adFinished && adConfig && adConfig.enabled && adConfig.mediaUrl) {
+  if (!adFinished && adConfig && adConfig.enabled) {
     return (
       <AdPreroll
         adConfig={adConfig}
@@ -1031,6 +1080,23 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     setShowSettings(false);
   };
 
+  const handleCast = async () => {
+    const vid = videoRef.current as any;
+    try {
+      if (vid?.remote && typeof vid.remote.prompt === 'function') {
+        await vid.remote.prompt();
+        return;
+      }
+      if (typeof vid?.webkitShowPlaybackTargetPicker === 'function') {
+        vid.webkitShowPlaybackTargetPicker();
+        return;
+      }
+      showToast('Use your browser or device Cast / AirPlay menu to cast to TV.', 'info');
+    } catch {
+      showToast('No Cast / AirPlay devices available right now.', 'info');
+    }
+  };
+
   const handleClose = async () => {
     setCssRotated(false);
     await exitLandscapeFullscreen();
@@ -1074,8 +1140,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               inset: 0,
               width: '100vw',
               maxWidth: '100vw',
-              height: '100dvh',
-              maxHeight: '100dvh',
+              height: 'calc(var(--app-vh, 1dvh) * 100)',
+              maxHeight: 'calc(var(--app-vh, 1dvh) * 100)',
             }),
       }}
     >
@@ -2052,6 +2118,27 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 aria-label="Toggle Video Zoom"
               >
                 {zoomMode.toUpperCase()}
+              </button>
+
+              {/* Cast / AirPlay */}
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); handleCast(); }}
+                onTouchStart={(e) => e.stopPropagation()}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '6px'
+                }}
+                title="Cast to TV / AirPlay"
+                aria-label="Cast Video"
+              >
+                <Cast size={19} />
               </button>
 
               {/* Settings Gear Icon */}

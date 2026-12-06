@@ -37,6 +37,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     user,
     hasActiveSubscription,
     hasActiveWatchPass,
+    plansEnabled,
     openPlanSelector
   } = useApp();
 
@@ -259,7 +260,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           </div>
 
           {/* Upgrade Banner in Drawer */}
-          {!hasActiveSubscription && (
+          {plansEnabled && !hasActiveSubscription && (
             <button
               onClick={() => {
                 onClose();

@@ -32,11 +32,12 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
   onClose
 }) => {
   const duration = Math.max(1, Number(adConfig.durationSeconds) || 10);
-  const skipDelay = Math.max(0, Number(adConfig.skipAfterSeconds) || 0);
+  const skipDelay = adConfig.skipEnabled ? Math.max(1, Number(adConfig.skipAfterSeconds) || 5) : duration;
 
   const [remaining, setRemaining] = useState<number>(duration);
   const [elapsed, setElapsed] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(true);
+  const [mediaError, setMediaError] = useState<boolean>(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hasFinishedRef = useRef<boolean>(false);
   const onCompleteRef = useRef(onComplete);
@@ -54,12 +55,12 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
     }
   }, []);
 
-  // If no media URL or disabled, fail gracefully and start content immediately
+  // Only skip immediately if ads are disabled
   useEffect(() => {
-    if (!adConfig.enabled || !adConfig.mediaUrl || !adConfig.mediaUrl.trim()) {
+    if (!adConfig.enabled) {
       handleFinished();
     }
-  }, [adConfig.enabled, adConfig.mediaUrl, handleFinished]);
+  }, [adConfig.enabled, handleFinished]);
 
   // Stable Wall-Clock Countdown Timer
   useEffect(() => {
@@ -177,7 +178,9 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
           </span>
           <span style={{ fontSize: '13px', color: '#6B7280' }}>•</span>
           <span style={{ fontSize: '13px', fontWeight: 800, color: '#FFFFFF' }}>
-            {remaining}s
+            {adConfig.skipEnabled && !canSkip
+              ? `Ad • Skip in ${skipCountdown}s`
+              : `Ad ends in ${remaining}s`}
           </span>
         </div>
       </div>
@@ -193,7 +196,30 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
           position: 'relative'
         }}
       >
-        {adConfig.type === 'IMAGE' ? (
+        {mediaError || !resolvedMediaUrl ? (
+          <div
+            style={{
+              maxWidth: '520px',
+              width: '88vw',
+              padding: '28px 24px',
+              borderRadius: '14px',
+              background: 'linear-gradient(145deg, rgba(24,24,34,0.95), rgba(12,12,18,0.98))',
+              border: '1px solid rgba(245, 197, 24, 0.35)',
+              textAlign: 'center',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.8)',
+            }}
+          >
+            <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.1em', color: '#F5C518', textTransform: 'uppercase', marginBottom: '8px' }}>
+              Sponsored Advertisement
+            </div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#FFFFFF', marginBottom: '8px' }}>
+              {adConfig.title || 'FLOPSHOW Sponsor'}
+            </div>
+            <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.68)' }}>
+              Your video will begin automatically in {remaining}s
+            </div>
+          </div>
+        ) : adConfig.type === 'IMAGE' ? (
           <img
             src={resolvedMediaUrl}
             alt="Advertisement"
@@ -205,8 +231,8 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
               boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8)'
             }}
             onError={() => {
-              // Fail gracefully: if ad media fails to load, start requested content
-              handleFinished();
+              // Keep ad countdown running with sponsored fallback card instead of skipping
+              setMediaError(true);
             }}
           />
         ) : (
@@ -222,9 +248,14 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
                 height: '100%',
                 objectFit: 'contain'
               }}
+              onEnded={() => {
+                if (!adConfig.skipEnabled || elapsed >= skipDelay) {
+                  handleFinished();
+                }
+              }}
               onError={() => {
-                // Fail gracefully: if ad video fails to load or play, start content
-                handleFinished();
+                // Keep ad countdown running with sponsored fallback card instead of skipping
+                setMediaError(true);
               }}
             />
 

@@ -16,6 +16,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
     activeSubscription,
     hasActiveWatchPass,
     activeWatchPass,
+    plansEnabled,
     openPlanSelector
   } = useApp();
 
@@ -192,7 +193,8 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           <Search size={18} />
         </button>
 
-        {/* Desktop Plan Badge (hidden on mobile viewports < 768px) */}
+        {/* Desktop Plan Badge (hidden on mobile viewports < 768px or when Plans & Monetization is OFF) */}
+        {plansEnabled && (
         <div className="header-plan-badge" style={{ display: 'none', alignItems: 'center' }}>
           {(() => {
           if (hasActiveSubscription && activeSubscription) {
@@ -340,6 +342,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           );
         })()}
         </div>
+        )}
 
         {/* User Avatar Circle */}
         <button

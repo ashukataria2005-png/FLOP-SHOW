@@ -12,7 +12,7 @@ interface ContentCardProps {
 }
 
 export const ContentCard: React.FC<ContentCardProps> = ({ item, onSelect, width, compact }) => {
-  const { isOwned, getProgress, monetizationMode } = useApp();
+  const { isOwned, getProgress, monetizationMode, plansEnabled } = useApp();
   const owned = isOwned(item.id);
   const progress = getProgress(item.id);
 
@@ -95,8 +95,8 @@ export const ContentCard: React.FC<ContentCardProps> = ({ item, onSelect, width,
             </span>
           )}
           {owned && <Badge type="OWNED" />}
-          {!owned && (item.isFree || item.price === 0) && <Badge type="FREE" />}
-          {!owned && !item.isFree && item.price > 0 && monetizationMode === 'PER_CONTENT' && <Badge type="PRICE" price={item.price} />}
+          {!owned && plansEnabled && (item.isFree || item.price === 0) && <Badge type="FREE" />}
+          {!owned && plansEnabled && !item.isFree && item.price > 0 && monetizationMode === 'PER_CONTENT' && <Badge type="PRICE" price={item.price} />}
           {item.isNow && <Badge type="NOW" />}
         </div>
 

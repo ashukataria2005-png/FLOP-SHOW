@@ -6,6 +6,7 @@ import { monetizationService } from './monetizationService.js';
 import { subscriptionService } from './subscriptionService.js';
 import { watchPassService } from './watchPassService.js';
 import { getAdapter } from '../db/adapter.js';
+import { adminService } from './adminService.js';
 import { parseYouTubeUrl, isValidMediaUrl } from '../utils/mediaUrl.js';
 import { cineproService } from './cineproService.js';
 import { isCineproConfigured } from '../config/env.js';
@@ -287,7 +288,9 @@ export const mediaService = {
     // 4. Active Watch Pass across catalog -> access allowed
     // 5. Active full subscription -> access allowed according to existing subscription rules
     // 6. Otherwise -> access denied
-    const isFree = content.price === 0;
+    const settings = await adminService.getSettings().catch(() => ({} as Record<string, string>));
+    const plansDisabled = settings.plans_enabled === 'false';
+    const isFree = content.price === 0 || plansDisabled;
     const isAdmin = userRole === 'ADMIN';
     const isOwned = isAdmin || (userId ? await purchaseRepository.isOwned(userId, content.id) : false);
     const hasActivePass = userId ? await watchPassService.hasActivePass(userId) : false;
@@ -461,7 +464,9 @@ export const mediaService = {
     // 4. Active Watch Pass across catalog -> access allowed
     // 5. Active full subscription -> access allowed according to existing subscription rules
     // 6. Otherwise -> access denied
-    const isFree = episode.price === 0;
+    const epSettings = await adminService.getSettings().catch(() => ({} as Record<string, string>));
+    const epPlansDisabled = epSettings.plans_enabled === 'false';
+    const isFree = episode.price === 0 || epPlansDisabled;
     const isAdmin = userRole === 'ADMIN';
     const isOwned = isAdmin || (userId ? await purchaseRepository.isOwned(userId, episode.content_id) : false);
     const hasActivePass = userId ? await watchPassService.hasActivePass(userId) : false;

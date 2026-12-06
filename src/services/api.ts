@@ -496,6 +496,25 @@ export const api = {
       }
     },
 
+    async getPublicSettings(): Promise<{
+      plansEnabled: boolean;
+      app_theme?: string;
+      maintenance_mode?: boolean;
+      allow_guest_browsing?: boolean;
+    }> {
+      try {
+        const data = await request<any>('/settings');
+        return {
+          plansEnabled: data?.plansEnabled !== false && data?.plans_enabled !== false,
+          app_theme: data?.app_theme,
+          maintenance_mode: Boolean(data?.maintenance_mode),
+          allow_guest_browsing: data?.allow_guest_browsing !== false,
+        };
+      } catch {
+        return { plansEnabled: true };
+      }
+    },
+
     async getDetails(idOrSlug: string): Promise<ContentItem> {
       const data = await request<{ item: any }>(`/content/${idOrSlug}`);
       return adaptDbContentToFrontend(data.item);

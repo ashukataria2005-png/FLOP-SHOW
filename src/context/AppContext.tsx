@@ -74,6 +74,59 @@ function clearCachedEntitlement(userId?: string | null): void {
   }
 }
 
+const CATALOG_CACHE_KEY = 'flopshow_catalog_cache_v1';
+
+function readCatalogCache(): ContentItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCatalogCache(items: ContentItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function withStartupTimeout<T>(promise: Promise<T>, ms = 4000): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('Startup request timeout')), ms)),
+  ]);
+}
+
+const CONTINUE_WATCHING_CACHE_KEY = 'flopshow_continue_watching_v1';
+
+function readContinueWatchingCache(): WatchProgress[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CONTINUE_WATCHING_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeContinueWatchingCache(items: WatchProgress[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(CONTINUE_WATCHING_CACHE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function isDemoStreamUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
   return (
@@ -154,6 +207,9 @@ interface AppContextType {
   subscriptionTargetStep: 'choose' | 'pay';
 
   // Monetization Mode & Subscriptions
+  plansEnabled: boolean;
+  setPlansEnabled: (enabled: boolean) => void;
+  canWatch: (item?: ContentItem | null) => boolean;
   monetizationMode: 'PER_CONTENT' | 'SUBSCRIPTION';
   subscriptionPlans: Array<{
     id: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
@@ -274,6 +330,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return token ? loadFromStorage('my_list', INITIAL_MY_LIST) : [];
   });
   const [watchProgress, setWatchProgress] = useState<WatchProgress[]>(() => {
+    const cached = readContinueWatchingCache();
+    if (cached.length > 0) return cached;
     const token = getStoredUserToken();
     return token ? loadFromStorage('watch_progress', INITIAL_WATCH_PROGRESS) : [];
   });
@@ -299,9 +357,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [theme]);
 
-  // Catalog state starts empty until live backend catalog loads (prevents fake poster flash)
-  const [catalog, setCatalog] = useState<ContentItem[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
+  // Catalog hydrates synchronously from localStorage cache (<100ms) then refreshes silently in background
+  const [catalog, setCatalog] = useState<ContentItem[]>(() => readCatalogCache());
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(() => readCatalogCache().length === 0);
 
   // Modal states
   const [activeModal, setActiveModal] = useState<'purchase' | 'recharge' | 'auth' | 'subscription' | 'watchpass' | 'plan_selector' | null>(null);
@@ -312,6 +370,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [planSelectorTarget, setPlanSelectorTarget] = useState<ContentItem | null>(null);
 
   const openPlanSelector = (item?: ContentItem | null) => {
+    if (!plansEnabled) return;
     setPlanSelectorTarget(item || null);
     setActiveModal('plan_selector');
   };
@@ -322,6 +381,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const openWatchPassModal = (item?: ContentItem | null, defaultPlan?: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D', initialStep: 'choose' | 'pay' = 'choose') => {
+    if (!plansEnabled) return;
     setWatchPassTarget(item || null);
     if (defaultPlan) setWatchPassInitialPlan(defaultPlan);
     setWatchPassInitialStep(initialStep);
@@ -363,6 +423,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   // Monetization Mode & Subscription states
+  const [plansEnabled, setPlansEnabledState] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return localStorage.getItem('flopshow_plans_enabled_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const setPlansEnabled = (enabled: boolean) => {
+    setPlansEnabledState(enabled);
+    try {
+      localStorage.setItem('flopshow_plans_enabled_v1', String(enabled));
+    } catch {}
+    if (!enabled) {
+      setActiveModal(prev => (prev === 'plan_selector' || prev === 'subscription' || prev === 'watchpass' || prev === 'purchase' ? null : prev));
+    }
+  };
   const [monetizationMode, setMonetizationMode] = useState<'PER_CONTENT' | 'SUBSCRIPTION'>('PER_CONTENT');
   const DEFAULT_SUBSCRIPTION_PLANS: Array<{
     id: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
@@ -589,6 +666,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const openSubscriptionModal = (planId?: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY', initialStep: 'choose' | 'pay' = 'choose') => {
+    if (!plansEnabled) return;
     if (planId) {
       setSubscriptionTargetPlan(planId);
     }
@@ -600,11 +678,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveModal(null);
   };
 
-  // Fetch central catalog from backend
+  // Fetch central catalog from backend (and persist stale-while-revalidate cache)
   const refreshCatalog = async () => {
     try {
       const items = await api.content.list({ limit: 1000 });
-      setCatalog(Array.isArray(items) ? items : []);
+      const normalized = Array.isArray(items) ? items : [];
+      setCatalog(normalized);
+      writeCatalogCache(normalized);
     } catch (err) {
       console.warn('[Catalog] Failed to load live catalog:', err);
     } finally {
@@ -613,75 +693,89 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   useEffect(() => {
-    refreshCatalog();
-    refreshMonetizationConfig();
-
-    // Sync theme setting from central backend
-    api.content.getTheme().then(serverTheme => {
-      if (serverTheme === 'netflix-red' || serverTheme === 'flopshow-gold') {
-        setTheme(serverTheme as AppTheme);
-      }
-    }).catch(() => {
-      // Keep local default
-    });
-
     // Lock embed config strictly to vidsrc.pm template
     saveEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
 
     const token = tokenStorage.get();
-    if (token) {
-      // Validate token with backend and restore user session
-      api.auth.me().then(({ user: serverUser, wallet: serverWallet }) => {
-        if (serverUser) {
-          const isSuper = Boolean(
-            serverUser.is_super_admin === 1 ||
-            serverUser.is_super_admin === true ||
-            (serverUser.email && serverUser.email.toLowerCase() === 'ashukataria2005@gmail.com')
-          );
-          const perms = Array.isArray(serverUser.permissions)
-            ? serverUser.permissions
-            : (isSuper ? ['analytics', 'monetization', 'promos', 'payments', 'catalog', 'users', 'settings'] : []);
 
-          const restoredUser: User = {
-            id: serverUser.id,
-            name: serverUser.name,
-            email: serverUser.email,
-            avatarInitials: (serverUser.name || '').trim().split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2) || 'U',
-            joinedDate: serverUser.createdAt ? new Date(serverUser.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : formatCurrentDate(),
-            role: serverUser.role,
-            is_super_admin: isSuper,
-            permissions: perms,
-            status: serverUser.status || 'ACTIVE',
-            last_login_at: serverUser.last_login_at || null,
-          };
-          setUser(restoredUser);
-          saveToStorage('flops_user', restoredUser);
-          saveToStorage('user', restoredUser);
-          if (serverWallet?.balanceRupees !== undefined) {
-            setWalletBalance(serverWallet.balanceRupees);
+    // Fire all startup requests in parallel with 4s abort timeout on non-critical secondary calls
+    const startupTasks: Array<Promise<unknown>> = [
+      refreshCatalog(),
+      withStartupTimeout(refreshMonetizationConfig(), 4000),
+      withStartupTimeout(
+        api.content.getPublicSettings().then(pub => {
+          setPlansEnabled(pub.plansEnabled);
+          if (pub.app_theme === 'netflix-red' || pub.app_theme === 'flopshow-gold') {
+            setTheme(pub.app_theme as AppTheme);
           }
-          setIsAuthenticated(true);
+        }),
+        4000
+      ),
+      withStartupTimeout(
+        api.content.getTheme().then(serverTheme => {
+          if (serverTheme === 'netflix-red' || serverTheme === 'flopshow-gold') {
+            setTheme(serverTheme as AppTheme);
+          }
+        }),
+        4000
+      ),
+    ];
 
-          // Fetch purchases for restored session
-          syncPurchases();
+    if (token) {
+      startupTasks.push(
+        withStartupTimeout(api.auth.me(), 4000)
+          .then(({ user: serverUser, wallet: serverWallet }) => {
+            if (serverUser) {
+              const isSuper = Boolean(
+                serverUser.is_super_admin === 1 ||
+                serverUser.is_super_admin === true ||
+                (serverUser.email && serverUser.email.toLowerCase() === 'ashukataria2005@gmail.com')
+              );
+              const perms = Array.isArray(serverUser.permissions)
+                ? serverUser.permissions
+                : (isSuper ? ['analytics', 'monetization', 'promos', 'payments', 'catalog', 'users', 'settings'] : []);
 
-          // Sync wallet transactions from backend
-          syncTransactions();
+              const restoredUser: User = {
+                id: serverUser.id,
+                name: serverUser.name,
+                email: serverUser.email,
+                avatarInitials: (serverUser.name || '').trim().split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2) || 'U',
+                joinedDate: serverUser.createdAt ? new Date(serverUser.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : formatCurrentDate(),
+                role: serverUser.role,
+                is_super_admin: isSuper,
+                permissions: perms,
+                status: serverUser.status || 'ACTIVE',
+                last_login_at: serverUser.last_login_at || null,
+              };
+              setUser(restoredUser);
+              saveToStorage('flops_user', restoredUser);
+              saveToStorage('user', restoredUser);
+              if (serverWallet?.balanceRupees !== undefined) {
+                setWalletBalance(serverWallet.balanceRupees);
+              }
+              setIsAuthenticated(true);
 
-          // Sync watch progress from backend
-          syncProgressFromBackend();
-        }
-      }).catch(async (err: any) => {
-        // Persistent User Session:
-        // User MUST stay logged in indefinitely until they explicitly click "Log Out".
-        // Do NOT invalidate user session on window reload, cold start, or network hiccups!
-        console.warn('[Auth] Session validation offline or delayed; retaining cached user session.', err);
-      }).finally(() => {
-        setSessionLoading(false);
-      });
+              // Sync user library/progress in parallel
+              Promise.allSettled([
+                syncPurchases(),
+                syncTransactions(),
+                syncProgressFromBackend(),
+              ]).catch(() => {});
+            }
+          })
+          .catch((err: any) => {
+            // Persistent User Session: retain cached session on timeout/cold start
+            console.warn('[Auth] Session validation offline or delayed; retaining cached user session.', err);
+          })
+          .finally(() => {
+            setSessionLoading(false);
+          })
+      );
     } else {
       setSessionLoading(false);
     }
+
+    Promise.allSettled(startupTasks).catch(() => {});
   }, []);
 
   // Synchronize subscription status and purchases whenever user authentication changes
@@ -800,10 +894,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [hasActiveSubscription, hasActiveWatchPass]);
 
-  // Sync user-specific data to localStorage (only when authenticated, so guest state doesn't overwrite)
+  // Sync user-specific data to localStorage
   useEffect(() => { if (isAuthenticated) saveToStorage('purchases', purchases); }, [purchases, isAuthenticated]);
   useEffect(() => { if (isAuthenticated) saveToStorage('my_list', myList); }, [myList, isAuthenticated]);
-  useEffect(() => { if (isAuthenticated) saveToStorage('watch_progress', watchProgress); }, [watchProgress, isAuthenticated]);
+  useEffect(() => {
+    writeContinueWatchingCache(watchProgress);
+    if (isAuthenticated) saveToStorage('watch_progress', watchProgress);
+  }, [watchProgress, isAuthenticated]);
 
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -1026,6 +1123,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Purchases & Library
   const isOwned = (contentId: string): boolean => {
+    if (!plansEnabled) return true;
     const catalogItem = catalog.find(c => c.id === contentId || (c as any).slug === contentId);
     if (catalogItem && catalogItem.price === 0) return true; // Free items are always owned
     return purchases.some(p => {
@@ -1034,6 +1132,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (catalogItem && (p.contentId === catalogItem.id || (catalogItem as any).slug === p.contentId)) return true;
       return false;
     });
+  };
+
+  const canWatch = (item?: ContentItem | null): boolean => {
+    if (!plansEnabled) return true;
+    if (!item) return false;
+    return Boolean(item.isFree || item.price === 0 || isOwned(item.id) || hasActiveSubscription || hasActiveWatchPass);
   };
 
   const buyContent = async (item: ContentItem): Promise<{ success: boolean; message: string }> => {
@@ -1159,7 +1263,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const entry: WatchProgress = {
       ...progressData,
       completed: isCompleted,
-      updatedAt: formatCurrentDate()
+      updatedAt: new Date().toISOString()
     };
 
     setWatchProgress(prev => {
@@ -1169,7 +1273,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         return !(p.contentId === progressData.contentId && !p.episodeId);
       });
-      return [entry, ...filtered];
+      const updated = [entry, ...filtered];
+      writeContinueWatchingCache(updated);
+      if (isAuthenticated) {
+        saveToStorage('watch_progress', updated);
+      }
+      return updated;
     });
   };
 
@@ -1446,13 +1555,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           activeDownloadAllowed = (mediaRes as any).downloadAllowed;
         }
       } catch (err: any) {
-        if (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403))) {
+        if (plansEnabled && (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)))) {
           exitLandscapeFullscreen();
           showToast('Subscribe or get a Watch Pass to watch this title', 'info');
           openPlanSelector(content);
           return;
         }
-        if (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
+        if (plansEnabled && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)) {
           if (!skipOwnershipCheck && !isOwned(content.id) && !content.isFree) {
             exitLandscapeFullscreen();
             showToast('Subscribe or get a Watch Pass to watch this title', 'info');
@@ -1529,13 +1638,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           activeDownloadAllowed = (mediaRes as any).downloadAllowed;
         }
       } catch (err: any) {
-        if (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403))) {
+        if (plansEnabled && (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)))) {
           exitLandscapeFullscreen();
           showToast('Subscribe or get a Watch Pass to watch this title', 'info');
           openPlanSelector(content);
           return;
         }
-        if (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403) {
+        if (plansEnabled && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)) {
           if (!skipOwnershipCheck && !isOwned(content.id) && !content.isFree) {
             exitLandscapeFullscreen();
             showToast('Subscribe or get a Watch Pass to watch this title', 'info');
@@ -1734,6 +1843,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         watchPassInitialStep,
         subscriptionTargetPlan,
         subscriptionTargetStep,
+        plansEnabled,
+        setPlansEnabled,
+        canWatch,
         monetizationMode,
         subscriptionPlans,
         activeSubscription,

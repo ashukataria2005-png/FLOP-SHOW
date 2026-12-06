@@ -326,26 +326,26 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect }) => {
           height: 0 !important;
         }
 
-        /* Scaled, prominent rank numbers with refined dark charcoal / matte black styling */
+        /* Large, crisp silver-white rank numbers behind each Top 10 poster */
         .top10-rank-number {
-          font-size: 100px;
-          line-height: 0.85;
+          font-size: 115px;
+          line-height: 0.88;
           font-weight: 900;
           font-family: 'Impact', 'Bebas Neue', 'Arial Black', sans-serif;
           user-select: none;
           position: relative;
           z-index: 1;
-          margin-right: -12px;
+          margin-right: -14px;
           flex-shrink: 0;
           display: flex;
           align-items: flex-end;
           justify-content: flex-end;
-          color: #121214;
-          background: #121214;
+          color: rgba(255, 255, 255, 0.92);
+          background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(215, 220, 230, 0.78) 100%);
           -webkit-background-clip: text;
-          -webkit-text-fill-color: #121214;
-          -webkit-text-stroke: 1.5px rgba(90, 90, 100, 0.6);
-          filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.75));
+          -webkit-text-fill-color: transparent;
+          -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.85);
+          filter: drop-shadow(0 4px 18px rgba(255, 255, 255, 0.18));
         }
 
         @media (max-width: 480px) {
@@ -357,18 +357,18 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect }) => {
             width: clamp(110px, 30vw, 130px) !important;
           }
           .top10-rank-number {
-            font-size: 76px !important;
+            font-size: 92px !important;
             margin-right: -10px !important;
-            -webkit-text-stroke: 1.2px rgba(90, 90, 100, 0.6);
+            -webkit-text-stroke: 1.25px rgba(255, 255, 255, 0.85);
           }
         }
 
         @media (min-width: 768px) {
           .top10-rank-number {
-            font-size: 140px;
-            line-height: 0.82;
-            margin-right: -16px;
-            -webkit-text-stroke: 1.5px rgba(90, 90, 100, 0.6);
+            font-size: 155px;
+            line-height: 0.85;
+            margin-right: -18px;
+            -webkit-text-stroke: 1.8px rgba(255, 255, 255, 0.85);
           }
         }
       `}</style>

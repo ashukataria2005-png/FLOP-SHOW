@@ -42,7 +42,7 @@ interface AdminSettingsPageProps {
 }
 
 export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigateTab }) => {
-  const { theme, setTheme, showToast } = useApp();
+  const { theme, setTheme, plansEnabled, setPlansEnabled, showToast } = useApp();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -76,6 +76,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         if (res.settings.default_resolution) setDefaultResolution(res.settings.default_resolution);
         if (res.settings.maintenance_mode !== undefined) setMaintenanceMode(res.settings.maintenance_mode === 'true');
         if (res.settings.allow_guest_browsing !== undefined) setAllowGuestBrowsing(res.settings.allow_guest_browsing === 'true');
+        if (res.settings.plans_enabled !== undefined) setPlansEnabled(res.settings.plans_enabled !== 'false');
         if (res.settings.app_theme && (res.settings.app_theme === 'netflix-red' || res.settings.app_theme === 'flopshow-gold')) {
           setTheme(res.settings.app_theme as any);
         }
@@ -209,6 +210,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         default_resolution: defaultResolution,
         maintenance_mode: String(maintenanceMode),
         allow_guest_browsing: String(allowGuestBrowsing),
+        plans_enabled: String(plansEnabled),
         app_theme: theme,
         embed_server_templates: JSON.stringify(normalizedEmbeds)
       });
@@ -413,6 +415,35 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {/* Plans & Monetization System Master Toggle */}
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '14px 16px',
+                borderRadius: '10px',
+                backgroundColor: plansEnabled ? 'rgba(16, 185, 129, 0.08)' : 'rgba(245, 197, 24, 0.08)',
+                border: plansEnabled ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(245, 197, 24, 0.3)',
+                cursor: 'pointer'
+              }}
+            >
+              <div>
+                <span style={{ fontSize: '14px', fontWeight: 700, color: plansEnabled ? '#34D399' : '#F5C518', display: 'block' }}>
+                  Plans &amp; Monetization System ({plansEnabled ? 'ON — Paid Plans Active' : 'OFF — 100% Free Watching'})
+                </span>
+                <span style={{ fontSize: '12px', color: '#9CA3AF' }}>
+                  When OFF, all movies and series are 100% free for everyone and all Plans, Pricing, Upgrade &amp; Subscribe UI is hidden.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={plansEnabled}
+                onChange={e => setPlansEnabled(e.target.checked)}
+                style={{ width: '18px', height: '18px', accentColor: '#10B981', cursor: 'pointer' }}
+              />
+            </label>
+
             {/* Maintenance Mode Toggle */}
             <label
               style={{

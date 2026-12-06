@@ -23,8 +23,8 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
       style={{
         width: '100%',
         maxWidth: 'var(--max-width, 1400px)',
-        margin: '28px auto',
-        padding: '0 20px',
+        margin: '14px auto',
+        padding: '0 16px',
         boxSizing: 'border-box',
         position: 'relative'
       }}
@@ -33,16 +33,16 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
       <div
         style={{
           position: 'absolute',
-          inset: '0 20px',
-          background: 'radial-gradient(ellipse at 50% 50%, rgba(37, 99, 235, 0.22) 0%, rgba(14, 165, 233, 0.08) 50%, transparent 75%)',
-          filter: 'blur(32px)',
-          borderRadius: '24px',
+          inset: '0 16px',
+          background: 'radial-gradient(ellipse at 50% 50%, rgba(37, 99, 235, 0.18) 0%, rgba(14, 165, 233, 0.06) 50%, transparent 75%)',
+          filter: 'blur(24px)',
+          borderRadius: '16px',
           pointerEvents: 'none',
           zIndex: 0
         }}
       />
 
-      {/* Main Glassmorphic Card */}
+      {/* Compact Glassmorphic Card */}
       <div
         style={{
           position: 'relative',
@@ -51,14 +51,14 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
           backdropFilter: 'blur(20px)',
           WebkitBackdropFilter: 'blur(20px)',
           border: '1px solid rgba(59, 130, 246, 0.35)',
-          borderRadius: '20px',
-          padding: '24px 28px',
-          boxShadow: '0 20px 50px -10px rgba(0, 0, 0, 0.7), 0 0 30px rgba(37, 99, 235, 0.15)',
+          borderRadius: '14px',
+          padding: '12px 16px',
+          boxShadow: '0 12px 30px -10px rgba(0, 0, 0, 0.65), 0 0 20px rgba(37, 99, 235, 0.12)',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '24px',
+          gap: '12px',
           overflow: 'hidden'
         }}
       >
@@ -76,16 +76,16 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
         />
 
         {/* Left Side: Icon, Header & Value Points */}
-        <div style={{ flex: '1 1 520px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
           {/* Header with Circular Telegram Icon */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div
               style={{
-                width: '46px',
-                height: '46px',
+                width: '36px',
+                height: '36px',
                 borderRadius: '50%',
                 background: 'linear-gradient(135deg, #0088cc 0%, #29b6f6 100%)',
-                boxShadow: '0 4px 18px rgba(0, 136, 204, 0.45)',
+                boxShadow: '0 4px 12px rgba(0, 136, 204, 0.4)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -93,7 +93,7 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
                 flexShrink: 0
               }}
             >
-              <Send size={22} style={{ transform: 'translate(-1px, 1px)' }} />
+              <Send size={17} style={{ transform: 'translate(-1px, 1px)' }} />
             </div>
 
             <div>
@@ -101,21 +101,21 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '11px',
+                  gap: '5px',
+                  fontSize: '10px',
                   fontWeight: 800,
-                  letterSpacing: '0.12em',
+                  letterSpacing: '0.1em',
                   textTransform: 'uppercase',
                   color: '#38BDF8',
-                  marginBottom: '2px'
+                  marginBottom: '1px'
                 }}
               >
-                <Zap size={13} fill="#38BDF8" />
+                <Zap size={11} fill="#38BDF8" />
                 <span>OFFICIAL COMMUNITY</span>
               </div>
               <h3
                 style={{
-                  fontSize: 'clamp(20px, 3.2vw, 26px)',
+                  fontSize: 'clamp(16px, 2.5vw, 20px)',
                   fontWeight: 800,
                   color: '#FFFFFF',
                   margin: 0,
@@ -132,50 +132,51 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
           <div
             style={{
               display: 'flex',
-              flexDirection: 'column',
-              gap: '8px',
-              marginTop: '4px'
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              gap: '6px 14px',
+              marginTop: '2px'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Star
-                size={16}
+                size={13}
                 fill="#38BDF8"
                 color="#38BDF8"
                 style={{ filter: 'drop-shadow(0 0 6px rgba(56, 189, 248, 0.8))', flexShrink: 0 }}
               />
-              <span style={{ fontSize: '14.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.92)' }}>
-                Request Any Movies & Web Series
+              <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.9)' }}>
+                Request Any Movies &amp; Web Series
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Star
-                size={16}
+                size={13}
                 fill="#38BDF8"
                 color="#38BDF8"
                 style={{ filter: 'drop-shadow(0 0 6px rgba(56, 189, 248, 0.8))', flexShrink: 0 }}
               />
-              <span style={{ fontSize: '14.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.92)' }}>
-                Daily High-Speed Updates & Direct Releases
+              <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.9)' }}>
+                Daily Updates &amp; Direct Releases
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Star
-                size={16}
+                size={13}
                 fill="#38BDF8"
                 color="#38BDF8"
                 style={{ filter: 'drop-shadow(0 0 6px rgba(56, 189, 248, 0.8))', flexShrink: 0 }}
               />
-              <span style={{ fontSize: '14.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.92)' }}>
-                Instant Bug Reports & Feature Requests
+              <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.9)' }}>
+                Instant Bug Reports &amp; Requests
               </span>
             </div>
           </div>
         </div>
 
-        {/* Right Side: High-Visibility Glowing CTA Button */}
+        {/* Right Side: Compact Glowing CTA Button */}
         <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center' }}>
           <a
             href={targetUrl}
@@ -184,16 +185,16 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '10px',
-              padding: '14px 28px',
-              borderRadius: '14px',
+              gap: '7px',
+              padding: '9px 16px',
+              borderRadius: '10px',
               background: 'linear-gradient(135deg, #0088cc 0%, #0284c7 50%, #0369a1 100%)',
               color: '#FFFFFF',
               fontWeight: 800,
-              fontSize: '15px',
+              fontSize: '13.5px',
               letterSpacing: '0.01em',
               textDecoration: 'none',
-              boxShadow: '0 8px 24px rgba(2, 132, 199, 0.5), 0 0 15px rgba(56, 189, 248, 0.4)',
+              boxShadow: '0 6px 16px rgba(2, 132, 199, 0.45), 0 0 10px rgba(56, 189, 248, 0.35)',
               border: '1px solid rgba(255, 255, 255, 0.25)',
               transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
               cursor: 'pointer'

@@ -1,5 +1,6 @@
 import express, { Express, Request, Response } from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import fs from 'fs';
 import path from 'path';
 import { authRouter, handleAdminLogin } from './routes/authRoutes.js';
@@ -72,6 +73,13 @@ export function createServer(): Express {
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type']
   }));
   app.use(express.json());
+  app.use(compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      if (req.path.startsWith('/api/proxy')) return false;
+      return compression.filter(req, res);
+    },
+  }));
 
   // Serve uploaded media files with full HTTP 206 Range, MIME type, and streaming support
   const uploadDir = config.uploadDir;
@@ -253,6 +261,10 @@ export function createServer(): Express {
   });
   app.get('/api/spotlights', (req, res, next) => {
     req.url = '/spotlights' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
+    contentRouter(req, res, next);
+  });
+  app.get('/api/settings', (req, res, next) => {
+    req.url = '/settings' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
 

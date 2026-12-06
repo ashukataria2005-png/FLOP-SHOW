@@ -8,7 +8,8 @@ import {
   Volume1,
   VolumeX,
   Maximize,
-  Minimize
+  Minimize,
+  Cast
 } from 'lucide-react';
 import { QualityLevel } from '../../../types/mediaPlayer';
 import { QualitySelector } from './QualitySelector';
@@ -25,6 +26,7 @@ interface PlayerControlsProps {
   visible: boolean;
   zoomMode?: 'fit' | 'fill' | 'zoom';
   onToggleZoom?: () => void;
+  onCast?: () => void;
   qualities?: QualityLevel[];
   currentQuality?: number;
   onTogglePlay: () => void;
@@ -47,6 +49,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   visible,
   zoomMode = 'fit',
   onToggleZoom,
+  onCast,
   qualities = [],
   currentQuality = -1,
   onTogglePlay,
@@ -395,6 +398,34 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               aria-label="Toggle Video Zoom"
             >
               {zoomMode.toUpperCase()}
+            </button>
+          )}
+
+          {onCast && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCast();
+              }}
+              onTouchStart={(e) => e.stopPropagation()}
+              style={{
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: 'none',
+                color: '#FFFFFF',
+                width: '36px',
+                height: '36px',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+              title="Cast to TV / AirPlay"
+              aria-label="Cast Video"
+            >
+              <Cast size={17} />
             </button>
           )}
 

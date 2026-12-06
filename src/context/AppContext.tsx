@@ -18,8 +18,61 @@ import {
   buildFallbackEmbedServers,
   saveEmbedTemplates,
   DEFAULT_EMBED_SERVER_TEMPLATES,
+  isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
+
+const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
+
+interface CachedEntitlement {
+  hasActiveSubscription: boolean;
+  activeSubscription: any | null;
+  hasActiveWatchPass: boolean;
+  activeWatchPass: any | null;
+}
+
+function readCachedEntitlement(userId?: string | null): CachedEntitlement | null {
+  if (!userId || userId === 'guest-user' || typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${ENTITLEMENT_CACHE_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    // Validate expiry timestamp if present
+    const subEnd = parsed.activeSubscription?.end_date ? new Date(parsed.activeSubscription.end_date).getTime() : null;
+    const subValid = Boolean(parsed.hasActiveSubscription && (!subEnd || subEnd > Date.now()));
+    const passEnd = parsed.activeWatchPass?.expires_at ? new Date(parsed.activeWatchPass.expires_at).getTime() : null;
+    const passValid = Boolean(parsed.hasActiveWatchPass && (!passEnd || passEnd > Date.now()));
+    return {
+      hasActiveSubscription: subValid,
+      activeSubscription: subValid ? parsed.activeSubscription : null,
+      hasActiveWatchPass: passValid,
+      activeWatchPass: passValid ? parsed.activeWatchPass : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedEntitlement(userId: string | null | undefined, data: CachedEntitlement): void {
+  if (!userId || userId === 'guest-user' || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`${ENTITLEMENT_CACHE_PREFIX}${userId}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearCachedEntitlement(userId?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (userId) {
+      localStorage.removeItem(`${ENTITLEMENT_CACHE_PREFIX}${userId}`);
+    }
+  } catch {
+    // Ignore
+  }
+}
 
 function isDemoStreamUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
@@ -131,6 +184,7 @@ interface AppContextType {
   activeWatchPass: any | null;
   activeWatchPasses: any[];
   hasActiveWatchPass: boolean;
+  entitlementLoading: boolean;
   userWatchPasses: { activePasses: any[]; expiredPasses: any[]; pendingPasses: any[] };
   refreshMonetizationConfig: () => Promise<void>;
   refreshSubscriptionStatus: () => Promise<void>;
@@ -280,33 +334,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setWatchPassInitialStep('choose');
   };
 
-  // Lock background page scrolling when any modal is open without suppressing the modal's own touch gestures.
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if (activeModal !== null) {
-      const originalBodyOverflow = document.body.style.overflow;
-      const originalDocOverflow = document.documentElement.style.overflow;
-      const originalBodyTouchAction = document.body.style.touchAction;
-      const originalHtmlTouchAction = document.documentElement.style.touchAction;
-
-      document.body.style.overflow = 'hidden';
-      document.documentElement.style.overflow = 'hidden';
-      document.body.style.touchAction = '';
-      document.documentElement.style.touchAction = '';
-
-      return () => {
-        document.body.style.overflow = originalBodyOverflow;
-        document.documentElement.style.overflow = originalDocOverflow;
-        document.body.style.touchAction = originalBodyTouchAction;
-        document.documentElement.style.touchAction = originalHtmlTouchAction;
-      };
-    }
-  }, [activeModal]);
-
   // Player state
   const [activePlayerContent, setActivePlayerContent] = useState<ContentItem | null>(null);
   const [activeEpisode, setActiveEpisode] = useState<Episode | null>(null);
   const [activeMediaSource, setActiveMediaSource] = useState<MediaPlayerSource | null>(null);
+
+  // Lock background page scrolling only while modal is open; never restore a stale 'hidden' value
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (activeModal !== null) {
+      document.body.style.overflow = 'hidden';
+      document.documentElement.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = '';
+        document.documentElement.style.overflow = '';
+        document.body.style.pointerEvents = '';
+        document.documentElement.style.pointerEvents = '';
+      };
+    } else if (!activeMediaSource) {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.pointerEvents = '';
+      document.documentElement.style.pointerEvents = '';
+    }
+  }, [activeModal, activeMediaSource]);
 
   // Toast state
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -332,16 +383,38 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     priceRupees: number;
     description: string;
   }>>(DEFAULT_SUBSCRIPTION_PLANS);
-  const [activeSubscription, setActiveSubscription] = useState<any>(null);
+  const [activeSubscription, setActiveSubscription] = useState<any>(() => {
+    const token = getStoredUserToken();
+    const stored = getStoredUserProfile();
+    return token && stored ? (readCachedEntitlement(stored.id)?.activeSubscription ?? null) : null;
+  });
   const [pendingSubscription, setPendingSubscription] = useState<any>(null);
-  const [hasActiveSubscription, setHasActiveSubscription] = useState<boolean>(false);
+  const [hasActiveSubscription, setHasActiveSubscription] = useState<boolean>(() => {
+    const token = getStoredUserToken();
+    const stored = getStoredUserProfile();
+    return Boolean(token && stored && readCachedEntitlement(stored.id)?.hasActiveSubscription);
+  });
   const [userWatchPasses, setUserWatchPasses] = useState<{ activePasses: any[]; expiredPasses: any[]; pendingPasses: any[] }>({
     activePasses: [],
     expiredPasses: [],
     pendingPasses: []
   });
-  const [activeWatchPass, setActiveWatchPass] = useState<any | null>(null);
-  const [hasActiveWatchPass, setHasActiveWatchPass] = useState<boolean>(false);
+  const [activeWatchPass, setActiveWatchPass] = useState<any | null>(() => {
+    const token = getStoredUserToken();
+    const stored = getStoredUserProfile();
+    return token && stored ? (readCachedEntitlement(stored.id)?.activeWatchPass ?? null) : null;
+  });
+  const [hasActiveWatchPass, setHasActiveWatchPass] = useState<boolean>(() => {
+    const token = getStoredUserToken();
+    const stored = getStoredUserProfile();
+    return Boolean(token && stored && readCachedEntitlement(stored.id)?.hasActiveWatchPass);
+  });
+  const [entitlementLoading, setEntitlementLoading] = useState<boolean>(() => {
+    const token = getStoredUserToken();
+    const stored = getStoredUserProfile();
+    if (!token) return false;
+    return !readCachedEntitlement(stored?.id);
+  });
   const [subscriptionTargetPlan, setSubscriptionTargetPlan] = useState<'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY'>('MONTHLY');
   const [subscriptionTargetStep, setSubscriptionTargetStep] = useState<'choose' | 'pay'>('choose');
 
@@ -405,6 +478,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setUserWatchPasses({ activePasses: [], expiredPasses: [], pendingPasses: [] });
       setActiveWatchPass(null);
       setHasActiveWatchPass(false);
+      setEntitlementLoading(false);
       return;
     }
     try {
@@ -413,9 +487,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         api.watchPasses.getMyPasses()
       ]);
 
+      let nextHasSub = hasActiveSubscription;
+      let nextSub = activeSubscription;
+      let nextHasPass = hasActiveWatchPass;
+      let nextPass = activeWatchPass;
+
       if (statusRes.status === 'fulfilled' && statusRes.value) {
-        setHasActiveSubscription(Boolean(statusRes.value.hasActiveSubscription));
-        setActiveSubscription(statusRes.value.activeSubscription || null);
+        nextHasSub = Boolean(statusRes.value.hasActiveSubscription);
+        nextSub = statusRes.value.activeSubscription || null;
+        setHasActiveSubscription(nextHasSub);
+        setActiveSubscription(nextSub);
         setPendingSubscription(statusRes.value.pendingSubscription || null);
       }
 
@@ -423,12 +504,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const active = Array.isArray(passRes.value.activePasses) ? passRes.value.activePasses : [];
         const expired = Array.isArray(passRes.value.expiredPasses) ? passRes.value.expiredPasses : [];
         const pending = Array.isArray(passRes.value.pendingPasses) ? passRes.value.pendingPasses : [];
+        nextHasPass = active.length > 0;
+        nextPass = active.length > 0 ? active[0] : null;
         setUserWatchPasses({ activePasses: active, expiredPasses: expired, pendingPasses: pending });
-        setActiveWatchPass(active.length > 0 ? active[0] : null);
-        setHasActiveWatchPass(active.length > 0);
+        setActiveWatchPass(nextPass);
+        setHasActiveWatchPass(nextHasPass);
       }
+
+      writeCachedEntitlement(user?.id, {
+        hasActiveSubscription: nextHasSub,
+        activeSubscription: nextSub,
+        hasActiveWatchPass: nextHasPass,
+        activeWatchPass: nextPass,
+      });
     } catch {
       // Offline fallback
+    } finally {
+      setEntitlementLoading(false);
     }
   };
 
@@ -626,37 +718,55 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Proactive background session refresh to prevent random expiry during long editing sessions
+  // Background tab / bfcache resume recovery + proactive session/entitlement refresh
   useEffect(() => {
-    if (!isAuthenticated) return;
-
-    const interval = setInterval(() => {
-      const token = tokenStorage.get();
-      if (token) {
-        api.auth.refresh().catch(() => {
-          // Ignore background refresh errors
-        });
+    const recoverViewportInteractivity = () => {
+      if (typeof document === 'undefined') return;
+      if (!activeModal && !activeMediaSource) {
+        document.body.style.overflow = '';
+        document.documentElement.style.overflow = '';
+        document.body.style.pointerEvents = 'auto';
+        document.documentElement.style.pointerEvents = 'auto';
       }
-    }, 4 * 60 * 60 * 1000); // every 4 hours
+    };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        const token = tokenStorage.get();
-        if (token) {
-          api.auth.refresh().catch(() => {});
-          refreshSubscriptionStatus().catch(() => {});
-          syncPurchases().catch(() => {});
+        recoverViewportInteractivity();
+        if (isAuthenticated) {
+          const token = tokenStorage.get();
+          if (token) {
+            api.auth.refresh().catch(() => {});
+            refreshSubscriptionStatus().catch(() => {});
+            syncPurchases().catch(() => {});
+          }
         }
       }
     };
 
+    const handlePageShow = () => {
+      recoverViewportInteractivity();
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
+
+    let interval: ReturnType<typeof setInterval> | null = null;
+    if (isAuthenticated) {
+      interval = setInterval(() => {
+        const token = tokenStorage.get();
+        if (token) {
+          api.auth.refresh().catch(() => {});
+        }
+      }, 4 * 60 * 60 * 1000);
+    }
 
     return () => {
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, activeModal, activeMediaSource]);
 
   // Real-time entitlement polling:
   // When a user has a pending subscription or watch pass request,
@@ -753,6 +863,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     saveToStorage('flops_user', newUser);
     saveToStorage('user', newUser);
     setIsAuthenticated(true);
+    const cachedEnt = readCachedEntitlement(userId);
+    if (cachedEnt) {
+      setHasActiveSubscription(cachedEnt.hasActiveSubscription);
+      setActiveSubscription(cachedEnt.activeSubscription);
+      setHasActiveWatchPass(cachedEnt.hasActiveWatchPass);
+      setActiveWatchPass(cachedEnt.activeWatchPass);
+      setEntitlementLoading(false);
+    } else {
+      setEntitlementLoading(true);
+    }
     // Use the authoritative server wallet balance; reset purchases so we re-sync from backend.
     setWalletBalance(typeof serverWalletBalance === 'number' ? serverWalletBalance : 0);
     setPurchases([]);
@@ -787,6 +907,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUserWatchPasses({ activePasses: [], expiredPasses: [], pendingPasses: [] });
     setActiveWatchPass(null);
     setHasActiveWatchPass(false);
+    setActiveSubscription(null);
+    setPendingSubscription(null);
+    setHasActiveSubscription(false);
+    setEntitlementLoading(false);
+    clearCachedEntitlement(user?.id);
     // Clear persisted per-user keys from localStorage
     saveToStorage('flops_user', GUEST_USER);
     saveToStorage('user', GUEST_USER);
@@ -1227,7 +1352,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (content.trailerUrl && sourceUrl === content.trailerUrl) {
         sourceUrl = '';
       }
-      if (isDemoStreamUrl(sourceUrl)) {
+      if (isDemoStreamUrl(sourceUrl) || isLegacyOrInvalidPlaybackUrl(sourceUrl)) {
         sourceUrl = '';
       }
 
@@ -1251,7 +1376,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
+      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl) || isLegacyOrInvalidPlaybackUrl(sourceUrl)) {
         exitLandscapeFullscreen();
         showToast(`No playable video is currently configured for Episode ${ep.episodeNumber}: "${ep.title}".`, 'info');
         return;
@@ -1301,7 +1426,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (content.trailerUrl && sourceUrl === content.trailerUrl) {
         sourceUrl = '';
       }
-      if (isDemoStreamUrl(sourceUrl)) {
+      if (isDemoStreamUrl(sourceUrl) || isLegacyOrInvalidPlaybackUrl(sourceUrl)) {
         sourceUrl = '';
       }
 
@@ -1325,7 +1450,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
+      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl) || isLegacyOrInvalidPlaybackUrl(sourceUrl)) {
         exitLandscapeFullscreen();
         showToast(`No playable video is currently configured for "${content.title}".`, 'info');
         return;
@@ -1481,6 +1606,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         activeWatchPass,
         activeWatchPasses: userWatchPasses.activePasses,
         hasActiveWatchPass,
+        entitlementLoading,
         userWatchPasses,
         refreshMonetizationConfig,
         refreshSubscriptionStatus,

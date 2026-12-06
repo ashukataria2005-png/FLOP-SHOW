@@ -64,19 +64,7 @@ export const SubscriptionModal: React.FC = () => {
     || plans[0]
     || fallbackPlans[0];
 
-  // 1. Background Movie Screen Scroll Lock jab modal open ho
-  useEffect(() => {
-    if (activeModal === 'subscription') {
-      const origBodyOverflow = document.body.style.overflow;
-      const origHtmlOverflow = document.documentElement.style.overflow;
-      document.body.style.overflow = 'hidden';
-      document.documentElement.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = origBodyOverflow || '';
-        document.documentElement.style.overflow = origHtmlOverflow || '';
-      };
-    }
-  }, [activeModal]);
+  // Scroll lock managed centrally in AppContext when activeModal !== null
 
   useEffect(() => {
     if (activeModal === 'subscription') {

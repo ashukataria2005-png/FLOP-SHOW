@@ -53,7 +53,9 @@ export const CANONICAL_CATALOG_MAPPINGS: Record<string, { externalId: string; me
   'scam-1992-the-harshad-mehta-story-2020': { externalId: '111188', mediaType: 'tv' },
   'scam-1992': { externalId: '111188', mediaType: 'tv' },
   'panchayat': { externalId: '101352', mediaType: 'tv' },
-  'panchayat-2020': { externalId: '101352', mediaType: 'tv' }
+  'panchayat-2020': { externalId: '101352', mediaType: 'tv' },
+  'matka-king-2026': { externalId: '249765', mediaType: 'tv' },
+  'matka-king': { externalId: '249765', mediaType: 'tv' }
 };
 
 export const contentProviderMappingRepository = {

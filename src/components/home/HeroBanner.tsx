@@ -10,7 +10,7 @@ interface HeroBannerProps {
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetails }) => {
-  const { isOwned, playTrailer, monetizationMode, hasActiveSubscription } = useApp();
+  const { isOwned, playTrailer, monetizationMode, hasActiveSubscription, hasActiveWatchPass } = useApp();
 
   // Deduplicate and resolve active slides
   const slides = React.useMemo(() => {
@@ -286,9 +286,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
                   >
                     <Play size={18} fill="currentColor" />
                     <span>
-                      {monetizationMode === 'SUBSCRIPTION'
-                        ? (hasActiveSubscription || owned || slide.isFree || slide.price === 0 ? 'Watch now' : 'Subscribe to Watch')
-                        : (owned || slide.isFree || slide.price === 0 ? 'Watch now' : `Buy for ₹${slide.price}`)}
+                      {hasActiveSubscription || hasActiveWatchPass || owned || slide.isFree || slide.price === 0
+                        ? 'Watch now'
+                        : (monetizationMode === 'SUBSCRIPTION' ? 'Subscribe to Watch' : `Buy for ₹${slide.price}`)}
                     </span>
                   </button>
 

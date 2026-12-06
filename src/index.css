@@ -1069,13 +1069,24 @@ div:has(> table) {
   object-fit: contain;
 }
 
+.media-player-container,
+.video-player-container {
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: 100vh !important;
+  max-height: 100dvh !important;
+  overflow: hidden !important;
+}
+
 .media-player-container:fullscreen,
 .media-player-container:-webkit-full-screen,
 .media-player-container.is-fullscreen {
   width: 100vw !important;
   height: 100vh !important;
+  height: 100dvh !important;
   max-width: 100vw !important;
   max-height: 100vh !important;
+  max-height: 100dvh !important;
   background: #000000 !important;
   inset: 0 !important;
   position: fixed !important;
@@ -1085,15 +1096,16 @@ div:has(> table) {
 @supports (padding: env(safe-area-inset-left)) {
   .player-controls-safe,
   .player-controls-top {
-    padding-top: max(16px, env(safe-area-inset-top)) !important;
-    padding-left: max(20px, env(safe-area-inset-left)) !important;
-    padding-right: max(20px, env(safe-area-inset-right)) !important;
+    padding-top: max(12px, env(safe-area-inset-top)) !important;
+    padding-left: max(16px, env(safe-area-inset-left)) !important;
+    padding-right: max(16px, env(safe-area-inset-right)) !important;
   }
 
   .player-controls-bottom {
-    padding-bottom: max(24px, env(safe-area-inset-bottom)) !important;
-    padding-left: max(24px, env(safe-area-inset-left)) !important;
-    padding-right: max(24px, env(safe-area-inset-right)) !important;
+    padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
+    padding-left: max(16px, env(safe-area-inset-left)) !important;
+    padding-right: max(16px, env(safe-area-inset-right)) !important;
+    z-index: 40 !important;
   }
 }
 

@@ -57,6 +57,9 @@ export const MediaPlayerContainer: React.FC<MediaPlayerContainerProps> = ({
       ? {
           position: 'fixed',
           inset: 0,
+          width: '100vw',
+          height: '100dvh',
+          maxHeight: '100dvh',
           zIndex: 2500,
           backgroundColor: '#000000',
           display: 'flex',

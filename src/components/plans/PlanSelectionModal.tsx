@@ -47,19 +47,7 @@ export const PlanSelectionModal: React.FC = () => {
   } | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
 
-  // Background Movie Screen Scroll Lock when modal is open
-  useEffect(() => {
-    if (activeModal === 'plan_selector') {
-      const origBodyOverflow = document.body.style.overflow;
-      const origHtmlOverflow = document.documentElement.style.overflow;
-      document.body.style.overflow = 'hidden';
-      document.documentElement.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = origBodyOverflow || '';
-        document.documentElement.style.overflow = origHtmlOverflow || '';
-      };
-    }
-  }, [activeModal]);
+  // Scroll lock managed centrally in AppContext when activeModal !== null
 
   useEffect(() => {
     if (activeModal === 'plan_selector') {

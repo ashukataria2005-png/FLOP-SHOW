@@ -403,6 +403,86 @@ export function detectSourceType(urlString: string): 'YOUTUBE' | 'EMBED' | 'DIRE
 }
 
 /**
+ * Detects legacy, broken, Telegram, local download, sample, or third-party non-vidsrc.pm URLs
+ * that must be bypassed in favor of unified vidsrc.pm TMDB playback.
+ */
+export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+
+  if (lower.includes('t.me/') || lower.includes('telegram.me/') || lower.includes('telegram.org')) {
+    return true;
+  }
+
+  if (
+    lower.startsWith('/uploads/') ||
+    lower.startsWith('uploads/') ||
+    lower.includes('/uploads/videos/') ||
+    lower.includes('blob:') ||
+    lower.includes('localhost:') ||
+    lower.includes('127.0.0.1:')
+  ) {
+    return true;
+  }
+
+  if (
+    lower.includes('commondatastorage.googleapis.com') ||
+    lower.includes('test-streams.mux.dev') ||
+    lower.includes('vjs.zencdn.net') ||
+    lower.includes('filesamples.com') ||
+    lower.includes('media.w3.org')
+  ) {
+    return true;
+  }
+
+  if (lower.includes('vidsrc.pm')) {
+    return false;
+  }
+
+  const legacyHosts = [
+    'voe.sx',
+    'voe.',
+    'streamtape',
+    'dood',
+    'mixdrop',
+    'filemoon',
+    'vidfast',
+    'vidlink',
+    'vidsrc.cc',
+    'vidsrc.xyz',
+    'vidsrc.me',
+    'vidsrc.to',
+    'vidsrc.in',
+    '2embed',
+    'superembed',
+    '/embed/',
+  ];
+  if (legacyHosts.some(h => lower.includes(h))) {
+    return true;
+  }
+
+  return !isDirectPlayableStreamUrl(trimmed);
+}
+
+/**
+ * Checks whether a URL is a genuine direct playable video/HLS stream (.mp4, .m3u8, .webm, .mkv, or HLS proxy)
+ */
+export function isDirectPlayableStreamUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const lower = rawUrl.trim().toLowerCase();
+  return (
+    lower.includes('.m3u8') ||
+    lower.includes('.mp4') ||
+    lower.includes('.webm') ||
+    lower.includes('.mkv') ||
+    lower.includes('/api/proxy/hls') ||
+    lower.includes('/api/stream/')
+  );
+}
+
+/**
  * Resolves a media URL to an absolute URL if it is a relative upload/API proxy path.
  */
 export function resolveMediaUrl(rawUrl?: string | null, apiBaseUrl?: string): string {

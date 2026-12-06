@@ -67,6 +67,7 @@ const PLAN_NAME_MAP: Record<string, string> = {
   PASS_3D: '3 Days Pass',
   PASS_7D: '7 Days Pass',
   PASS_15D: '15 Days Pass',
+  PASS_30D: '30 Days Pass',
 };
 
 const PLAN_DESC_MAP: Record<string, string> = {
@@ -74,6 +75,7 @@ const PLAN_DESC_MAP: Record<string, string> = {
   PASS_3D: '3 Days Access • 720p HD • 1 Device',
   PASS_7D: '7 Days Access • 1080p Full HD • 2 Devices',
   PASS_15D: '15 Days Access • 1080p Full HD • 3 Devices',
+  PASS_30D: '30 Days Access • 1080p Full HD • 4 Devices',
 };
 
 export const watchPassService = {
@@ -218,8 +220,8 @@ export const watchPassService = {
       userEmail?: string;
     }
   ): Promise<WatchPassRecord> {
-    if (!['PASS_24H', 'PASS_3D', 'PASS_7D', 'PASS_15D'].includes(data.plan)) {
-      const err = new Error('Invalid watch pass plan selected. Choose from 24H, 3D, 7D, or 15D.');
+    if (!['PASS_24H', 'PASS_3D', 'PASS_7D', 'PASS_15D', 'PASS_30D'].includes(data.plan)) {
+      const err = new Error('Invalid watch pass plan selected. Choose from 24H, 3D, 7D, 15D, or 30D.');
       (err as any).statusCode = 400;
       throw err;
     }

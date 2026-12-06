@@ -55,9 +55,9 @@ export const VideoPlayer: React.FC = () => {
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  // Default videoFit to 'cover' for notch-to-notch horizontal full-width display
-  const [videoFit, setVideoFit] = useState<'contain' | 'cover'>('cover');
-  const toggleZoom = () => setVideoFit(prev => prev === 'contain' ? 'cover' : 'contain');
+  // Default zoom starts at 1.0 (fit / object-contain) so controls are never clipped on launch
+  const [zoomMode, setZoomMode] = useState<'fit' | 'fill' | 'zoom'>('fit');
+  const toggleZoom = () => setZoomMode(prev => prev === 'fit' ? 'fill' : prev === 'fill' ? 'zoom' : 'fit');
   const [showControls, setShowControls] = useState(true);
   const [showEpisodeDrawer, setShowEpisodeDrawer] = useState(false);
   const [selectedSeasonIndex, setSelectedSeasonIndex] = useState(0);
@@ -153,12 +153,14 @@ export const VideoPlayer: React.FC = () => {
     };
   }, []);
 
-  // Lock document body scroll while player is active
+  // Lock document body scroll while player is active (always clear cleanly on unmount)
   useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = originalOverflow;
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.pointerEvents = '';
     };
   }, []);
 
@@ -244,6 +246,8 @@ export const VideoPlayer: React.FC = () => {
   const embedInfo = parseEmbedUrl(currentVideoSrc || '');
   const isEmbed = ytInfo.isYouTube || embedInfo.isEmbed;
   const resolvedEmbedUrl = ytInfo.isYouTube ? (ytInfo.embedUrl || currentVideoSrc) : embedInfo.embedUrl;
+  const videoFit: 'contain' | 'cover' = zoomMode === 'fit' ? 'contain' : 'cover';
+  const zoomScale = zoomMode === 'zoom' ? 1.18 : (isEmbed && zoomMode === 'fill' ? 1.08 : 1);
 
   // ── HLS.js + Native HTML5 Video Stream Initialization ────────────────────
   useEffect(() => {
@@ -551,8 +555,8 @@ export const VideoPlayer: React.FC = () => {
         overflow: 'hidden',
         width: '100vw',
         maxWidth: '100vw',
-        height: '100vh',
-        maxHeight: '100vh',
+        height: '100dvh',
+        maxHeight: '100dvh',
       }}
     >
       {/* ── Video wrapper ──────────────────────────── */}
@@ -563,7 +567,7 @@ export const VideoPlayer: React.FC = () => {
             width: '100%',
             maxWidth: '100vw',
             height: '100%',
-            maxHeight: '100vh',
+            maxHeight: '100dvh',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -583,6 +587,9 @@ export const VideoPlayer: React.FC = () => {
               width: '100%',
               height: '100%',
               border: 0,
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
             }}
           />
         </div>
@@ -593,7 +600,7 @@ export const VideoPlayer: React.FC = () => {
             width: '100%',
             maxWidth: '100vw',
             height: '100%',
-            maxHeight: '100vh',
+            maxHeight: '100dvh',
             backgroundColor: '#000',
             overflow: 'hidden',
             display: 'flex',
@@ -661,8 +668,11 @@ export const VideoPlayer: React.FC = () => {
               width: '100%',
               height: '100%',
               maxWidth: '100vw',
-              maxHeight: '100vh',
+              maxHeight: '100dvh',
               objectFit: videoFit,
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
               display: 'block',
               position: 'relative',
               zIndex: 2,
@@ -683,7 +693,7 @@ export const VideoPlayer: React.FC = () => {
         </div>
       )}
 
-      {/* ── MINIMALIST TOP-RIGHT CLOSE BUTTON ONLY ── */}
+      {/* ── MINIMALIST TOP-RIGHT ZOOM TOGGLE & CLOSE BUTTON ── */}
       <div
         className="player-controls-top"
         style={{
@@ -695,12 +705,43 @@ export const VideoPlayer: React.FC = () => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-end',
-          zIndex: 35,
+          gap: '8px',
+          zIndex: 40,
           opacity: (showControls || isEmbed) ? 1 : 0,
           pointerEvents: 'none',
           transition: 'opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleZoom();
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          style={{
+            color: zoomMode !== 'fit' ? '#F5C518' : '#FFFFFF',
+            background: 'rgba(12, 12, 18, 0.7)',
+            border: zoomMode !== 'fit' ? '1px solid rgba(245, 197, 24, 0.55)' : '1px solid rgba(255, 255, 255, 0.16)',
+            borderRadius: '9999px',
+            height: isMobile ? '34px' : '38px',
+            padding: isMobile ? '0 10px' : '0 12px',
+            fontSize: '11px',
+            fontWeight: 800,
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            backdropFilter: 'blur(10px)',
+            pointerEvents: (showControls || isEmbed) ? 'auto' : 'none',
+          }}
+          title="Toggle Zoom (Fit / Fill / Zoom)"
+          aria-label="Toggle Video Zoom"
+        >
+          {zoomMode === 'fit' ? 'Fit' : zoomMode === 'fill' ? 'Fill' : 'Zoom'}
+        </button>
+
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -884,9 +925,12 @@ export const VideoPlayer: React.FC = () => {
             bottom: 0,
             left: 0,
             right: 0,
-            padding: isMobile ? '10px 16px 20px' : '16px 32px 28px',
+            paddingTop: isMobile ? '10px' : '16px',
+            paddingLeft: 'max(16px, env(safe-area-inset-left))',
+            paddingRight: 'max(16px, env(safe-area-inset-right))',
+            paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
             background: 'linear-gradient(0deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.6) 65%, transparent 100%)',
-            zIndex: 25,
+            zIndex: 40,
             opacity: showControls ? 1 : 0,
             pointerEvents: showControls ? 'auto' : 'none',
             transition: 'opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
@@ -1093,23 +1137,27 @@ export const VideoPlayer: React.FC = () => {
                 CC
               </button>
 
-              {/* Aspect Ratio Fill/Fit */}
+              {/* Aspect Ratio / Zoom Cycle (FIT / FILL / ZOOM) */}
               <button
-                onClick={toggleZoom}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleZoom();
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
                 style={{
                   background: 'rgba(255, 255, 255, 0.1)',
                   border: '1px solid rgba(255, 255, 255, 0.25)',
                   borderRadius: '4px',
-                  color: videoFit === 'cover' ? '#E50914' : '#FFFFFF',
+                  color: zoomMode !== 'fit' ? '#E50914' : '#FFFFFF',
                   padding: '2px 6px',
                   fontSize: '11px',
                   fontWeight: 800,
                   cursor: 'pointer',
                 }}
-                title={videoFit === 'contain' ? 'Zoom to Fill (Cover)' : 'Original Ratio (Fit)'}
-                aria-label="Toggle Video Aspect Ratio"
+                title="Cycle Zoom (Fit / Fill / Zoom)"
+                aria-label="Toggle Video Zoom"
               >
-                {videoFit === 'contain' ? 'FIT' : 'FILL'}
+                {zoomMode.toUpperCase()}
               </button>
 
               {/* Settings Gear */}

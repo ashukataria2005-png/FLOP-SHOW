@@ -21,11 +21,19 @@ interface DetailsPageProps {
   item: ContentItem;
   onBack: () => void;
   onSelectItem: (item: ContentItem) => void;
+  initialSeasonNumber?: number;
+  onSeasonChange?: (seasonNumber: number) => void;
 }
 
 type TabType = 'episodes' | 'more-like-this' | 'more-details';
 
-export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelectItem }) => {
+export const DetailsPage: React.FC<DetailsPageProps> = ({
+  item,
+  onBack,
+  onSelectItem,
+  initialSeasonNumber,
+  onSeasonChange,
+}) => {
   const {
     isOwned,
     openPlanSelector,
@@ -36,8 +44,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
     activeEpisode,
     catalog,
     getProgress,
-    monetizationMode,
     hasActiveSubscription,
+    hasActiveWatchPass,
+    entitlementLoading,
     openWatchPassModal,
     isAuthenticated,
     showToast
@@ -46,6 +55,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
   const [details, setDetails] = useState<ContentItem>(item);
   const [downloading, setDownloading] = useState(false);
   const [launchingPlay, setLaunchingPlay] = useState(false);
+  const [passStatusLoading, setPassStatusLoading] = useState<boolean>(false);
   const [passStatus, setPassStatus] = useState<{
     hasActivePass: boolean;
     activePass: any;
@@ -94,7 +104,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
   };
 
   const [selectedSeasonNumber, setSelectedSeasonNumber] = useState<number>(() =>
-    getInitialSeasonNumber(item.seasons)
+    initialSeasonNumber || getInitialSeasonNumber(item.seasons)
   );
 
   useEffect(() => {
@@ -105,6 +115,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
           setDetails(full);
           if (full.type === 'series' && full.seasons && full.seasons.length > 0) {
             setSelectedSeasonNumber(prev => {
+              if (initialSeasonNumber && full.seasons!.some(s => s.seasonNumber === initialSeasonNumber)) {
+                return initialSeasonNumber;
+              }
               const seasonExists = full.seasons!.some(s => s.seasonNumber === prev);
               if (seasonExists) return prev;
               return getInitialSeasonNumber(full.seasons);
@@ -114,8 +127,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
       })
       .catch(() => {});
 
-    // Check user pass status for this specific item
+    // Check user pass status for this specific item without flashing Subscribe button
     if (isAuthenticated) {
+      setPassStatusLoading(true);
       api.watchPasses.getContentStatus(item.id)
         .then(res => {
           if (res) {
@@ -127,7 +141,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
             });
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          setPassStatusLoading(false);
+        });
+    } else {
+      setPassStatusLoading(false);
     }
   }, [item.id, isAuthenticated]);
 
@@ -173,11 +192,13 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
   }, [catalog, currentItem]);
 
   const isFreeItem = Boolean(currentItem.isFree || currentItem.price === 0);
-  const hasPass = Boolean(passStatus.hasActivePass);
-  const canWatch = isFreeItem || owned || hasPass || (monetizationMode === 'SUBSCRIPTION' && hasActiveSubscription);
+  const hasPass = Boolean(passStatus.hasActivePass || hasActiveWatchPass);
+  // Any active subscription (Monthly / 3-Months / Yearly / Weekly) OR active Watch Pass OR ownership grants watch access
+  const canWatch = isFreeItem || owned || hasPass || hasActiveSubscription;
+  const checkingAccess = Boolean(isAuthenticated && !canWatch && (entitlementLoading || passStatusLoading));
 
   const handlePrimaryAction = async () => {
-    if (launchingPlay) return;
+    if (launchingPlay || checkingAccess) return;
     if (canWatch) {
       setLaunchingPlay(true);
       try {
@@ -499,11 +520,21 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
           {/* Primary Action Button */}
           <button
             onClick={handlePrimaryAction}
-            disabled={launchingPlay}
+            disabled={launchingPlay || checkingAccess}
             className="btn btn-primary btn-lg"
-            style={{ minWidth: '150px' }}
+            style={{
+              minWidth: '150px',
+              ...(checkingAccess
+                ? {
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    color: '#D1D5DB',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
+                    boxShadow: 'none',
+                  }
+                : {}),
+            }}
           >
-            {launchingPlay ? (
+            {launchingPlay || checkingAccess ? (
               <Loader2 size={18} className="animate-spin" />
             ) : (
               <Play size={18} fill="#0E0E12" />
@@ -511,6 +542,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
             <span>
               {launchingPlay
                 ? 'Loading stream...'
+                : checkingAccess
+                ? 'Checking access...'
                 : canWatch
                 ? 'Watch now'
                 : 'Subscribe to Watch'}
@@ -809,7 +842,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({ item, onBack, onSelect
                         <button
                           key={s.seasonNumber}
                           type="button"
-                          onClick={() => setSelectedSeasonNumber(s.seasonNumber)}
+                          onClick={() => {
+                            setSelectedSeasonNumber(s.seasonNumber);
+                            onSeasonChange?.(s.seasonNumber);
+                          }}
                           style={{
                             padding: '7px 18px',
                             borderRadius: 'var(--radius-pill, 9999px)',

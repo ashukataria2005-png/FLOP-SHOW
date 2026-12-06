@@ -324,6 +324,83 @@ export function buildHlsProxyUrl(rawUrl: string, referer?: string, origin?: stri
 }
 
 /**
+ * Detects legacy, broken, Telegram, local download, sample, or third-party non-vidsrc.pm embed URLs
+ * that must be bypassed in favor of unified vidsrc.pm TMDB playback.
+ */
+export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+
+  // 1. Telegram links (t.me / telegram.me / telegram.org)
+  if (lower.includes('t.me/') || lower.includes('telegram.me/') || lower.includes('telegram.org')) {
+    return true;
+  }
+
+  // 2. Broken local /uploads/ downloads or loopback URLs
+  if (
+    lower.startsWith('/uploads/') ||
+    lower.startsWith('uploads/') ||
+    lower.includes('/uploads/videos/') ||
+    lower.includes('blob:') ||
+    lower.includes('localhost:') ||
+    lower.includes('127.0.0.1:')
+  ) {
+    return true;
+  }
+
+  // 3. Demo / sample video hosts
+  if (
+    lower.includes('commondatastorage.googleapis.com') ||
+    lower.includes('test-streams.mux.dev') ||
+    lower.includes('vjs.zencdn.net') ||
+    lower.includes('filesamples.com') ||
+    lower.includes('media.w3.org')
+  ) {
+    return true;
+  }
+
+  // 4. Legacy / ad-heavy non-vidsrc.pm embed or filelocker hosts (e.g. voe.sx, vidfast, vidlink, etc.)
+  if (lower.includes('vidsrc.pm')) {
+    return false;
+  }
+
+  const legacyEmbedHosts = [
+    'voe.sx',
+    'voe.',
+    'streamtape',
+    'dood',
+    'mixdrop',
+    'filemoon',
+    'vidfast',
+    'vidlink',
+    'vidsrc.cc',
+    'vidsrc.xyz',
+    'vidsrc.me',
+    'vidsrc.to',
+    'vidsrc.in',
+    '2embed',
+    'superembed',
+    '/embed/',
+  ];
+  if (legacyEmbedHosts.some(h => lower.includes(h))) {
+    return true;
+  }
+
+  // If URL does not look like a clean direct playable media stream (.mp4/.m3u8/.webm/.mkv or our HLS proxy),
+  // ignore it so unified vidsrc.pm playback handles the title.
+  const isDirectStream =
+    lower.includes('.m3u8') ||
+    lower.includes('.mp4') ||
+    lower.includes('.webm') ||
+    lower.includes('.mkv') ||
+    lower.includes('/api/proxy/hls') ||
+    lower.includes('/api/stream/');
+  return !isDirectStream;
+}
+
+/**
  * Checks whether an extracted URL is blocked or invalid for SSRF safety.
  */
 export function isSafeExternalUrl(rawUrl: string): boolean {
@@ -387,36 +464,50 @@ export async function resolveTmdbIdForStream(
     return byTitle;
   }
 
-  // Dynamic TMDB search lookup (2s timeout) if API key exists
+  // Dynamic TMDB search lookup (with fallback without year and multi-search)
   const apiKey = (config.tmdbApiKey || '').trim();
   if (!apiKey) return null;
 
-  try {
-    const searchType = content.type === 'SERIES' ? 'tv' : 'movie';
-    const url = new URL(`https://api.themoviedb.org/3/search/${searchType}`);
-    url.searchParams.set('api_key', apiKey);
-    url.searchParams.set('query', content.title);
-    if (content.release_year) {
-      url.searchParams.set(searchType === 'tv' ? 'first_air_date_year' : 'year', String(content.release_year));
-    }
+  const searchType: 'movie' | 'tv' = content.type === 'SERIES' ? 'tv' : 'movie';
+  const queryAttempts: Array<{ endpoint: string; useYear: boolean }> = [
+    { endpoint: `https://api.themoviedb.org/3/search/${searchType}`, useYear: Boolean(content.release_year) },
+    { endpoint: `https://api.themoviedb.org/3/search/${searchType}`, useYear: false },
+    { endpoint: `https://api.themoviedb.org/3/search/multi`, useYear: false },
+  ];
 
-    const res = await fetch(url.toString(), {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(1800),
-    });
-    if (!res.ok) return null;
-    const data: any = await res.json();
-    const first = Array.isArray(data?.results) && data.results.length > 0 ? data.results[0] : null;
-    if (first?.id) {
-      const resolvedId = String(first.id);
-      // Persist mapping asynchronously for instant subsequent plays
-      contentProviderMappingRepository
-        .setMapping(content.id, resolvedId, searchType, 'CINEPRO')
-        .catch(() => {});
-      return resolvedId;
+  for (const attempt of queryAttempts) {
+    try {
+      const url = new URL(attempt.endpoint);
+      url.searchParams.set('api_key', apiKey);
+      url.searchParams.set('query', content.title);
+      if (attempt.useYear && content.release_year) {
+        url.searchParams.set(searchType === 'tv' ? 'first_air_date_year' : 'year', String(content.release_year));
+      }
+
+      const res = await fetch(url.toString(), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(2200),
+      });
+      if (!res.ok) continue;
+      const data: any = await res.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+      const first = results.find((r: any) =>
+        attempt.endpoint.endsWith('/multi')
+          ? (r?.media_type === 'movie' || r?.media_type === 'tv') && r?.id
+          : Boolean(r?.id)
+      );
+      if (first?.id) {
+        const resolvedId = String(first.id);
+        const mappedType: 'movie' | 'tv' =
+          first.media_type === 'tv' || searchType === 'tv' ? 'tv' : 'movie';
+        contentProviderMappingRepository
+          .setMapping(content.id, resolvedId, mappedType, 'CINEPRO')
+          .catch(() => {});
+        return resolvedId;
+      }
+    } catch {
+      // Try next fallback attempt
     }
-  } catch {
-    // Ignore TMDB search timeout/failure
   }
 
   return null;

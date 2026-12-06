@@ -120,10 +120,8 @@ export const subscriptionRepository = {
        LEFT JOIN users u ON s.user_id = u.id
        WHERE s.user_id = ?
          AND s.status = 'ACTIVE'
-         AND s.start_date IS NOT NULL
-         AND s.end_date IS NOT NULL
-         AND s.start_date <= ?
-         AND s.end_date >= ?
+         AND (s.start_date IS NULL OR s.start_date <= ?)
+         AND (s.end_date IS NULL OR s.end_date >= ?)
        ORDER BY s.end_date DESC
        LIMIT 1;`,
       [userId, now, now]

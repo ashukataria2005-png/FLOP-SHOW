@@ -23,6 +23,8 @@ interface PlayerControlsProps {
   isMuted: boolean;
   isFullscreen: boolean;
   visible: boolean;
+  zoomMode?: 'fit' | 'fill' | 'zoom';
+  onToggleZoom?: () => void;
   qualities?: QualityLevel[];
   currentQuality?: number;
   onTogglePlay: () => void;
@@ -43,6 +45,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   isMuted,
   isFullscreen,
   visible,
+  zoomMode = 'fit',
+  onToggleZoom,
   qualities = [],
   currentQuality = -1,
   onTogglePlay,
@@ -360,7 +364,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
           </div>
         </div>
 
-        {/* Right Side: Quality Selector & Fullscreen */}
+        {/* Right Side: Quality Selector, Zoom/Fit & Fullscreen */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           {onSelectQuality && qualities.length > 0 && (
             <QualitySelector
@@ -368,6 +372,30 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               currentQuality={currentQuality}
               onSelectQuality={onSelectQuality}
             />
+          )}
+
+          {onToggleZoom && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleZoom();
+              }}
+              onTouchStart={(e) => e.stopPropagation()}
+              style={{
+                background: 'rgba(255, 255, 255, 0.1)',
+                border: '1px solid rgba(255, 255, 255, 0.25)',
+                borderRadius: '6px',
+                color: zoomMode !== 'fit' ? 'var(--brand-gold, #F5C518)' : '#FFFFFF',
+                padding: '4px 9px',
+                fontSize: '11px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+              title="Toggle Zoom (Fit / Fill / Zoom)"
+              aria-label="Toggle Video Zoom"
+            >
+              {zoomMode.toUpperCase()}
+            </button>
           )}
 
           {/* Fullscreen Button */}

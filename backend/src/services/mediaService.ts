@@ -9,6 +9,11 @@ import { getAdapter } from '../db/adapter.js';
 import { parseYouTubeUrl, isValidMediaUrl } from '../utils/mediaUrl.js';
 import { cineproService } from './cineproService.js';
 import { isCineproConfigured } from '../config/env.js';
+import {
+  isLegacyOrInvalidPlaybackUrl,
+  resolveTmdbIdForStream,
+  buildEmbedServers,
+} from './streamExtractorService.js';
 
 
 export interface MediaPlayableResponse {
@@ -320,8 +325,8 @@ export const mediaService = {
       mainVideoUrl = null;
     }
 
-    // Filter out temporary demo streams immediately
-    if (mainVideoUrl && (mainVideoUrl.includes('commondatastorage.googleapis.com') || mainVideoUrl.includes('test-streams.mux.dev') || mainVideoUrl.includes('vjs.zencdn.net'))) {
+    // Filter out temporary demo, Telegram, local download, or legacy embed URLs
+    if (mainVideoUrl && isLegacyOrInvalidPlaybackUrl(mainVideoUrl)) {
       mainVideoUrl = null;
     }
 
@@ -329,24 +334,27 @@ export const mediaService = {
     let resolvedQuality: string | undefined = undefined;
     let mediaProvider = mainMedia?.media_provider || content.media_provider || 'LOCAL';
 
-    // CinePro Resolution:
-    // If title is marked CINEPRO, or CinePro is configured & title needs provider resolution:
-    if (mediaProvider === 'CINEPRO' || (!mainVideoUrl && isCineproConfigured())) {
+    // Unified VidSrc.pm TMDB embed fallback when no valid direct stream exists
+    if (!mainVideoUrl) {
+      const resolvedTmdbId = await resolveTmdbIdForStream(content.id, 'movie');
+      const vidsrcServers = buildEmbedServers(resolvedTmdbId, 'movie');
+      if (vidsrcServers.length > 0) {
+        mainVideoUrl = vidsrcServers[0].embedUrl;
+        mediaProvider = 'CINEPRO';
+      }
+    }
+
+    // Legacy CinePro Resolution only if still unresolved:
+    if (!mainVideoUrl && (mediaProvider === 'CINEPRO' || isCineproConfigured())) {
       try {
         const streamSource = await cineproService.getMovieStream(content.id, content.title);
-        if (streamSource?.streamUrl) {
+        if (streamSource?.streamUrl && !isLegacyOrInvalidPlaybackUrl(streamSource.streamUrl)) {
           mainVideoUrl = streamSource.streamUrl;
           resolvedSubtitles = streamSource.subtitles;
           resolvedQuality = streamSource.quality;
           mediaProvider = 'CINEPRO';
         }
       } catch (err: any) {
-        if (mediaProvider === 'CINEPRO') {
-          const streamErr = new Error(err.message || 'Streaming source is currently unavailable from provider.');
-          (streamErr as any).statusCode = err.statusCode || 404;
-          (streamErr as any).code = err.code || 'STREAM_UNAVAILABLE';
-          throw streamErr;
-        }
         console.warn('[MediaService] CinePro stream resolution attempt:', err?.message || err);
       }
     }
@@ -494,13 +502,26 @@ export const mediaService = {
       videoUrl = null;
     }
 
-    // Filter out temporary demo streams immediately
-    if (videoUrl && (videoUrl.includes('commondatastorage.googleapis.com') || videoUrl.includes('test-streams.mux.dev') || videoUrl.includes('vjs.zencdn.net'))) {
+    // Filter out temporary demo, Telegram, local download, or legacy embed URLs (e.g. voe.sx on Matka King)
+    if (videoUrl && isLegacyOrInvalidPlaybackUrl(videoUrl)) {
       videoUrl = null;
     }
 
-    // CinePro Resolution for Episodes:
-    if (mediaProvider === 'CINEPRO' || (!videoUrl && isCineproConfigured())) {
+    // Unified VidSrc.pm TMDB embed fallback when no valid direct stream exists
+    if (!videoUrl) {
+      const seriesContentId = episode.series_id || episode.content_id;
+      const seasonNum = episode.season_number ?? 1;
+      const episodeNum = episode.episode_number ?? 1;
+      const resolvedTmdbId = await resolveTmdbIdForStream(seriesContentId, 'tv');
+      const vidsrcServers = buildEmbedServers(resolvedTmdbId, 'tv', seasonNum, episodeNum);
+      if (vidsrcServers.length > 0) {
+        videoUrl = vidsrcServers[0].embedUrl;
+        mediaProvider = 'CINEPRO';
+      }
+    }
+
+    // Legacy CinePro Resolution for Episodes only if still unresolved:
+    if (!videoUrl && (mediaProvider === 'CINEPRO' || isCineproConfigured())) {
       try {
         const seriesContentId = episode.series_id || episode.content_id;
         const seasonNum = episode.season_number ?? 1;
@@ -511,19 +532,13 @@ export const mediaService = {
           seasonNumber: seasonNum,
           episodeNumber: episodeNum
         });
-        if (streamSource?.streamUrl) {
+        if (streamSource?.streamUrl && !isLegacyOrInvalidPlaybackUrl(streamSource.streamUrl)) {
           videoUrl = streamSource.streamUrl;
           resolvedSubtitles = streamSource.subtitles;
           resolvedQuality = streamSource.quality;
           mediaProvider = 'CINEPRO';
         }
       } catch (err: any) {
-        if (mediaProvider === 'CINEPRO') {
-          const streamErr = new Error(err.message || 'Episode streaming source is currently unavailable from provider.');
-          (streamErr as any).statusCode = err.statusCode || 404;
-          (streamErr as any).code = err.code || 'STREAM_UNAVAILABLE';
-          throw streamErr;
-        }
         console.warn('[MediaService] CinePro episode stream resolution attempt:', err?.message || err);
       }
     }

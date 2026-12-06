@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { api } from './services/api';
 import { Header } from './components/navigation/Header';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DiscoverPage } from './pages/DiscoverPage';
@@ -155,10 +156,16 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/search') {
     return { tab: 'search' };
   }
+  if (cleanPath === '/movies') {
+    return { tab: 'movies' };
+  }
+  if (cleanPath === '/series') {
+    return { tab: 'series' };
+  }
   if (cleanPath === '/plans') {
     return { tab: 'plans' };
   }
-  if (cleanPath === '/library') {
+  if (cleanPath === '/library' || cleanPath === '/watchlist') {
     return { tab: 'library' };
   }
   if (cleanPath === '/wallet' || cleanPath === '/profile/wallet') {
@@ -170,7 +177,29 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/profile') {
     return { tab: 'profile' };
   }
+  const titleMatch = cleanPath.match(/^\/(?:title|movie|series|watch)\/([^/]+)$/i);
+  if (titleMatch && titleMatch[1]) {
+    try {
+      return { tab: 'details', param: decodeURIComponent(titleMatch[1]) };
+    } catch {
+      return { tab: 'details', param: titleMatch[1] };
+    }
+  }
   return { tab: 'discover' };
+}
+
+function parseQueryParams(search: string): { play: boolean; season?: number; episode?: number } {
+  try {
+    const params = new URLSearchParams(search);
+    const play = params.get('play') === '1' || params.get('play') === 'true';
+    const rawS = params.get('s');
+    const rawE = params.get('e');
+    const season = rawS ? Math.max(1, parseInt(rawS, 10) || 1) : undefined;
+    const episode = rawE ? Math.max(1, parseInt(rawE, 10) || 1) : undefined;
+    return { play, season, episode };
+  } catch {
+    return { play: false };
+  }
 }
 
 /**
@@ -242,12 +271,18 @@ export function tabToPath(tab: string, param?: string): string {
       return '/bonus';
     case 'search':
       return '/search';
+    case 'movies':
+      return '/movies';
+    case 'series':
+      return '/series';
     case 'plans':
       return '/plans';
     case 'library':
       return '/library';
     case 'wallet':
       return '/profile/wallet';
+    case 'details':
+      return param ? `/title/${encodeURIComponent(param)}` : '/';
     case 'player':
       return '/player';
     case 'profile':
@@ -265,6 +300,9 @@ const AppContent: React.FC = () => {
     sessionLoading,
     toasts,
     activeMediaSource,
+    activePlayerContent,
+    activeEpisode,
+    startPlaying,
     closePlayer,
     catalog,
     hasNextEpisode,
@@ -273,15 +311,103 @@ const AppContent: React.FC = () => {
     playPrevEpisode
   } = useApp();
 
+  const initialParsed = pathToTab(window.location.pathname);
+  const initialQuery = parseQueryParams(window.location.search);
+
   const [currentTab, setCurrentTab] = useState<string>(() => {
-    const initial = pathToTab(window.location.pathname);
-    return initial.tab;
+    return initialParsed.tab === 'details' ? 'discover' : initialParsed.tab;
   });
   const [adminParam, setAdminParam] = useState<string | undefined>(() => {
-    const initial = pathToTab(window.location.pathname);
-    return initial.param;
+    return initialParsed.tab === 'details' ? undefined : initialParsed.param;
   });
   const [selectedItem, setSelectedItem] = useState<ContentItem | null>(null);
+  const [pendingTitleParam, setPendingTitleParam] = useState<string | null>(() =>
+    initialParsed.tab === 'details' && initialParsed.param ? initialParsed.param : null
+  );
+  const [initialSeasonParam, setInitialSeasonParam] = useState<number | undefined>(() => initialQuery.season);
+  const pendingPlayRef = useRef<{ play: boolean; season?: number; episode?: number }>(initialQuery);
+  const wasPlayerOpenRef = useRef<boolean>(false);
+
+  // Restore exact /title/:slugOrId (and optional ?play=1&s=...&e=...) cleanly on refresh
+  useEffect(() => {
+    if (!pendingTitleParam || !isAuthenticated) return;
+    let cancelled = false;
+
+    const finishResolve = (resolved: ContentItem | null) => {
+      if (cancelled) return;
+      if (!resolved) {
+        setPendingTitleParam(null);
+        window.history.replaceState(null, '', '/');
+        return;
+      }
+      setSelectedItem(resolved);
+      setPendingTitleParam(null);
+
+      if (pendingPlayRef.current.play && !activeMediaSource) {
+        const wanted = pendingPlayRef.current;
+        pendingPlayRef.current = { play: false };
+        let epToPlay: any = undefined;
+        if (resolved.type === 'series' && Array.isArray(resolved.seasons) && resolved.seasons.length > 0) {
+          const targetSeason = wanted.season
+            ? (resolved.seasons.find(s => s.seasonNumber === wanted.season) || resolved.seasons[0])
+            : resolved.seasons[0];
+          const eps = targetSeason?.episodes || [];
+          epToPlay = wanted.episode
+            ? (eps.find(e => e.episodeNumber === wanted.episode) || eps[0])
+            : eps[0];
+        }
+        startPlaying(resolved, epToPlay);
+      }
+    };
+
+    const cachedMatch = catalog.find(
+      c => c.id === pendingTitleParam || (c as any).slug === pendingTitleParam
+    );
+
+    api.content.getDetails(pendingTitleParam)
+      .then(full => finishResolve(full || cachedMatch || null))
+      .catch(() => {
+        if (cachedMatch) {
+          finishResolve(cachedMatch);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingTitleParam, isAuthenticated, catalog.length]);
+
+  // Keep browser URL synced while player opens, switches episode, or closes
+  useEffect(() => {
+    if (activeMediaSource && activeMediaSource.mediaType === 'MAIN') {
+      wasPlayerOpenRef.current = true;
+      const slugOrId = (activePlayerContent as any)?.slug || activePlayerContent?.id || activeMediaSource.contentId || (selectedItem as any)?.slug || selectedItem?.id;
+      if (slugOrId) {
+        const params = new URLSearchParams(window.location.search);
+        params.set('play', '1');
+        if (activeEpisode?.seasonNumber || activeMediaSource.seasonNumber) {
+          params.set('s', String(activeEpisode?.seasonNumber || activeMediaSource.seasonNumber));
+        }
+        if (activeEpisode?.episodeNumber || activeMediaSource.episodeNumber) {
+          params.set('e', String(activeEpisode?.episodeNumber || activeMediaSource.episodeNumber));
+        }
+        const nextUrl = `/title/${encodeURIComponent(slugOrId)}?${params.toString()}`;
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+    } else if (wasPlayerOpenRef.current) {
+      wasPlayerOpenRef.current = false;
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('play') || params.has('e')) {
+        params.delete('play');
+        params.delete('e');
+        const qs = params.toString();
+        const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
+  }, [activeMediaSource?.url, activeMediaSource?.episodeId, activeEpisode?.seasonNumber, activeEpisode?.episodeNumber]);
 
   // Keep selectedItem synchronized with the latest catalog updates (e.g. poster/backdrop edits)
   useEffect(() => {
@@ -302,33 +428,80 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const handlePopState = () => {
       const route = pathToTab(window.location.pathname);
-      setCurrentTab(route.tab);
-      setAdminParam(route.param);
-      setSelectedItem(null);
+      const q = parseQueryParams(window.location.search);
+      pendingPlayRef.current = q;
+
+      if (!q.play && activeMediaSource) {
+        closePlayer();
+      }
+
+      if (route.tab === 'details' && route.param) {
+        setInitialSeasonParam(q.season);
+        const cached = catalog.find(c => c.id === route.param || (c as any).slug === route.param);
+        if (cached) {
+          setSelectedItem(cached);
+          setPendingTitleParam(null);
+        } else {
+          setSelectedItem(null);
+          setPendingTitleParam(route.param);
+        }
+      } else {
+        setPendingTitleParam(null);
+        setSelectedItem(null);
+        setCurrentTab(route.tab);
+        setAdminParam(route.param);
+      }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [catalog, activeMediaSource]);
 
   const handleNavigate = (tab: string, param?: string) => {
     if (tab === 'details' && !param) return;
+    pendingPlayRef.current = { play: false };
+    setPendingTitleParam(null);
     setSelectedItem(null);
+    setInitialSeasonParam(undefined);
     setAdminParam(param);
     setCurrentTab(tab);
 
     const targetPath = tabToPath(tab, param);
-    if (window.location.pathname !== targetPath) {
+    if (`${window.location.pathname}${window.location.search}` !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
   };
 
   const handleSelectItem = (item: ContentItem) => {
+    pendingPlayRef.current = { play: false };
+    setPendingTitleParam(null);
+    setInitialSeasonParam(undefined);
     setSelectedItem(item);
+    const targetPath = `/title/${encodeURIComponent((item as any).slug || item.id)}`;
+    if (`${window.location.pathname}${window.location.search}` !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
   };
 
   const handleBackFromDetails = () => {
+    pendingPlayRef.current = { play: false };
+    setPendingTitleParam(null);
+    setInitialSeasonParam(undefined);
     setSelectedItem(null);
+    const targetPath = tabToPath(currentTab, adminParam);
+    if (`${window.location.pathname}${window.location.search}` !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  };
+
+  const handleSeasonChange = (seasonNumber: number) => {
+    setInitialSeasonParam(seasonNumber);
+    if (selectedItem) {
+      const params = new URLSearchParams(window.location.search);
+      params.set('s', String(seasonNumber));
+      const nextUrl = `/title/${encodeURIComponent((selectedItem as any).slug || selectedItem.id)}?${params.toString()}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
   };
 
   // ── Auth gate: show full-page login for unauthenticated visitors ──────────
@@ -486,19 +659,41 @@ const AppContent: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="main-content">
-        {selectedItem ? (
+        {pendingTitleParam && !selectedItem ? (
+          <div style={{
+            minHeight: '75vh',
+            backgroundColor: '#0a0a0c',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+            <div style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '50%',
+              border: '3px solid rgba(255,255,255,0.1)',
+              borderTopColor: 'var(--brand-gold, #F5A623)',
+              animation: 'spin 0.9s linear infinite',
+            }} />
+          </div>
+        ) : selectedItem ? (
           <DetailsPage
             item={selectedItem}
             onBack={handleBackFromDetails}
             onSelectItem={handleSelectItem}
+            initialSeasonNumber={initialSeasonParam}
+            onSeasonChange={handleSeasonChange}
           />
         ) : (
           <>
             <div style={{ display: currentTab === 'discover' ? 'block' : 'none' }}>
               <DiscoverPage onSelectItem={handleSelectItem} onNavigate={handleNavigate} />
             </div>
-            {currentTab === 'search' && (
-              <SearchPage onSelectItem={handleSelectItem} />
+            {(currentTab === 'search' || currentTab === 'movies' || currentTab === 'series') && (
+              <SearchPage
+                onSelectItem={handleSelectItem}
+                initialFilter={currentTab === 'movies' ? 'movie' : currentTab === 'series' ? 'series' : undefined}
+              />
             )}
             {currentTab === 'plans' && (
               <PlansPage onNavigate={handleNavigate} onSelectItem={handleSelectItem} />

@@ -92,7 +92,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [videoFit, setVideoFit] = useState<'contain' | 'cover'>('cover');
+  const [zoomMode, setZoomMode] = useState<'fit' | 'fill' | 'zoom'>('fit');
+  const videoFit: 'contain' | 'cover' = zoomMode === 'fit' ? 'contain' : 'cover';
   const [showControls, setShowControls] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showAudioSubs, setShowAudioSubs] = useState(false);
@@ -196,6 +197,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const isYouTube = youtubeInfo.isYouTube;
   const embedInfo = parseEmbedUrl(activeUrl);
   const isEmbed = !isYouTube && embedInfo.isEmbed;
+  const zoomScale = zoomMode === 'zoom' ? 1.18 : (isEmbed && zoomMode === 'fill' ? 1.08 : 1);
 
   // Track mobile viewport (< 768px)
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -280,12 +282,14 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, []);
 
-  // Lock document body scroll while player is active
+  // Lock document body scroll while player is active (always clear cleanly on unmount)
   useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = originalOverflow;
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.pointerEvents = '';
     };
   }, []);
 
@@ -783,7 +787,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   };
 
   const toggleZoom = () => {
-    setVideoFit(prev => prev === 'contain' ? 'cover' : 'contain');
+    setZoomMode(prev => (prev === 'fit' ? 'fill' : prev === 'fill' ? 'zoom' : 'fit'));
   };
 
   const toggleFullscreen = async () => {
@@ -919,10 +923,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         justifyContent: 'center',
         userSelect: 'none',
         overflow: 'hidden',
-        width: '100%',
+        width: '100vw',
         maxWidth: '100vw',
-        height: '100%',
-        maxHeight: '100vh',
+        height: '100dvh',
+        maxHeight: '100dvh',
       }}
     >
       {/* -------------------------------------------------------------------- */}
@@ -936,7 +940,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             width: '100%',
             maxWidth: '100vw',
             height: isFullscreen ? '100%' : 'auto',
-            maxHeight: isFullscreen ? '100vh' : (isMobile ? '50vh' : '100vh'),
+            maxHeight: isFullscreen ? '100dvh' : (isMobile ? '50dvh' : '100dvh'),
             aspectRatio: isFullscreen ? undefined : '16 / 9',
             display: 'flex',
             alignItems: 'center',
@@ -958,7 +962,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               height: '100%',
               maxWidth: isFullscreen ? '100vw' : '1200px',
               border: 'none',
-              borderRadius: isFullscreen ? '0px' : '8px'
+              borderRadius: isFullscreen ? '0px' : '8px',
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
             }}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
@@ -976,7 +983,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             width: '100%',
             maxWidth: '100vw',
             height: '100%',
-            maxHeight: '100vh',
+            maxHeight: '100dvh',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -997,6 +1004,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               width: '100%',
               height: '100%',
               border: 0,
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
             }}
           />
         </div>
@@ -1090,8 +1100,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               width: '100%',
               height: '100%',
               maxWidth: '100vw',
-              maxHeight: '100vh',
+              maxHeight: '100dvh',
               objectFit: videoFit,
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
               zIndex: 1
             }}
             onTimeUpdate={handleTimeUpdate}
@@ -1457,7 +1470,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {/* -------------------------------------------------------------------- */}
-      {/* MINIMALIST TOP-RIGHT CLOSE BUTTON ONLY                               */}
+      {/* MINIMALIST TOP-RIGHT ZOOM TOGGLE & CLOSE BUTTON                      */}
       {/* -------------------------------------------------------------------- */}
       <div
         className="player-controls-top"
@@ -1470,12 +1483,45 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-end',
-          zIndex: 35,
-          opacity: (showControls || isEmbed) ? 1 : 0,
+          gap: '8px',
+          zIndex: 40,
+          opacity: (showControls || isEmbed || isYouTube) ? 1 : 0,
           transition: 'opacity 0.3s ease',
           pointerEvents: 'none'
         }}
       >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleZoom();
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: zoomMode !== 'fit' ? '#F5C518' : '#FFFFFF',
+            height: isMobile ? '34px' : '38px',
+            padding: isMobile ? '0 10px' : '0 12px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(12, 12, 18, 0.7)',
+            backdropFilter: 'blur(8px)',
+            border: zoomMode !== 'fit' ? '1px solid rgba(245, 197, 24, 0.55)' : '1px solid rgba(255, 255, 255, 0.16)',
+            fontSize: '11px',
+            fontWeight: 800,
+            letterSpacing: '0.04em',
+            cursor: 'pointer',
+            transition: 'all 0.2s ease',
+            pointerEvents: (showControls || isEmbed || isYouTube) ? 'auto' : 'none',
+            flexShrink: 0
+          }}
+          aria-label="Toggle Zoom (Fit / Fill / Zoom)"
+          title="Toggle Zoom (Fit / Fill / Zoom)"
+        >
+          {zoomMode === 'fit' ? 'Fit' : zoomMode === 'fill' ? 'Fill' : 'Zoom'}
+        </button>
+
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -1495,7 +1541,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             border: '1px solid rgba(255, 255, 255, 0.16)',
             cursor: 'pointer',
             transition: 'all 0.2s ease',
-            pointerEvents: (showControls || isEmbed) ? 'auto' : 'none',
+            pointerEvents: (showControls || isEmbed || isYouTube) ? 'auto' : 'none',
             flexShrink: 0
           }}
           aria-label="Close Player"
@@ -1516,9 +1562,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             bottom: 0,
             left: 0,
             right: 0,
-            padding: '24px 28px 30px',
+            paddingTop: '20px',
+            paddingLeft: 'max(16px, env(safe-area-inset-left))',
+            paddingRight: 'max(16px, env(safe-area-inset-right))',
+            paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
             background: 'linear-gradient(0deg, rgba(0,0,0,0.94) 0%, transparent 100%)',
-            zIndex: 30,
+            zIndex: 40,
             opacity: showControls ? 1 : 0,
             transition: 'opacity 0.3s ease',
             pointerEvents: showControls ? 'auto' : 'none'
@@ -1736,14 +1785,15 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 CC
               </button>
 
-              {/* Aspect Ratio Fill/Fit */}
+              {/* Aspect Ratio / Zoom Cycle (FIT / FILL / ZOOM) */}
               <button
                 onClick={(e) => { e.stopPropagation(); toggleZoom(); }}
+                onTouchStart={(e) => e.stopPropagation()}
                 style={{
                   background: 'rgba(255, 255, 255, 0.1)',
                   border: '1px solid rgba(255, 255, 255, 0.25)',
                   borderRadius: '5px',
-                  color: videoFit === 'cover' ? '#E50914' : '#FFFFFF',
+                  color: zoomMode !== 'fit' ? '#E50914' : '#FFFFFF',
                   padding: '2px 7px',
                   fontSize: '11px',
                   fontWeight: 800,
@@ -1752,10 +1802,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
-                title={videoFit === 'contain' ? 'Zoom to Fill (Cover)' : 'Original Ratio (Fit)'}
-                aria-label="Toggle Video Aspect Ratio"
+                title="Cycle Zoom (Fit / Fill / Zoom)"
+                aria-label="Toggle Video Zoom"
               >
-                {videoFit === 'contain' ? 'FIT' : 'FILL'}
+                {zoomMode.toUpperCase()}
               </button>
 
               {/* Settings Gear Icon */}
@@ -1919,37 +1969,52 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '6px' }}>Screen Aspect Ratio</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '6px' }}>Screen Zoom &amp; Aspect Ratio</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
                       <button
-                        onClick={() => { setVideoFit('cover'); setShowSettings(false); }}
+                        onClick={() => { setZoomMode('fit'); setShowSettings(false); }}
                         style={{
                           padding: '6px',
                           borderRadius: '6px',
                           border: 'none',
-                          backgroundColor: videoFit === 'cover' ? '#E50914' : 'rgba(255,255,255,0.08)',
+                          backgroundColor: zoomMode === 'fit' ? '#E50914' : 'rgba(255,255,255,0.08)',
                           color: '#FFFFFF',
                           fontWeight: 700,
                           fontSize: '11px',
                           cursor: 'pointer'
                         }}
                       >
-                        Fill (Cover)
+                        Fit
                       </button>
                       <button
-                        onClick={() => { setVideoFit('contain'); setShowSettings(false); }}
+                        onClick={() => { setZoomMode('fill'); setShowSettings(false); }}
                         style={{
                           padding: '6px',
                           borderRadius: '6px',
                           border: 'none',
-                          backgroundColor: videoFit === 'contain' ? '#E50914' : 'rgba(255,255,255,0.08)',
+                          backgroundColor: zoomMode === 'fill' ? '#E50914' : 'rgba(255,255,255,0.08)',
                           color: '#FFFFFF',
                           fontWeight: 700,
                           fontSize: '11px',
                           cursor: 'pointer'
                         }}
                       >
-                        Fit Ratio
+                        Fill
+                      </button>
+                      <button
+                        onClick={() => { setZoomMode('zoom'); setShowSettings(false); }}
+                        style={{
+                          padding: '6px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: zoomMode === 'zoom' ? '#E50914' : 'rgba(255,255,255,0.08)',
+                          color: '#FFFFFF',
+                          fontWeight: 700,
+                          fontSize: '11px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Zoom
                       </button>
                     </div>
                   </div>

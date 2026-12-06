@@ -36,6 +36,8 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
     if (!initialFilter) return;
     if (initialFilter === 'free') {
       setPriceFilter('free');
+    } else if (initialFilter === 'movie' || initialFilter === 'series') {
+      setTypeFilter(initialFilter);
     } else if (initialFilter.startsWith('genre:')) {
       const g = initialFilter.replace('genre:', '');
       const matched = GENRE_LIST.find(item => item.toLowerCase() === g.toLowerCase());

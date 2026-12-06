@@ -192,21 +192,50 @@ export async function telegramWebhookHandler(req: Request, res: Response): Promi
       const isCaption = Boolean(message?.caption !== undefined && message?.caption !== null);
       const originalText = isCaption ? message?.caption : message?.text;
 
-      console.log(`[Telegram Webhook] Received callback_query: ${data} from ${adminName} (${chatId})`);
+      console.log(`[Telegram Webhook] Received callback_query: ${data} from ${adminName} (from=${from.id}, chat=${chatId})`);
+
+      const colonIdx = data.indexOf(':');
+      if (colonIdx <= 0) {
+        await telegramService.answerCallbackQuery(callbackQueryId, 'Unknown button action.', false);
+        res.status(200).json({ ok: true });
+        return;
+      }
+
+      const actionKey = data.slice(0, colonIdx);
+      const paymentId = data.slice(colonIdx + 1).trim();
 
       if (
-        data.startsWith('approve_pay:') ||
-        data.startsWith('reject_pay:') ||
-        data.startsWith('pay_approve:') ||
-        data.startsWith('pay_reject:')
+        actionKey === 'approve_pay' ||
+        actionKey === 'reject_pay' ||
+        actionKey === 'pay_approve' ||
+        actionKey === 'pay_reject' ||
+        actionKey === 'approve_pass' ||
+        actionKey === 'reject_pass'
       ) {
-        const [actionKey, paymentId] = data.split(':');
-        const isApprove = actionKey === 'approve_pay' || actionKey === 'pay_approve';
+        // Verify sender/chat authorization against configured telegram_admin_chat_id
+        const creds = await telegramService.resolveCredentials();
+        if (
+          creds.chatId &&
+          String(from.id || '') !== String(creds.chatId) &&
+          String(chatId || '') !== String(creds.chatId)
+        ) {
+          console.warn(`[Telegram Webhook] Unauthorized callback attempt by from=${from.id} chat=${chatId} (expected ${creds.chatId})`);
+          await telegramService.answerCallbackQuery(
+            callbackQueryId,
+            'Unauthorized: only configured Admin Chat ID can approve or reject.',
+            true
+          );
+          res.status(200).json({ ok: true });
+          return;
+        }
+
+        const isApprove = actionKey === 'approve_pay' || actionKey === 'pay_approve' || actionKey === 'approve_pass';
 
         if (paymentId.startsWith('test_')) {
           await telegramService.answerCallbackQuery(
             callbackQueryId,
-            isApprove ? '✅ Test Alert Approved (Preview)' : '❌ Test Alert Rejected (Preview)'
+            isApprove ? '✅ Test Alert Approved (Preview)' : '❌ Test Alert Rejected (Preview)',
+            false
           );
           if (chatId && messageId) {
             await telegramService.updateMessageStatus({
@@ -223,23 +252,21 @@ export async function telegramWebhookHandler(req: Request, res: Response): Promi
           return;
         }
 
-        // 1. Answer callback immediately to dismiss the Telegram client loading spinner
-        await telegramService.answerCallbackQuery(
-          callbackQueryId,
-          isApprove ? 'Processing Approval...' : 'Processing Rejection...'
-        );
-
         if (isApprove) {
           try {
-            await paymentRequestService.approvePayment(
+            const approveResult = await paymentRequestService.approvePayment(
               `TELEGRAM_ADMIN (${adminName})`,
               paymentId,
               `Approved via Telegram 1-Click Bot by ${adminName}`
             );
 
             console.log(`[Telegram Webhook] ✓ Payment ${paymentId} approved by ${adminName}`);
+            await telegramService.answerCallbackQuery(
+              callbackQueryId,
+              `✅ ${approveResult.message || 'Payment Approved!'}`,
+              false
+            );
 
-            // 2. Edit Telegram message to remove buttons and show approval stamp
             if (chatId && messageId) {
               await telegramService.updateMessageStatus({
                 chatId,
@@ -255,7 +282,8 @@ export async function telegramWebhookHandler(req: Request, res: Response): Promi
             console.error(`[Telegram Webhook] Approval failed for ${paymentId}:`, approveErr?.message || approveErr);
             await telegramService.answerCallbackQuery(
               callbackQueryId,
-              `❌ ${approveErr?.message || 'Approval failed'}`
+              `❌ ${approveErr?.message || 'Approval failed'}`,
+              true
             );
           }
         } else {
@@ -267,8 +295,12 @@ export async function telegramWebhookHandler(req: Request, res: Response): Promi
             );
 
             console.log(`[Telegram Webhook] ✗ Payment ${paymentId} rejected by ${adminName}`);
+            await telegramService.answerCallbackQuery(
+              callbackQueryId,
+              '❌ Payment Rejected.',
+              false
+            );
 
-            // 2. Edit Telegram message to remove buttons and show rejection stamp
             if (chatId && messageId) {
               await telegramService.updateMessageStatus({
                 chatId,
@@ -284,10 +316,13 @@ export async function telegramWebhookHandler(req: Request, res: Response): Promi
             console.error(`[Telegram Webhook] Rejection failed for ${paymentId}:`, rejectErr?.message || rejectErr);
             await telegramService.answerCallbackQuery(
               callbackQueryId,
-              `❌ ${rejectErr?.message || 'Rejection failed'}`
+              `❌ ${rejectErr?.message || 'Rejection failed'}`,
+              true
             );
           }
         }
+      } else {
+        await telegramService.answerCallbackQuery(callbackQueryId, 'Unsupported callback action.', false);
       }
     }
 

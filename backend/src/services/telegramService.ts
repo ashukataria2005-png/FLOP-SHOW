@@ -153,7 +153,8 @@ export const telegramService = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: webhookUrl,
-          allowed_updates: ['callback_query', 'message'],
+          allowed_updates: ['message', 'callback_query'],
+          drop_pending_updates: false,
         }),
       });
 
@@ -440,23 +441,28 @@ export const telegramService = {
   /**
    * Stop loading spinner on Telegram client when button is tapped.
    */
-  async answerCallbackQuery(callbackQueryId: string, text?: string): Promise<boolean> {
+  async answerCallbackQuery(callbackQueryId: string, text?: string, showAlert = false): Promise<boolean> {
     const creds = await this.resolveCredentials();
     if (!creds.botToken || !callbackQueryId) return false;
 
     try {
       const url = `https://api.telegram.org/bot${creds.botToken}/answerCallbackQuery`;
-      await fetch(url, {
+      const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           callback_query_id: callbackQueryId,
-          text: text || 'Processing...',
-          show_alert: false
+          text: (text || 'Processing...').slice(0, 200),
+          show_alert: showAlert
         })
       });
-      return true;
-    } catch {
+      const data: any = await res.json().catch(() => ({}));
+      if (!data.ok) {
+        console.warn('[Telegram Bot] answerCallbackQuery error:', JSON.stringify(data));
+      }
+      return Boolean(data.ok);
+    } catch (err: any) {
+      console.warn('[Telegram Bot] answerCallbackQuery network error:', err?.message || err);
       return false;
     }
   },
@@ -476,12 +482,19 @@ export const telegramService = {
     const creds = await this.resolveCredentials();
     if (!creds.botToken || !params.chatId || !params.messageId) return false;
 
-    const actionTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium' });
-    const statusLine = params.action === 'APPROVED'
-      ? `\n\n══════════════════════\n✅ <b>APPROVED</b> by ${params.adminName || 'Admin'} at ${actionTime} IST`
-      : `\n\n══════════════════════\n❌ <b>REJECTED</b> by ${params.adminName || 'Admin'} at ${actionTime} IST`;
+    const escapeHtml = (text: string) =>
+      text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
 
-    const baseText = params.originalText || `Request ID: ${params.paymentId}`;
+    const actionTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium' });
+    const safeAdmin = escapeHtml(params.adminName || 'Admin');
+    const statusLine = params.action === 'APPROVED'
+      ? `\n\n══════════════════════\n✅ <b>APPROVED</b> by ${safeAdmin} at ${actionTime} IST`
+      : `\n\n══════════════════════\n❌ <b>REJECTED</b> by ${safeAdmin} at ${actionTime} IST`;
+
+    const baseText = escapeHtml(params.originalText || `Request ID: ${params.paymentId}`);
     const newText = `${baseText}${statusLine}`;
 
     const endpoint = params.isCaption ? 'editMessageCaption' : 'editMessageText';
@@ -506,7 +519,21 @@ export const telegramService = {
         body: JSON.stringify(body)
       });
       const data: any = await res.json().catch(() => ({}));
-      return Boolean(data.ok);
+      if (data.ok) return true;
+
+      console.warn(`[Telegram Bot] ${endpoint} failed:`, JSON.stringify(data));
+      // Fallback: strip inline buttons even if message text/caption edit failed
+      const markupRes = await fetch(`https://api.telegram.org/bot${creds.botToken}/editMessageReplyMarkup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: params.chatId,
+          message_id: params.messageId,
+          reply_markup: { inline_keyboard: [] }
+        })
+      });
+      const markupData: any = await markupRes.json().catch(() => ({}));
+      return Boolean(markupData.ok);
     } catch (err: any) {
       console.warn('[Telegram Bot] Failed to edit message:', err?.message || err);
       return false;

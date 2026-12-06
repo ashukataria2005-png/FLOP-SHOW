@@ -13,10 +13,10 @@
 - `src/pages/DiscoverPage.tsx` — Homepage hero carousel, Continue Watching row, Top 10 row, Spotlights (`flopshow_spotlights_cache_v1`), Telegram promo card
 - `src/pages/DetailsPage.tsx` — Movie/Series details, genre metadata, Audio & Language pills, Episodes drawer, Watch/Download/Watch Pass CTAs
 - `src/pages/SearchPage.tsx` — Search bar, filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
-- `src/pages/PlansPage.tsx` — Unified Watch Passes & VIP Subscriptions showcase
-- `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`)
-- `src/pages/ProfilePage.tsx` — Account profile, Saved List, Preferences & Password Settings
-- `src/pages/BonusHubPage.tsx` — Rewards / Promo hub
+- `src/pages/PlansPage.tsx` — 3 exclusive accordions (`Single Title` split Movies/Series, `Watch Pass`, `VIP Plans`) with compact cards
+- `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`) with `Renew` actions and tiered renewal deadline badges (`6h`, `1 day`, `2 days` / `48h` max + final 1-hour escalation)
+- `src/pages/ProfilePage.tsx` — Account profile, Saved List, `Promo Codes` shortcut (`bonus`), Preferences & Password Settings
+- `src/pages/BonusHubPage.tsx` — Promo Codes & Rewards (`Active`, `Expired`, `Used` tabs, compact Claimable Welcome Offers, Plan/Movie-Series selector → `Continue` → UPI Payment)
 
 ## Navigation & Home Components
 - `src/components/navigation/Header.tsx` — Desktop top bar & plan pill (`plansEnabled`-aware)

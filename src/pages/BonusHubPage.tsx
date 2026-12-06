@@ -19,7 +19,6 @@ import {
   ShieldCheck,
   History,
   Percent,
-  Infinity as InfinityIcon,
   Crown,
   Tag
 } from 'lucide-react';
@@ -87,7 +86,7 @@ const PASS_DISCOUNT_OPTIONS = [
 ];
 
 export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayContent }) => {
-  const { isAuthenticated, openAuthModal, showToast, user } = useApp();
+  const { isAuthenticated, openAuthModal, showToast, user, catalog } = useApp();
   const [activeTab, setActiveTab] = useState<'active' | 'expired' | 'history'>('active');
 
   const [loading, setLoading] = useState(true);
@@ -118,6 +117,8 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
   } | null>(null);
   const [discountTargetType, setDiscountTargetType] = useState<'vip' | 'watch_pass' | 'single'>('vip');
   const [selectedDiscountPlan, setSelectedDiscountPlan] = useState<string>('MONTHLY');
+  const [selectedDiscountTitleId, setSelectedDiscountTitleId] = useState<string>('');
+  const [discountStep, setDiscountStep] = useState<'select' | 'pay'>('select');
   const [discountUtr, setDiscountUtr] = useState('');
   const [discountSubmitting, setDiscountSubmitting] = useState(false);
   const [discountError, setDiscountError] = useState<string | null>(null);
@@ -182,11 +183,13 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
   };
 
   // Pricing calculations for Multi-Type Discount Modal
+  const selectableCatalog = catalogTitles.length > 0 ? catalogTitles : (catalog || []);
+  const chosenDiscountTitle = selectableCatalog.find(c => c.id === selectedDiscountTitleId) || selectableCatalog[0] || null;
   const currentBasePrice = discountTargetType === 'vip'
     ? (VIP_DISCOUNT_OPTIONS.find(p => p.id === selectedDiscountPlan)?.basePrice || 89)
     : discountTargetType === 'watch_pass'
       ? (PASS_DISCOUNT_OPTIONS.find(p => p.id === selectedDiscountPlan)?.basePrice || 49)
-      : 30;
+      : (chosenDiscountTitle?.price && chosenDiscountTitle.price > 0 ? chosenDiscountTitle.price : (chosenDiscountTitle?.type === 'series' ? 35 : 30));
 
   const currentDiscountPercent = validatedDiscountPromo?.discountPercent || 0;
   const currentDiscountAmount = Math.round((currentBasePrice * currentDiscountPercent) / 100);
@@ -243,9 +246,12 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
         });
         setDiscountTargetType('vip');
         setSelectedDiscountPlan('MONTHLY');
+        setSelectedDiscountTitleId(selectableCatalog[0]?.id || '');
+        setDiscountStep('select');
         setDiscountUtr('');
         setDiscountError(null);
         setShowDiscountModal(true);
+        loadCatalog();
       } else {
         // 100% Free movie/series access pass
         setSelectedCodeForRedeem(res.code);
@@ -334,7 +340,7 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
           cleanUtr,
           user?.name,
           user?.email,
-          undefined,
+          chosenDiscountTitle?.id,
           validatedDiscountPromo?.code
         );
         showToast(res.message || 'Payment submitted!', 'success');
@@ -357,94 +363,15 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
   });
 
   return (
-    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '32px 20px 64px' }}>
-      {/* Hero Header */}
-      <div
-        style={{
-          position: 'relative',
-          borderRadius: '20px',
-          background: 'radial-gradient(ellipse at top right, rgba(245, 197, 24, 0.15), transparent 70%), var(--bg-surface, #12121A)',
-          border: '1px solid rgba(245, 197, 24, 0.25)',
-          padding: '36px 28px',
-          marginBottom: '32px',
-          overflow: 'hidden'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '12px' }}>
-          <div
-            style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '14px',
-              backgroundColor: 'rgba(245, 197, 24, 0.2)',
-              border: '1px solid var(--brand-gold, #F5C518)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--brand-gold, #F5C518)',
-              boxShadow: '0 0 20px rgba(245, 197, 24, 0.25)'
-            }}
-          >
-            <Gift size={26} />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <h1 style={{ fontSize: '26px', fontWeight: 900, color: '#FFFFFF', margin: 0, letterSpacing: '-0.02em' }}>
-                FLOPSHOW Rewards &amp; Bonus Hub
-              </h1>
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  padding: '3px 8px',
-                  borderRadius: '6px',
-                  backgroundColor: 'rgba(245, 197, 24, 0.2)',
-                  color: 'var(--brand-gold, #F5C518)',
-                  border: '1px solid rgba(245, 197, 24, 0.4)'
-                }}
-              >
-                100% FREE PASS
-              </span>
-            </div>
-            <p style={{ fontSize: '13.5px', color: '#9CA3AF', margin: '4px 0 0' }}>
-              Redeem exclusive welcome promo codes to unlock ANY single Movie or Web Series of your choice completely free for 7 days.
-            </p>
-          </div>
-        </div>
-
-        {/* Status Pill */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '18px', flexWrap: 'wrap' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontSize: '12px',
-              fontWeight: 700,
-              padding: '6px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(16, 185, 129, 0.15)',
-              color: '#34D399',
-              border: '1px solid rgba(16, 185, 129, 0.3)'
-            }}
-          >
-            <CheckCircle2 size={14} />
-            <span>Universal Promo Redemption Active • Apply any code for discounts or free access</span>
-          </div>
-
-          <span style={{ fontSize: '12px', color: '#6B7280' }}>•</span>
-          <span style={{ fontSize: '12px', color: '#9CA3AF' }}>1-TIME PER PROMO CODE PER USER</span>
-        </div>
-      </div>
-
-      {/* 3 Clean Navigation Tabs */}
+    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '20px 16px 64px' }}>
+      {/* Compact Navigation Tabs: Active / Expired / Used */}
       <div
         style={{
           display: 'flex',
-          gap: '10px',
+          gap: '8px',
           borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-          paddingBottom: '14px',
-          marginBottom: '28px'
+          paddingBottom: '10px',
+          marginBottom: '20px'
         }}
       >
         <button
@@ -452,20 +379,20 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '8px',
-            padding: '10px 18px',
-            borderRadius: '10px',
+            gap: '6px',
+            padding: '6px 12px',
+            borderRadius: '8px',
             backgroundColor: activeTab === 'active' ? 'var(--brand-gold, #F5C518)' : 'rgba(255, 255, 255, 0.05)',
             color: activeTab === 'active' ? '#0A0A0F' : '#D1D5DB',
-            fontSize: '13.5px',
-            fontWeight: 800,
+            fontSize: '12px',
+            fontWeight: 700,
             border: 'none',
             cursor: 'pointer',
             transition: 'all 0.15s ease'
           }}
         >
-          <Sparkles size={16} />
-          <span>Active Promos ({activePromos.length})</span>
+          <Sparkles size={13} />
+          <span>Active ({activePromos.length})</span>
         </button>
 
         <button
@@ -473,20 +400,20 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '8px',
-            padding: '10px 18px',
-            borderRadius: '10px',
+            gap: '6px',
+            padding: '6px 12px',
+            borderRadius: '8px',
             backgroundColor: activeTab === 'expired' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.05)',
             color: activeTab === 'expired' ? '#FFFFFF' : '#9CA3AF',
-            fontSize: '13.5px',
-            fontWeight: 700,
+            fontSize: '12px',
+            fontWeight: 600,
             border: 'none',
             cursor: 'pointer',
             transition: 'all 0.15s ease'
           }}
         >
-          <Clock size={16} />
-          <span>Expired Promos ({expiredPromos.length})</span>
+          <Clock size={13} />
+          <span>Expired ({expiredPromos.length})</span>
         </button>
 
         <button
@@ -494,20 +421,20 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '8px',
-            padding: '10px 18px',
-            borderRadius: '10px',
+            gap: '6px',
+            padding: '6px 12px',
+            borderRadius: '8px',
             backgroundColor: activeTab === 'history' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.05)',
             color: activeTab === 'history' ? '#FFFFFF' : '#9CA3AF',
-            fontSize: '13.5px',
-            fontWeight: 700,
+            fontSize: '12px',
+            fontWeight: 600,
             border: 'none',
             cursor: 'pointer',
             transition: 'all 0.15s ease'
           }}
         >
-          <History size={16} />
-          <span>Used Promos History ({usedPromos.length})</span>
+          <History size={13} />
+          <span>Used ({usedPromos.length})</span>
         </button>
       </div>
 
@@ -597,33 +524,33 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
               <p style={{ fontSize: '13px', margin: '4px 0 0' }}>Check back soon for new seasonal promotions!</p>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
               {activePromos.map(item => (
                 <div
                   key={item.id}
                   style={{
                     backgroundColor: 'var(--bg-surface, #12121A)',
                     border: '1px solid rgba(255, 255, 255, 0.08)',
-                    borderRadius: '16px',
-                    padding: '22px',
+                    borderRadius: '12px',
+                    padding: '12px',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
+                    gap: '10px',
                     position: 'relative',
                     transition: 'transform 0.15s ease, border-color 0.15s ease'
                   }}
                 >
                   <div>
-                    {/* Top row: Code Pill & Copy & Badges */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                         <span
                           style={{
-                            fontSize: '15px',
+                            fontSize: '13px',
                             fontWeight: 900,
-                            letterSpacing: '0.06em',
-                            padding: '5px 12px',
-                            borderRadius: '8px',
+                            letterSpacing: '0.05em',
+                            padding: '3px 9px',
+                            borderRadius: '6px',
                             backgroundColor: 'rgba(245, 197, 24, 0.15)',
                             color: 'var(--brand-gold, #F5C518)',
                             border: '1px solid rgba(245, 197, 24, 0.35)'
@@ -632,42 +559,20 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                           {item.code}
                         </span>
 
-                        {Boolean(item.is_lifetime) && (
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              fontSize: '11px',
-                              fontWeight: 800,
-                              padding: '4px 8px',
-                              borderRadius: '6px',
-                              backgroundColor: 'rgba(245, 197, 24, 0.2)',
-                              color: 'var(--brand-gold, #F5C518)',
-                              border: '1px solid rgba(245, 197, 24, 0.4)'
-                            }}
-                          >
-                            <InfinityIcon size={12} />
-                            Lifetime Access
-                          </span>
-                        )}
-
                         {Boolean(item.discount_enabled) && (
                           <span
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '3px',
-                              fontSize: '11px',
+                              fontSize: '10.5px',
                               fontWeight: 800,
-                              padding: '4px 8px',
+                              padding: '2px 6px',
                               borderRadius: '6px',
                               backgroundColor: 'rgba(16, 185, 129, 0.2)',
-                              color: '#34D399',
-                              border: '1px solid rgba(16, 185, 129, 0.4)'
+                              color: '#34D399'
                             }}
                           >
-                            <Percent size={11} />
                             {item.discount_percent}% OFF
                           </span>
                         )}
@@ -677,93 +582,49 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                         onClick={() => copyToClipboard(item.code)}
                         title="Copy code"
                         style={{
-                          display: 'flex',
+                          display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '5px',
-                          padding: '6px 10px',
+                          gap: '4px',
+                          padding: '4px 8px',
                           borderRadius: '6px',
                           backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
                           color: copiedCode === item.code ? '#10B981' : '#D1D5DB',
-                          fontSize: '12px',
+                          fontSize: '11px',
                           fontWeight: 600,
                           cursor: 'pointer'
                         }}
                       >
-                        {copiedCode === item.code ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedCode === item.code ? <Check size={12} /> : <Copy size={12} />}
                         <span>{copiedCode === item.code ? 'Copied' : 'Copy'}</span>
                       </button>
                     </div>
 
-                    {/* Perk Summary */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
-                      {item.discount_enabled ? (
-                        <Percent size={15} color="#10B981" />
-                      ) : (
-                        <Film size={15} color="var(--brand-gold, #F5C518)" />
-                      )}
-                      <h3 style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-                        {item.discount_enabled ? `${item.discount_percent}% Discount Coupon` : '1-Time Free Movie or Series Access'}
-                      </h3>
-                    </div>
-                    <p style={{ fontSize: '13px', color: '#9CA3AF', margin: '0 0 14px', lineHeight: 1.45 }}>
-                      {item.description || (item.discount_enabled ? `Save ${item.discount_percent}% on any catalog checkout.` : 'Redeem to unlock any paid catalog title completely free.')}
+                    <h3 style={{ fontSize: '13.5px', fontWeight: 700, color: '#FFFFFF', margin: '0 0 2px' }}>
+                      {item.discount_enabled ? `${item.discount_percent}% Discount Coupon` : 'Free Title Unlock'}
+                    </h3>
+                    <p style={{ fontSize: '12px', color: '#9CA3AF', margin: 0, lineHeight: 1.35 }}>
+                      {item.description || (item.discount_enabled ? `Save ${item.discount_percent}% on checkout.` : 'Unlock any movie or series free.')}
                     </p>
-
-                    {item.max_uses && item.max_uses > 0 && (
-                      <div style={{ fontSize: '11.5px', color: '#60A5FA', fontWeight: 600, marginBottom: '12px' }}>
-                        Limited Offer: {item.times_used} / {item.max_uses} claimed ({Math.max(0, item.max_uses - item.times_used)} remaining)
-                      </div>
-                    )}
                   </div>
 
-                  {/* Bottom Footer: Time Remaining & Redeem Button */}
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderTop: '1px solid rgba(255, 255, 255, 0.06)', marginBottom: '12px' }}>
-                      {item.is_lifetime ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--brand-gold, #F5C518)', fontWeight: 700 }}>
-                          <InfinityIcon size={13} />
-                          <span>Lifetime Access (Never Expires)</span>
-                        </div>
-                      ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#9CA3AF' }}>
-                          <Clock size={13} />
-                          <span>
-                            {item.expires_at ? `Expires ${new Date(item.expires_at).toLocaleDateString()}` : `${Math.round(item.validity_hours / 24)} Days Validity`}
-                          </span>
-                        </div>
-                      )}
-
-                      {item.time_remaining_hours !== undefined && !item.is_lifetime && (
-                        <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--brand-gold, #F5C518)' }}>
-                          {item.time_remaining_hours} hours left
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={() => handleStartRedeem(item.code)}
-                      disabled={Boolean(item.is_claimed) || validatingCode}
-                      style={{
-                        width: '100%',
-                        padding: '11px',
-                        borderRadius: '8px',
-                        backgroundColor: item.is_claimed ? 'rgba(255, 255, 255, 0.05)' : 'rgba(245, 197, 24, 0.15)',
-                        border: item.is_claimed ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--brand-gold, #F5C518)',
-                        color: item.is_claimed ? '#6B7280' : 'var(--brand-gold, #F5C518)',
-                        fontSize: '13px',
-                        fontWeight: 800,
-                        cursor: item.is_claimed || validatingCode ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      {item.is_claimed
-                        ? 'Already Claimed'
-                        : item.discount_enabled
-                          ? `Apply ${item.code} (${item.discount_percent}% OFF)`
-                          : `Redeem Free Pass (${item.code})`}
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => handleStartRedeem(item.code)}
+                    disabled={Boolean(item.is_claimed) || validatingCode}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      backgroundColor: item.is_claimed ? 'rgba(255, 255, 255, 0.05)' : 'rgba(245, 197, 24, 0.15)',
+                      border: item.is_claimed ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--brand-gold, #F5C518)',
+                      color: item.is_claimed ? '#6B7280' : 'var(--brand-gold, #F5C518)',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      cursor: item.is_claimed || validatingCode ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {item.is_claimed ? 'Claimed' : 'Claim'}
+                  </button>
                 </div>
               ))}
             </div>
@@ -1633,31 +1494,37 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                 {discountTargetType === 'single' && (
                   <div
                     style={{
-                      padding: '14px 18px',
+                      padding: '12px 14px',
                       borderRadius: '12px',
                       backgroundColor: 'rgba(245, 197, 24, 0.08)',
                       border: '1px solid rgba(245, 197, 24, 0.3)',
                       display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between'
+                      flexDirection: 'column',
+                      gap: '10px'
                     }}
                   >
-                    <div>
-                      <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#FFFFFF' }}>
-                        Single Catalog Title / Movie
-                      </div>
-                      <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '2px' }}>
-                        Applies to any standard ₹30 movie or episode checkout
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-                      <span style={{ fontSize: '18px', fontWeight: 900, color: 'var(--brand-gold, #F5C518)' }}>
-                        ₹{currentPayablePrice}
-                      </span>
-                      <span style={{ fontSize: '13px', color: '#6B7280', textDecoration: 'line-through' }}>
-                        ₹30
-                      </span>
-                    </div>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#FDE68A' }}>
+                      Select Movie or Series:
+                    </label>
+                    <select
+                      value={chosenDiscountTitle?.id || ''}
+                      onChange={e => setSelectedDiscountTitleId(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: '#181822',
+                        border: '1px solid rgba(255, 255, 255, 0.16)',
+                        color: '#FFFFFF',
+                        fontSize: '13px',
+                      }}
+                    >
+                      {selectableCatalog.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.title} ({c.type === 'series' ? 'Series' : 'Movie'} — ₹{c.price > 0 ? c.price : (c.type === 'series' ? 35 : 30)})
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </div>
@@ -1710,7 +1577,49 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                 </div>
               </div>
 
-              {/* Dynamic UPI Payment & QR Code Section */}
+              {/* Step 1: Continue to Payment Button | Step 2: UPI QR & UTR Form */}
+              {discountStep === 'select' ? (
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowDiscountModal(false)}
+                    style={{
+                      padding: '10px 16px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                      border: '1px solid rgba(255, 255, 255, 0.15)',
+                      color: '#FFFFFF',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (discountTargetType === 'single' && !chosenDiscountTitle) {
+                        showToast('Please select a movie or series first.', 'error');
+                        return;
+                      }
+                      setDiscountStep('pay');
+                    }}
+                    style={{
+                      padding: '10px 22px',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--brand-gold, #F5C518)',
+                      border: 'none',
+                      color: '#0A0A0F',
+                      fontSize: '13.5px',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Continue →
+                  </button>
+                </div>
+              ) : (
               <div
                 style={{
                   backgroundColor: 'rgba(0, 0, 0, 0.4)',
@@ -1829,7 +1738,7 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                   <div style={{ display: 'flex', gap: '10px' }}>
                     <button
                       type="button"
-                      onClick={() => setShowDiscountModal(false)}
+                      onClick={() => setDiscountStep('select')}
                       disabled={discountSubmitting}
                       style={{
                         padding: '12px 18px',
@@ -1842,7 +1751,7 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                         cursor: 'pointer'
                       }}
                     >
-                      Cancel
+                      ← Back
                     </button>
 
                     <button
@@ -1871,6 +1780,7 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                   </div>
                 </form>
               </div>
+              )}
             </div>
           </div>
         </div>

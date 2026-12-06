@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { ContentItem } from '../types/content';
 import { Film, Zap, Compass, Clock, RotateCcw, Play, CheckCircle2, Layers, XCircle, Crown } from 'lucide-react';
@@ -9,7 +9,7 @@ interface LibraryPageProps {
 }
 
 export function formatPassPlanName(p: any): string {
-  const planType = (p.plan_type || p.planType || p.plan || '').toUpperCase();
+  const planType = (p.plan || p.plan_type || p.planType || '').toUpperCase();
   if (planType === 'PASS_24H' || planType === '24H' || planType === '1D') return '24-Hour Watch Pass';
   if (planType === 'PASS_3D' || planType === '3D') return '3-Day Watch Pass';
   if (planType === 'PASS_7D' || planType === '7D') return '7-Day Watch Pass';
@@ -23,20 +23,52 @@ export function formatPassPlanName(p: any): string {
   return 'All-Access Watch Pass';
 }
 
+function resolveDeadlineLabel(planCode: string): string {
+  const code = planCode.toUpperCase();
+  if (code === 'PASS_24H' || code === '24H' || code === '1D') return '6h deadline';
+  if (code === 'PASS_3D' || code === '3D') return '1 day deadline';
+  if (code === 'PASS_7D' || code === '7D') return '2 days deadline';
+  return '48h deadline';
+}
+
 export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNavigate }) => {
-  const { purchases, catalog, openPurchaseModal, userWatchPasses, activeSubscription, hasActiveSubscription, openPlanSelector } = useApp();
+  const {
+    purchases,
+    catalog,
+    openPurchaseModal,
+    userWatchPasses,
+    activeSubscription,
+    hasActiveSubscription,
+    openPlanSelector,
+    openWatchPassModal,
+    openSubscriptionModal,
+  } = useApp();
   const activeCatalog = catalog || [];
   const [activeTab, setActiveTab] = useState<'all' | 'owned' | 'passes'>('all');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const ownedItems = purchases
     .map(p => activeCatalog.find(c => c.id === p.contentId))
     .filter((c): c is ContentItem => c !== undefined);
 
-  const combinedPasses: Array<{ id: string; name: string; expiresAt?: string; isExpired: boolean; isVip?: boolean }> = [
+  const combinedPasses: Array<{
+    id: string;
+    name: string;
+    planCode: string;
+    expiresAt?: string;
+    isExpired: boolean;
+    isVip?: boolean;
+  }> = [
     ...(hasActiveSubscription && activeSubscription
       ? [{
           id: activeSubscription.id || 'vip-sub',
           name: formatPassPlanName({ plan: activeSubscription.plan }),
+          planCode: String(activeSubscription.plan || 'MONTHLY').toUpperCase(),
           expiresAt: activeSubscription.end_date,
           isExpired: false,
           isVip: true,
@@ -45,12 +77,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
     ...(userWatchPasses.activePasses || []).map((p: any, idx: number) => ({
       id: p.id || `active-pass-${idx}`,
       name: formatPassPlanName(p),
+      planCode: String(p.plan || p.plan_type || p.planType || 'PASS_7D').toUpperCase(),
       expiresAt: p.expires_at || p.expiresAt,
       isExpired: false,
     })),
     ...(userWatchPasses.expiredPasses || []).map((p: any, idx: number) => ({
       id: p.id || `expired-pass-${idx}`,
       name: formatPassPlanName(p),
+      planCode: String(p.plan || p.plan_type || p.planType || 'PASS_7D').toUpperCase(),
       expiresAt: p.expires_at || p.expiresAt,
       isExpired: true,
     })),
@@ -61,6 +95,16 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
     { id: 'owned', label: 'My Purchases', count: ownedItems.length, icon: Film },
     { id: 'passes', label: 'My Passes', count: combinedPasses.length, icon: Zap },
   ];
+
+  const handleRenewPass = (pass: { planCode: string; isVip?: boolean }) => {
+    if (pass.isVip || ['MONTHLY', '3_MONTHS', 'YEARLY', 'WEEKLY'].includes(pass.planCode)) {
+      const subPlan = (['MONTHLY', '3_MONTHS', 'YEARLY', 'WEEKLY'].includes(pass.planCode) ? pass.planCode : 'MONTHLY') as 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
+      openSubscriptionModal(subPlan, 'pay');
+      return;
+    }
+    const passPlan = (['PASS_24H', 'PASS_3D', 'PASS_7D', 'PASS_15D'].includes(pass.planCode) ? pass.planCode : 'PASS_7D') as 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D';
+    openWatchPassModal(null, passPlan, 'pay');
+  };
 
   const renderPurchaseCards = () => (
     <div
@@ -77,7 +121,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
             return { label: '30d left', isExpired: Boolean(purchase?.isExpired), isUrgent: false };
           }
           const exp = new Date(purchase.expiresAt).getTime();
-          const diffMs = exp - Date.now();
+          const diffMs = exp - nowMs;
           if (purchase.isExpired || diffMs <= 0) {
             return { label: 'Expired', isExpired: true, isUrgent: true };
           }
@@ -222,11 +266,17 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
     <div
       style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))',
         gap: '12px'
       }}
     >
       {combinedPasses.map(pass => {
+        const expMs = pass.expiresAt ? new Date(pass.expiresAt).getTime() : 0;
+        const remainingMs = expMs > 0 ? expMs - nowMs : 0;
+        const remainingMins = Math.max(1, Math.floor(remainingMs / 60000));
+        const isFinalHour = !pass.isExpired && expMs > 0 && remainingMs > 0 && remainingMs <= 60 * 60 * 1000;
+        const deadlineLabel = resolveDeadlineLabel(pass.planCode);
+
         const formattedDate = pass.expiresAt
           ? new Date(pass.expiresAt).toLocaleString('en-IN', {
               day: 'numeric',
@@ -243,16 +293,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderRadius: '12px',
-              border: pass.isExpired
+              border: isFinalHour
+                ? '1px solid rgba(239, 68, 68, 0.65)'
+                : pass.isExpired
                 ? '1px solid rgba(255, 255, 255, 0.1)'
                 : '1px solid rgba(16, 185, 129, 0.4)',
               padding: '12px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '6px'
+              gap: '8px'
             }}
           >
-            <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
               <span
                 style={{
                   display: 'inline-flex',
@@ -275,17 +327,73 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
                 )}
                 <span>{pass.isExpired ? 'Expired' : 'Active'}</span>
               </span>
+
+              {isFinalHour ? (
+                <span
+                  className="animate-pulse"
+                  style={{
+                    fontSize: '10.5px',
+                    fontWeight: 800,
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    backgroundColor: 'rgba(239, 68, 68, 0.22)',
+                    border: '1px solid rgba(239, 68, 68, 0.5)',
+                    color: '#FCA5A5',
+                  }}
+                >
+                  ⚡ {remainingMins}m left — Renew Now!
+                </span>
+              ) : (
+                <span
+                  style={{
+                    fontSize: '10.5px',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    backgroundColor: 'rgba(245, 197, 24, 0.12)',
+                    border: '1px solid rgba(245, 197, 24, 0.3)',
+                    color: '#FDE68A',
+                  }}
+                >
+                  {deadlineLabel}
+                </span>
+              )}
             </div>
 
-            <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
-              {pass.name}
-            </h4>
-
-            {formattedDate && (
-              <div style={{ fontSize: '12px', color: '#9CA3AF' }}>
-                {pass.isExpired ? `Expired on ${formattedDate}` : `Valid till ${formattedDate}`}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div style={{ minWidth: 0 }}>
+                <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#FFFFFF', margin: '0 0 2px' }}>
+                  {pass.name}
+                </h4>
+                {formattedDate && (
+                  <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>
+                    {pass.isExpired ? `Expired on ${formattedDate}` : `Valid till ${formattedDate}`}
+                  </div>
+                )}
               </div>
-            )}
+
+              <button
+                type="button"
+                onClick={() => handleRenewPass(pass)}
+                style={{
+                  flexShrink: 0,
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: isFinalHour || pass.isExpired ? 'var(--brand-gold, #F5C518)' : 'rgba(255, 255, 255, 0.08)',
+                  color: isFinalHour || pass.isExpired ? '#0E0E12' : '#FFFFFF',
+                  border: isFinalHour || pass.isExpired ? 'none' : '1px solid rgba(255, 255, 255, 0.16)',
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                <RotateCcw size={11} />
+                <span>Renew</span>
+              </button>
+            </div>
           </div>
         );
       })}

@@ -123,13 +123,8 @@ export const paymentRequestService = {
       planName = planConfig.name;
       numRupees = planConfig.priceRupees;
 
-      // Check if user already has an active subscription
-      const currentActive = await subscriptionRepository.getUserActiveSubscription(userId);
-      if (currentActive) {
-        const err = new Error(`You already have an active ${currentActive.plan} subscription.`);
-        (err as any).statusCode = 400;
-        throw err;
-      }
+      // Stackable VIP plans: allow purchasing/renewing even while another subscription is active
+      // (approval extends end_date from existing active end_date if still active)
     } else if (productType === 'WATCH_PASS' || (planId && ['PASS_24H', 'PASS_3D', 'PASS_7D', 'PASS_15D', 'PASS_30D'].includes(planId))) {
       productType = 'WATCH_PASS';
       const passPlan = (planId || 'PASS_24H') as WatchPassPlan;
@@ -386,12 +381,16 @@ export const paymentRequestService = {
         }
       }
 
-      // 3. Grant entitlement based on product_type
+      // 3. Grant entitlement based on product_type (stacking onto active expiry if not yet expired)
       if (payment.product_type === 'SUBSCRIPTION') {
         const plan = (payment.plan_id as SubscriptionPlan) || 'MONTHLY';
         const durationDays = plan === 'YEARLY' ? 365 : (plan === '3_MONTHS' ? 90 : (plan === 'WEEKLY' ? 7 : 30));
-        const startDate = now;
-        const endDate = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+        const existingActive = await subscriptionRepository.getUserActiveSubscription(payment.user_id, txAdapter);
+        const nowMs = Date.now();
+        const existingEndMs = existingActive?.end_date ? new Date(existingActive.end_date).getTime() : 0;
+        const baseMs = existingEndMs > nowMs ? existingEndMs : nowMs;
+        const startDate = existingActive?.start_date || now;
+        const endDate = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
         const subId = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
         await subscriptionRepository.createSubscription(
@@ -431,7 +430,11 @@ export const paymentRequestService = {
           PASS_30D: 30,
         };
         const durationDays = durationMap[plan] || 1;
-        const expiresAt = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+        const existingPass = await watchPassRepository.getUserActivePass(payment.user_id, payment.content_id || undefined);
+        const nowMs = Date.now();
+        const existingPassEndMs = existingPass?.expires_at ? new Date(existingPass.expires_at).getTime() : 0;
+        const baseMs = existingPassEndMs > nowMs ? existingPassEndMs : nowMs;
+        const expiresAt = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
         const passId = `wpass_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
         await watchPassRepository.createPass(

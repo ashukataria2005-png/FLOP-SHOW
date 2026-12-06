@@ -17,9 +17,9 @@ import {
   resolveMediaUrl,
   buildFallbackEmbedServers,
   saveEmbedTemplates,
+  DEFAULT_EMBED_SERVER_TEMPLATES,
   PlayerServerOption,
 } from '../utils/mediaUrl';
-import { DEMO_CATALOG } from '../data/catalog';
 
 function isDemoStreamUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
@@ -45,6 +45,7 @@ interface AppContextType {
 
   // Catalog
   catalog: ContentItem[];
+  catalogLoading: boolean;
   refreshCatalog: () => Promise<void>;
 
   // User & Auth
@@ -244,8 +245,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [theme]);
 
-  // Catalog state from central database with instant fallback
-  const [catalog, setCatalog] = useState<ContentItem[]>(() => DEMO_CATALOG);
+  // Catalog state starts empty until live backend catalog loads (prevents fake poster flash)
+  const [catalog, setCatalog] = useState<ContentItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
 
   // Modal states
   const [activeModal, setActiveModal] = useState<'purchase' | 'recharge' | 'auth' | 'subscription' | 'watchpass' | 'plan_selector' | null>(null);
@@ -510,10 +512,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const refreshCatalog = async () => {
     try {
       const items = await api.content.list({ limit: 1000 });
-      setCatalog(items && items.length > 0 ? items : DEMO_CATALOG);
-    } catch {
-      // Offline: keep current state or fallback to DEMO_CATALOG
-      setCatalog(prev => prev.length > 0 ? prev : DEMO_CATALOG);
+      setCatalog(Array.isArray(items) ? items : []);
+    } catch (err) {
+      console.warn('[Catalog] Failed to load live catalog:', err);
+    } finally {
+      setCatalogLoading(false);
     }
   };
 
@@ -530,14 +533,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // Keep local default
     });
 
-    // Sync Admin-configured Embed Base URL templates from backend
-    api.stream.getEmbedConfig().then(res => {
-      if (res?.templates && Array.isArray(res.templates) && res.templates.length > 0) {
-        saveEmbedTemplates(res.templates);
-      }
-    }).catch(() => {
-      // Keep local cached/default 5-server templates
-    });
+    // Lock embed config strictly to vidsrc.pm template
+    saveEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
 
     const token = tokenStorage.get();
     if (token) {
@@ -1105,7 +1102,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let extractedServers: PlayerServerOption[] = [];
     let preferredServerId = 'direct';
 
-    const resolveAutoEmbedChain = async (
+    const resolveVidSrcEmbedOnly = async (
       contentId: string,
       mediaType: 'movie' | 'tv',
       tmdbIdCandidate?: string,
@@ -1117,54 +1114,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       selectedId: string;
       selectedUrl: string;
     }> => {
-      let currentTmdb = tmdbIdCandidate;
-      let candidates = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum);
-
-      try {
-        const probeRes = candidates.length > 0
-          ? await api.stream.probe({
-              candidates: candidates.map(c => ({ id: c.id, url: c.url }))
-            })
-          : await api.stream.probe({
-              tmdbId: contentId,
-              mediaType,
-              season,
-              episode: episodeNum
-            });
-
-        if (probeRes?.tmdbId) {
-          currentTmdb = probeRes.tmdbId;
+      let currentTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
+      if (!/^\d+$/.test(currentTmdb)) {
+        try {
+          const probeRes = await api.stream.probe({
+            tmdbId: contentId,
+            mediaType,
+            season,
+            episode: episodeNum,
+          });
+          if (probeRes?.tmdbId) {
+            currentTmdb = probeRes.tmdbId;
+          }
+        } catch {
+          // Keep currentTmdb if resolution unavailable
         }
-        if (Array.isArray(probeRes?.servers) && probeRes.servers.length > 0) {
-          candidates = probeRes.servers.map((s, idx) => ({
-            id: s.id,
-            shortLabel: s.shortLabel || `S${idx + 1}`,
-            label: s.name,
-            provider: s.provider,
-            url: s.embedUrl,
-            mode: 'embed' as const,
-            format: 'embed' as const,
-            sandbox: s.sandbox,
-          }));
-        }
-
-        const chosenId = probeRes?.selectedId || candidates[0]?.id || 'server1';
-        const chosenServer = candidates.find(c => c.id === chosenId) || candidates[0];
-        return {
-          tmdbId: currentTmdb,
-          servers: candidates,
-          selectedId: chosenServer?.id || chosenId,
-          selectedUrl: chosenServer?.url || probeRes?.selectedUrl || '',
-        };
-      } catch {
-        const fallback = candidates[0];
-        return {
-          tmdbId: currentTmdb,
-          servers: candidates,
-          selectedId: fallback?.id || 'server1',
-          selectedUrl: fallback?.url || '',
-        };
       }
+
+      const servers = buildFallbackEmbedServers(currentTmdb, mediaType, season, episodeNum).slice(0, 1);
+      const primary = servers[0];
+      return {
+        tmdbId: currentTmdb || undefined,
+        servers,
+        selectedId: primary?.id || 'server1',
+        selectedUrl: primary?.url || '',
+      };
     };
 
     if (content.type === 'series') {
@@ -1257,51 +1231,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Priority 2 & 3: Dynamic Base URL Auto-Probing Fallback Chain (S1..S5)
+      // Fallback when no Priority 1 Direct URL is set: vidsrc.pm embed ONLY
       if (!sourceUrl || sourceUrl.trim() === '') {
-        const autoEmbed = await resolveAutoEmbedChain(
+        const vidsrcEmbed = await resolveVidSrcEmbedOnly(
           content.id,
           'tv',
           resolvedTmdbId,
           ep.seasonNumber || 1,
           ep.episodeNumber || 1
         );
-        if (autoEmbed.tmdbId) resolvedTmdbId = autoEmbed.tmdbId;
-        if (autoEmbed.servers.length > 0) {
-          extractedServers = autoEmbed.servers;
+        if (vidsrcEmbed.tmdbId) resolvedTmdbId = vidsrcEmbed.tmdbId;
+        if (vidsrcEmbed.servers.length > 0) {
+          extractedServers = vidsrcEmbed.servers;
         }
-        if (autoEmbed.selectedUrl) {
-          sourceUrl = autoEmbed.selectedUrl;
+        if (vidsrcEmbed.selectedUrl) {
+          sourceUrl = vidsrcEmbed.selectedUrl;
           activeFormat = 'embed';
-          preferredServerId = autoEmbed.selectedId;
+          preferredServerId = vidsrcEmbed.selectedId;
         }
-      }
-
-      // Legacy CinePro adapter fallback if still no URL
-      if (!sourceUrl || sourceUrl.trim() === '') {
-        try {
-          const streamRes = await api.streaming.getEpisodeStream(content.id, ep.id);
-          if (streamRes?.source?.streamUrl && !isDemoStreamUrl(streamRes.source.streamUrl)) {
-            sourceUrl = streamRes.source.streamUrl;
-            activeFormat = streamRes.source.format;
-            if (streamRes.source.subtitles) {
-              activeSubtitles = streamRes.source.subtitles;
-            }
-          }
-        } catch {
-          // Keep empty
-        }
-      }
-
-      const fallbackServers =
-        extractedServers.length > 0
-          ? extractedServers
-          : buildFallbackEmbedServers(resolvedTmdbId, 'series', ep.seasonNumber || 1, ep.episodeNumber || 1);
-
-      if ((!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) && fallbackServers.length > 0) {
-        sourceUrl = fallbackServers[0].url;
-        activeFormat = 'embed';
-        preferredServerId = fallbackServers[0].id;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
@@ -1309,8 +1256,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         showToast(`No playable video is currently configured for Episode ${ep.episodeNumber}: "${ep.title}".`, 'info');
         return;
       }
-
-      extractedServers = fallbackServers;
     } else {
       setActiveEpisode(null);
       activeVcdnStatus = (content as any)?.vcdnStatus;
@@ -1360,51 +1305,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Priority 2 & 3: Dynamic Base URL Auto-Probing Fallback Chain (S1..S5)
+      // Fallback when no Priority 1 Direct URL is set: vidsrc.pm embed ONLY
       if (!sourceUrl || sourceUrl.trim() === '') {
-        const autoEmbed = await resolveAutoEmbedChain(
+        const vidsrcEmbed = await resolveVidSrcEmbedOnly(
           content.id,
           'movie',
           resolvedTmdbId,
           1,
           1
         );
-        if (autoEmbed.tmdbId) resolvedTmdbId = autoEmbed.tmdbId;
-        if (autoEmbed.servers.length > 0) {
-          extractedServers = autoEmbed.servers;
+        if (vidsrcEmbed.tmdbId) resolvedTmdbId = vidsrcEmbed.tmdbId;
+        if (vidsrcEmbed.servers.length > 0) {
+          extractedServers = vidsrcEmbed.servers;
         }
-        if (autoEmbed.selectedUrl) {
-          sourceUrl = autoEmbed.selectedUrl;
+        if (vidsrcEmbed.selectedUrl) {
+          sourceUrl = vidsrcEmbed.selectedUrl;
           activeFormat = 'embed';
-          preferredServerId = autoEmbed.selectedId;
+          preferredServerId = vidsrcEmbed.selectedId;
         }
-      }
-
-      // Legacy CinePro adapter fallback if still no URL
-      if (!sourceUrl || sourceUrl.trim() === '') {
-        try {
-          const streamRes = await api.streaming.getMovieStream(content.id);
-          if (streamRes?.source?.streamUrl && !isDemoStreamUrl(streamRes.source.streamUrl)) {
-            sourceUrl = streamRes.source.streamUrl;
-            activeFormat = streamRes.source.format;
-            if (streamRes.source.subtitles) {
-              activeSubtitles = streamRes.source.subtitles;
-            }
-          }
-        } catch {
-          // Keep empty
-        }
-      }
-
-      const fallbackServers =
-        extractedServers.length > 0
-          ? extractedServers
-          : buildFallbackEmbedServers(resolvedTmdbId, 'movie');
-
-      if ((!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) && fallbackServers.length > 0) {
-        sourceUrl = fallbackServers[0].url;
-        activeFormat = 'embed';
-        preferredServerId = fallbackServers[0].id;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
@@ -1412,8 +1330,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         showToast(`No playable video is currently configured for "${content.title}".`, 'info');
         return;
       }
-
-      extractedServers = fallbackServers;
     }
 
     const resolvedUrl = resolveMediaUrl(sourceUrl, API_BASE_URL);
@@ -1515,6 +1431,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         theme,
         setTheme,
         catalog,
+        catalogLoading,
         refreshCatalog,
         user,
         isAuthenticated,

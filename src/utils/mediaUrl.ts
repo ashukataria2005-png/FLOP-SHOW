@@ -43,57 +43,17 @@ export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
     sandbox: true,
     enabled: true,
   },
-  {
-    id: 'server2',
-    shortLabel: 'S2',
-    name: 'vidsrc.cc',
-    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'server3',
-    shortLabel: 'S3',
-    name: 'vidsrc.xyz',
-    movieTemplate: 'https://vidsrc.xyz/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.xyz/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'server4',
-    shortLabel: 'S4',
-    name: 'vidfast.pro',
-    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}',
-    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}',
-    sandbox: false,
-    enabled: true,
-  },
-  {
-    id: 'server5',
-    shortLabel: 'S5',
-    name: 'vidlink.pro',
-    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}',
-    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}',
-    sandbox: false,
-    enabled: true,
-  },
 ];
 
 /**
- * Determines whether a URL belongs to a provider known to block iframe sandboxing
+ * Strict sandbox rule: vidsrc.pm is always sandboxed to block popups/redirects
  */
-export function inferServerSandboxDefault(urlOrName: string): boolean {
-  const lower = (urlOrName || '').toLowerCase();
-  if (lower.includes('vidfast') || lower.includes('vidlink')) {
-    return false;
-  }
+export function inferServerSandboxDefault(_urlOrName: string): boolean {
   return true;
 }
 
 /**
- * Loads saved Embed Server Templates from localStorage, falling back to DEFAULT_EMBED_SERVER_TEMPLATES
+ * Loads saved Embed Server Templates locked exclusively to vidsrc.pm
  */
 export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
   if (typeof window === 'undefined') return DEFAULT_EMBED_SERVER_TEMPLATES;
@@ -105,7 +65,7 @@ export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
       return normalizeEmbedTemplates(parsed);
     }
   } catch {
-    // Fallback to defaults
+    // Fallback to default vidsrc.pm template
   }
   return DEFAULT_EMBED_SERVER_TEMPLATES;
 }
@@ -127,38 +87,29 @@ export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
   if (!Array.isArray(rawList) || rawList.length === 0) {
     return DEFAULT_EMBED_SERVER_TEMPLATES;
   }
-  const cleaned: EmbedServerTemplate[] = rawList
-    .filter(item => item && (item.movieTemplate || item.tvTemplate))
-    .map((item, idx) => {
-      const id = String(item.id || `server${idx + 1}`).trim() || `server${idx + 1}`;
-      const shortLabel = String(item.shortLabel || `S${idx + 1}`).trim() || `S${idx + 1}`;
-      const movieTemplate = String(item.movieTemplate || '').trim();
-      const tvTemplate = String(item.tvTemplate || movieTemplate).trim();
-      const name =
-        String(item.name || '').trim() ||
-        (() => {
-          try {
-            return new URL(movieTemplate.replace(/\{[^}]+\}/g, '1')).hostname.replace(/^www\./, '');
-          } catch {
-            return `Server ${idx + 1}`;
-          }
-        })();
-      const sandbox =
-        typeof item.sandbox === 'boolean'
-          ? item.sandbox
-          : inferServerSandboxDefault(`${name} ${movieTemplate}`);
-      return {
-        id,
-        shortLabel,
-        name,
-        movieTemplate,
-        tvTemplate,
-        sandbox,
-        enabled: item.enabled !== false,
-      };
-    });
+  // Enforce vidsrc.pm-only policy (strip any legacy backup servers)
+  const vidsrcOnly = rawList.filter(item => {
+    if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
+    const combined = `${item.name || ''} ${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
+    return combined.includes('vidsrc.pm');
+  });
 
-  return cleaned.length > 0 ? cleaned : DEFAULT_EMBED_SERVER_TEMPLATES;
+  if (vidsrcOnly.length === 0) {
+    return DEFAULT_EMBED_SERVER_TEMPLATES;
+  }
+
+  const primary = vidsrcOnly[0];
+  return [
+    {
+      id: 'server1',
+      shortLabel: 'S1',
+      name: String(primary.name || 'vidsrc.pm').trim() || 'vidsrc.pm',
+      movieTemplate: String(primary.movieTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].movieTemplate).trim(),
+      tvTemplate: String(primary.tvTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].tvTemplate).trim(),
+      sandbox: true,
+      enabled: true,
+    },
+  ];
 }
 
 /**

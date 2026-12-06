@@ -6,15 +6,11 @@ import {
   parseEmbedUrl,
   isHlsStreamUrl,
   buildFallbackEmbedServers,
-  withMaxVolumeEmbedParams,
-  inferServerSandboxDefault,
   PlayerServerOption,
 } from '../../utils/mediaUrl';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { AdPreroll, AdConfig } from './AdPreroll';
-import { ServerSwitcherBar } from './core/ServerSwitcherBar';
-import { useAudioBooster } from './hooks/useAudioBooster';
 import {
   usePopupBlocker,
   enterLandscapeFullscreen,
@@ -23,7 +19,6 @@ import {
 import {
   Play,
   Pause,
-  ArrowLeft,
   RotateCcw,
   RotateCw,
   Volume2,
@@ -86,13 +81,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const { saveWatchProgress } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsTimeoutRef = useRef<number | null>(null);
   const progressIntervalRef = useRef<number | null>(null);
-  const failedServersRef = useRef<Set<string>>(new Set());
-  const iframeLoadedRef = useRef<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -109,59 +101,45 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [compatMode, setCompatMode] = useState(false);
   const [activeSubtitleIndex, setActiveSubtitleIndex] = useState<number>(0);
 
   // Parent-window popup & click-hijack blocker guard
   usePopupBlocker(true);
 
-  // Multi-Server Switcher Options (Direct + Server 1 VidFast + Server 2 VidSrc)
+  // Source options: Priority 1 Direct URL or vidsrc.pm embed only (no rotation)
   const serverOptions = useMemo<PlayerServerOption[]>(() => {
     if (!source) return [];
-    const list: PlayerServerOption[] = [];
-    const fallbackServers =
-      source.servers && source.servers.length > 0
-        ? source.servers
-        : buildFallbackEmbedServers(
-            source.tmdbId,
-            source.episodeId ? 'series' : 'movie',
-            source.seasonNumber,
-            source.episodeNumber
-          );
-
     const primaryUrl = (source.url || '').trim();
-    const isPrimaryAlreadyFallback = fallbackServers.some(s => s.url === primaryUrl);
-
-    if (primaryUrl && !isPrimaryAlreadyFallback) {
+    if (primaryUrl) {
       const primaryYt = parseYouTubeUrl(primaryUrl);
       const primaryEmbed = parseEmbedUrl(primaryUrl);
-      list.push({
-        id: 'direct',
-        label: 'Direct',
-        provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
-        url: primaryUrl,
-        mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
-        format: source.format,
-        sandbox: !primaryEmbed.isEmbed ? true : inferServerSandboxDefault(primaryUrl),
-      });
+      return [
+        {
+          id: 'direct',
+          label: 'Direct',
+          provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
+          url: primaryUrl,
+          mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
+          format: source.format,
+          sandbox: true,
+        },
+      ];
     }
 
-    for (const srv of fallbackServers) {
-      if (!list.some(item => item.id === srv.id || item.url === srv.url)) {
-        list.push(srv);
-      }
-    }
-
-    return list;
+    const fallbackServers = buildFallbackEmbedServers(
+      source.tmdbId,
+      source.episodeId ? 'series' : 'movie',
+      source.seasonNumber,
+      source.episodeNumber
+    );
+    return fallbackServers.slice(0, 1);
   }, [source]);
 
   const [activeServerId, setActiveServerId] = useState<string>(
     () => source?.activeServerId || serverOptions[0]?.id || 'direct'
   );
 
-  // Reset active server and failed server list when source identity changes
   useEffect(() => {
-    failedServersRef.current.clear();
     setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
   }, [source?.url, source?.contentId, source?.episodeId]);
 
@@ -218,56 +196,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const isYouTube = youtubeInfo.isYouTube;
   const embedInfo = parseEmbedUrl(activeUrl);
   const isEmbed = !isYouTube && embedInfo.isEmbed;
-  const resolvedEmbedSrc = isEmbed ? withMaxVolumeEmbedParams(embedInfo.embedUrl) : embedInfo.embedUrl;
-
-  // Smart Per-Server Sandbox Rule: keep sandbox ON for VidSrc servers, auto-compat for VidFast/VidLink
-  useEffect(() => {
-    if (!activeServer) {
-      setCompatMode(false);
-      return;
-    }
-    const shouldUseSandbox =
-      activeServer.sandbox !== undefined
-        ? activeServer.sandbox
-        : inferServerSandboxDefault(activeServer.url);
-    setCompatMode(!shouldUseSandbox);
-  }, [activeServer?.id, activeServer?.url, activeServer?.sandbox]);
-
-  // Web Audio Gain Booster (100% -> 200% -> 300%) + Cross-origin Iframe max-volume messaging
-  const { boostLevel, boostOsdMessage, cycleBoostLevel, sendIframeMaxVolume } = useAudioBooster({
-    videoRef,
-    iframeRef,
-    isEmbed: isEmbed || isYouTube,
-    activeUrl,
-  });
-
-  // Advance to the next healthy server in the configured chain
-  const advanceToNextServer = useCallback((reason?: string) => {
-    if (serverOptions.length <= 1) return false;
-    failedServersRef.current.add(activeServerId);
-    const next =
-      serverOptions.find(s => s.id !== activeServerId && !failedServersRef.current.has(s.id)) ||
-      serverOptions.find(s => s.id !== activeServerId);
-    if (!next) return false;
-    setErrorMessage(null);
-    setActiveServerId(next.id);
-    if (reason) {
-      console.info(`[MediaPlayer] Auto-failover -> ${next.label} (${next.provider}): ${reason}`);
-    }
-    return true;
-  }, [serverOptions, activeServerId]);
-
-  // Client-Side Watchdog Auto-Failover: if iframe fails to initialize within 5s, advance cleanly
-  useEffect(() => {
-    if (!isEmbed || serverOptions.length <= 1) return;
-    iframeLoadedRef.current = false;
-    const timer = window.setTimeout(() => {
-      if (!iframeLoadedRef.current) {
-        advanceToNextServer('5s embed load watchdog timeout');
-      }
-    }, 5000);
-    return () => window.clearTimeout(timer);
-  }, [isEmbed, activeServerId, activeUrl, serverOptions.length, advanceToNextServer]);
 
   // Track mobile viewport (< 768px)
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -1035,12 +963,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
             referrerPolicy="no-referrer"
-            sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
           />
         </div>
       ) : isEmbed ? (
         /* ------------------------------------------------------------------ */
-        /* 2. SECURED UNIVERSAL EMBED IFRAME PLAYER (VidFast, VidSrc, etc.)   */
+        /* 2. SECURED VIDSRC.PM EMBED IFRAME PLAYER (Strict Sandbox)          */
         /* ------------------------------------------------------------------ */
         <div
           style={{
@@ -1057,22 +985,14 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
         >
           <iframe
-            ref={iframeRef}
-            key={`${resolvedEmbedSrc}-${compatMode ? 'compat' : 'sandbox'}`}
-            src={resolvedEmbedSrc}
+            key={embedInfo.embedUrl}
+            src={embedInfo.embedUrl}
             title={source.title}
             className="w-full h-full border-0"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
             referrerPolicy="no-referrer"
-            sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
-            onLoad={() => {
-              iframeLoadedRef.current = true;
-              sendIframeMaxVolume();
-            }}
-            onError={() => {
-              advanceToNextServer('iframe error event');
-            }}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
             style={{
               width: '100%',
               height: '100%',
@@ -1537,190 +1457,53 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {/* -------------------------------------------------------------------- */}
-      {/* TOP HEADER BAR (Isolated z-30 wrapper with stopPropagation)          */}
+      {/* MINIMALIST TOP-RIGHT CLOSE BUTTON ONLY                               */}
       {/* -------------------------------------------------------------------- */}
       <div
         className="player-controls-top"
-        onClick={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
           right: 0,
           padding: isMobile ? '12px 14px' : '18px 24px',
-          background: 'linear-gradient(180deg, rgba(0,0,0,0.9) 0%, transparent 100%)',
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '10px',
-          zIndex: 30,
+          justifyContent: 'flex-end',
+          zIndex: 35,
           opacity: (showControls || isEmbed) ? 1 : 0,
           transition: 'opacity 0.3s ease',
-          pointerEvents: (showControls || isEmbed) ? 'auto' : 'none'
+          pointerEvents: 'none'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flexShrink: 1 }}>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClose();
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              color: '#FFFFFF',
-              fontSize: isMobile ? '12px' : '14px',
-              fontWeight: 600,
-              padding: isMobile ? '7px 12px' : '8px 16px',
-              borderRadius: '9999px',
-              backgroundColor: 'rgba(255, 255, 255, 0.12)',
-              backdropFilter: 'blur(8px)',
-              border: 'none',
-              cursor: 'pointer',
-              transition: 'background-color 0.2s',
-              flexShrink: 0
-            }}
-          >
-            <ArrowLeft size={16} />
-            {!isMobile && <span>Back</span>}
-          </button>
-
-          <div style={{ minWidth: 0, overflow: 'hidden' }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              {source.mediaType === 'TRAILER' ? (
-                <span style={{ fontSize: '10px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                  Trailer
-                </span>
-              ) : source.episodeId ? (
-                <span style={{ fontSize: '10px', fontWeight: 800, color: 'var(--brand-gold, #F5C518)', textTransform: 'uppercase' }}>
-                  {episodeMeta.pill || 'Series'}
-                </span>
-              ) : null}
-            </div>
-            <h3
-              style={{
-                fontSize: isMobile ? '13px' : '15px',
-                fontWeight: 700,
-                color: '#FFFFFF',
-                margin: 0,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
-              }}
-            >
-              {source.title}
-            </h3>
-          </div>
-        </div>
-
-        {/* Center/Right: Floating Server Switcher, Audio Booster & Controls */}
-        <div
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}
-        >
-          {source.mediaType !== 'TRAILER' && (serverOptions.length > 0 || isEmbed) && (
-            <ServerSwitcherBar
-              servers={serverOptions}
-              activeServerId={activeServerId}
-              onSelectServer={(srv) => {
-                setErrorMessage(null);
-                setActiveServerId(srv.id);
-              }}
-              onNextServer={() => advanceToNextServer('manual next server')}
-              isEmbed={isEmbed}
-              compatMode={compatMode}
-              onToggleCompatMode={() => setCompatMode(prev => !prev)}
-              boostLevel={boostLevel}
-              onCycleBoost={cycleBoostLevel}
-              compact={isMobile}
-            />
-          )}
-
-          {/* Native Wrapper Fullscreen Toggle (isolated from iframe ad scripts) */}
-          {isEmbed && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleFullscreen();
-              }}
-              onTouchStart={(e) => e.stopPropagation()}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#FFFFFF',
-                width: isMobile ? '36px' : '40px',
-                height: isMobile ? '36px' : '40px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(255, 255, 255, 0.14)',
-                backdropFilter: 'blur(8px)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-            >
-              {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
-            </button>
-          )}
-
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClose();
-            }}
-            onTouchStart={(e) => e.stopPropagation()}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#FFFFFF',
-              width: isMobile ? '36px' : '42px',
-              height: isMobile ? '36px' : '42px',
-              borderRadius: '50%',
-              backgroundColor: 'rgba(255, 255, 255, 0.14)',
-              backdropFilter: 'blur(8px)',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-              cursor: 'pointer',
-              transition: 'all 0.2s ease',
-              flexShrink: 0
-            }}
-            aria-label="Close Player"
-            title="Close"
-          >
-            <X size={20} strokeWidth={2.4} />
-          </button>
-        </div>
-      </div>
-
-      {/* Audio Booster OSD helper pill */}
-      {boostOsdMessage && (
-        <div
-          style={{
-            position: 'absolute',
-            top: isMobile ? '62px' : '74px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 45,
-            padding: '8px 16px',
-            borderRadius: '9999px',
-            backgroundColor: 'rgba(15, 23, 42, 0.92)',
-            border: '1px solid rgba(250, 204, 21, 0.45)',
-            color: '#FEF08A',
-            fontSize: '12px',
-            fontWeight: 700,
-            whiteSpace: 'nowrap',
-            pointerEvents: 'none',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55)',
-            backdropFilter: 'blur(10px)',
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            handleClose();
           }}
+          onTouchStart={(e) => e.stopPropagation()}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#FFFFFF',
+            width: isMobile ? '36px' : '42px',
+            height: isMobile ? '36px' : '42px',
+            borderRadius: '50%',
+            backgroundColor: 'rgba(12, 12, 18, 0.65)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid rgba(255, 255, 255, 0.16)',
+            cursor: 'pointer',
+            transition: 'all 0.2s ease',
+            pointerEvents: (showControls || isEmbed) ? 'auto' : 'none',
+            flexShrink: 0
+          }}
+          aria-label="Close Player"
+          title="Close"
         >
-          {boostOsdMessage}
-        </div>
-      )}
+          <X size={20} strokeWidth={2.4} />
+        </button>
+      </div>
 
       {/* -------------------------------------------------------------------- */}
       {/* BOTTOM CONTROLS BAR (For HTML5 playback) */}
@@ -2169,26 +1952,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                         Fit Ratio
                       </button>
                     </div>
-                  </div>
-                  <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '6px' }}>Embed Sandbox Guard</div>
-                    <button
-                      onClick={() => setCompatMode(prev => !prev)}
-                      style={{
-                        width: '100%',
-                        padding: '7px 10px',
-                        borderRadius: '6px',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        backgroundColor: compatMode ? 'rgba(245, 158, 11, 0.2)' : 'rgba(16, 185, 129, 0.18)',
-                        color: compatMode ? '#FBBF24' : '#34D399',
-                        fontWeight: 700,
-                        fontSize: '11px',
-                        cursor: 'pointer',
-                        textAlign: 'left'
-                      }}
-                    >
-                      {compatMode ? 'Compat Mode (Un-sandboxed): ON' : 'Compat Mode (Un-sandboxed): OFF'}
-                    </button>
                   </div>
                 </div>
               )}

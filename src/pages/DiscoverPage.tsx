@@ -31,9 +31,10 @@ function byGenre(catalog: ContentItem[], ...genres: string[]): ContentItem[] {
 let cachedSpotlights: ContentItem[] = [];
 
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavigate }) => {
-  const { watchProgress, catalog } = useApp();
+  const { watchProgress, catalog, catalogLoading } = useApp();
   const activeCatalog = catalog || [];
   const [spotlights, setSpotlights] = useState<ContentItem[]>(() => cachedSpotlights);
+  const [spotlightsLoaded, setSpotlightsLoaded] = useState<boolean>(() => cachedSpotlights.length > 0);
 
   // Hero Carousel multi-selection IDs persisted in localStorage and synced via events
   const [carouselIds, setCarouselIds] = useState<string[]>(() => {
@@ -88,30 +89,40 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
   useEffect(() => {
     let mounted = true;
-    api.content.getSpotlights().then(items => {
-      if (mounted) {
+    api.content.getSpotlights()
+      .then(async items => {
+        if (!mounted) return;
         if (items && items.length > 0) {
           cachedSpotlights = items;
           setSpotlights(items);
         } else {
-          api.content.getSpotlight().then(s => {
+          try {
+            const s = await api.content.getSpotlight();
             if (mounted && s) {
               cachedSpotlights = [s];
               setSpotlights([s]);
             }
-          }).catch(() => {});
+          } catch {
+            // Ignore
+          }
         }
-      }
-    }).catch(() => {
-      api.content.getSpotlight().then(s => {
-        if (mounted && s) {
-          cachedSpotlights = [s];
-          setSpotlights([s]);
+      })
+      .catch(async () => {
+        try {
+          const s = await api.content.getSpotlight();
+          if (mounted && s) {
+            cachedSpotlights = [s];
+            setSpotlights([s]);
+          }
+        } catch {
+          // Ignore
         }
-      }).catch(() => {});
-    });
+      })
+      .finally(() => {
+        if (mounted) setSpotlightsLoaded(true);
+      });
     return () => { mounted = false; };
-  }, [activeCatalog.length]);
+  }, []);
 
   // Multi-Banner Hero Carousel: STRICT MANUAL ADMIN SELECTION ONLY
   // No automatic fallback/auto-fill when admin wants specific curation
@@ -690,8 +701,88 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     spotlightIndex++;
   }
 
+  // Render clean dark #0a0a0c shimmer placeholder until live backend catalog & spotlights settle
+  if (catalogLoading || !spotlightsLoaded) {
+    return (
+      <div
+        className="discover-page-container"
+        style={{
+          backgroundColor: '#0a0a0c',
+          minHeight: '100vh',
+          paddingBottom: '48px',
+        }}
+        aria-busy="true"
+        aria-label="Loading live catalog"
+      >
+        <style>{`
+          @keyframes flopshowShimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+          }
+          @keyframes flopshowFadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          .flopshow-skel-bar {
+            background: linear-gradient(90deg, #121218 25%, #1c1c26 50%, #121218 75%);
+            background-size: 200% 100%;
+            animation: flopshowShimmer 1.5s infinite linear;
+          }
+        `}</style>
+
+        {/* Hero Skeleton */}
+        <div
+          className="flopshow-skel-bar"
+          style={{
+            width: '100%',
+            height: '480px',
+            backgroundColor: '#121218',
+            marginBottom: '28px',
+          }}
+        />
+
+        {/* Row Skeletons */}
+        {[0, 1, 2].map(rowIdx => (
+          <div key={rowIdx} style={{ padding: '0 20px', maxWidth: '1400px', margin: '0 auto 30px' }}>
+            <div
+              className="flopshow-skel-bar"
+              style={{
+                width: '180px',
+                height: '20px',
+                borderRadius: '6px',
+                marginBottom: '14px',
+              }}
+            />
+            <div style={{ display: 'flex', gap: '12px', overflow: 'hidden' }}>
+              {[0, 1, 2, 3, 4, 5].map(cardIdx => (
+                <div
+                  key={cardIdx}
+                  className="flopshow-skel-bar"
+                  style={{
+                    flex: '0 0 155px',
+                    height: '230px',
+                    borderRadius: '10px',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="discover-page-container">
+    <div
+      className="discover-page-container"
+      style={{ animation: 'flopshowFadeIn 0.25s ease-out' }}
+    >
+      <style>{`
+        @keyframes flopshowFadeIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+      `}</style>
       {/* Multi-Banner Hero Carousel */}
       {heroCarouselItems.length > 0 && <HeroBanner items={heroCarouselItems} onViewDetails={onSelectItem} />}
 

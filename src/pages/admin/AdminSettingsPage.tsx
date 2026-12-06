@@ -494,7 +494,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                 onClick={() => {
                   setEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
                   setProbeResults({});
-                  showToast('Reset to default 5-server auto-embed chain.', 'info');
+                  showToast('Reset to default vidsrc.pm embed configuration.', 'info');
                 }}
                 style={{
                   display: 'inline-flex',

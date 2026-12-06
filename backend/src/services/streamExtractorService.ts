@@ -50,76 +50,32 @@ export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
     sandbox: true,
     enabled: true,
   },
-  {
-    id: 'server2',
-    shortLabel: 'S2',
-    name: 'vidsrc.cc',
-    movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'server3',
-    shortLabel: 'S3',
-    name: 'vidsrc.xyz',
-    movieTemplate: 'https://vidsrc.xyz/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.xyz/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'server4',
-    shortLabel: 'S4',
-    name: 'vidfast.pro',
-    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}',
-    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}',
-    sandbox: false,
-    enabled: true,
-  },
-  {
-    id: 'server5',
-    shortLabel: 'S5',
-    name: 'vidlink.pro',
-    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}',
-    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}',
-    sandbox: false,
-    enabled: true,
-  },
 ];
-
-function inferSandboxDefault(nameOrUrl: string): boolean {
-  const lower = (nameOrUrl || '').toLowerCase();
-  return !(lower.includes('vidfast') || lower.includes('vidlink'));
-}
 
 export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
   if (!Array.isArray(rawList) || rawList.length === 0) {
     return DEFAULT_EMBED_SERVER_TEMPLATES;
   }
-  const cleaned: EmbedServerTemplate[] = rawList
-    .filter(item => item && (item.movieTemplate || item.tvTemplate))
-    .map((item, idx) => {
-      const id = String(item.id || `server${idx + 1}`).trim() || `server${idx + 1}`;
-      const shortLabel = String(item.shortLabel || `S${idx + 1}`).trim() || `S${idx + 1}`;
-      const movieTemplate = String(item.movieTemplate || '').trim();
-      const tvTemplate = String(item.tvTemplate || movieTemplate).trim();
-      const name = String(item.name || `Server ${idx + 1}`).trim();
-      const sandbox =
-        typeof item.sandbox === 'boolean'
-          ? item.sandbox
-          : inferSandboxDefault(`${name} ${movieTemplate}`);
-      return {
-        id,
-        shortLabel,
-        name,
-        movieTemplate,
-        tvTemplate,
-        sandbox,
-        enabled: item.enabled !== false,
-      };
-    });
-  return cleaned.length > 0 ? cleaned : DEFAULT_EMBED_SERVER_TEMPLATES;
+  const vidsrcOnly = rawList.filter(item => {
+    if (!item || (!item.movieTemplate && !item.tvTemplate)) return false;
+    const combined = `${item.name || ''} ${item.movieTemplate || ''} ${item.tvTemplate || ''}`.toLowerCase();
+    return combined.includes('vidsrc.pm');
+  });
+  if (vidsrcOnly.length === 0) {
+    return DEFAULT_EMBED_SERVER_TEMPLATES;
+  }
+  const primary = vidsrcOnly[0];
+  return [
+    {
+      id: 'server1',
+      shortLabel: 'S1',
+      name: String(primary.name || 'vidsrc.pm').trim() || 'vidsrc.pm',
+      movieTemplate: String(primary.movieTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].movieTemplate).trim(),
+      tvTemplate: String(primary.tvTemplate || DEFAULT_EMBED_SERVER_TEMPLATES[0].tvTemplate).trim(),
+      sandbox: true,
+      enabled: true,
+    },
+  ];
 }
 
 export async function getConfiguredEmbedTemplates(): Promise<EmbedServerTemplate[]> {

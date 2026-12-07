@@ -5,6 +5,7 @@ import { purchaseRepository } from '../repositories/purchaseRepository.js';
 import { watchPassService } from '../services/watchPassService.js';
 import { subscriptionService } from '../services/subscriptionService.js';
 import { monetizationService } from '../services/monetizationService.js';
+import { adminService } from '../services/adminService.js';
 import {
   resolveHybridStream,
   findContentForEntitlement,
@@ -30,8 +31,10 @@ async function checkEntitlementIfPaidContent(
   const content = await findContentForEntitlement(idOrTmdbId);
   if (!content) return;
 
+  const settings = await adminService.getSettings().catch(() => ({} as Record<string, string>));
+  const plansDisabled = settings.plans_enabled === 'false';
   const isAdmin = userRole === 'ADMIN';
-  const isFree = Number(content.price) === 0;
+  const isFree = Number(content.price) === 0 || plansDisabled;
   if (isAdmin || isFree) return;
 
   const isOwned = userId ? await purchaseRepository.isOwned(userId, content.id) : false;

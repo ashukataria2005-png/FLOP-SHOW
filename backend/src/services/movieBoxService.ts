@@ -401,6 +401,11 @@ function parseResolutionNumber(raw: any): number {
   return 0;
 }
 
+let lastMovieBoxDiagnostic = '';
+export function getLastMovieBoxDiagnostic(): string {
+  return lastMovieBoxDiagnostic;
+}
+
 class MovieBoxClient {
   private session: MovieBoxSession | null = null;
   private initPromise: Promise<string> | null = null;
@@ -523,6 +528,7 @@ class MovieBoxClient {
         this.absorbXUser(resp.headers);
 
         if (RETRY_STATUS_CODES.has(resp.status)) {
+          lastMovieBoxDiagnostic = `host ${base} HTTP ${resp.status} on ${pathAndQuery.split('?')[0]}`;
           this.activeBaseIdx = (idx + 1) % HOST_POOL.length;
           if (resp.status === 429) {
             const ra = Number(resp.headers.get('retry-after'));
@@ -539,6 +545,7 @@ class MovieBoxClient {
         }
 
         if (!resp.ok) {
+          lastMovieBoxDiagnostic = `host ${base} non-OK HTTP ${resp.status} on ${pathAndQuery.split('?')[0]}`;
           const err: any = new Error(`MovieBox API status ${resp.status}`);
           err.statusCode = resp.status;
           throw err;
@@ -548,12 +555,14 @@ class MovieBoxClient {
         const json: any = await resp.json();
         if (json && typeof json === 'object' && 'code' in json && Number(json.code) !== 0 && !json.data) {
           const codeNum = Number(json.code);
+          lastMovieBoxDiagnostic = `host ${base} BFF code ${codeNum}: ${json.message || 'error'}`;
           const err: any = new Error(`MovieBox BFF error code ${codeNum}: ${json.message || 'error'}`);
           err.statusCode = codeNum === 429 ? 429 : 401;
           throw err;
         }
         return json && typeof json === 'object' && 'data' in json ? json.data : json;
       } catch (err: any) {
+        lastMovieBoxDiagnostic = `host ${base} err=${err?.message || String(err)} on ${pathAndQuery.split('?')[0]}`;
         if (err?.statusCode === 401) throw err;
         this.activeBaseIdx = (idx + 1) % HOST_POOL.length;
         if (i === HOST_POOL.length - 1) throw err;
@@ -1141,9 +1150,11 @@ export async function resolveMovieBoxStream(params: {
 }): Promise<MovieBoxResolveResult | null> {
   const rawTitle = (params.title || '').trim();
   if (!rawTitle || /^TMDB\s+\d+$/i.test(rawTitle)) {
+    lastMovieBoxDiagnostic = `missing/raw TMDB title "${rawTitle}"`;
     return null;
   }
 
+  lastMovieBoxDiagnostic = '';
   const se = params.mediaType === 'tv' ? Math.max(1, Number(params.season) || 1) : 0;
   const ep = params.mediaType === 'tv' ? Math.max(1, Number(params.episode) || 1) : 0;
   const cacheKey = `${params.mediaType}:${normalizeForMatch(rawTitle)}:${params.releaseYear || 0}:${se}:${ep}`;
@@ -1183,7 +1194,8 @@ export async function resolveMovieBoxStream(params: {
       }
       const maxScore = Math.max(-Infinity, ...Array.from(scoredCandidates.values()).map(v => v.score));
       if (maxScore >= 110) break;
-    } catch (err) {
+    } catch (err: any) {
+      lastMovieBoxDiagnostic = `search(${query}) threw: ${err?.message || String(err)}`;
       if (params.signal?.aborted) return null;
       if (config.nodeEnv !== 'production') {
         console.warn('[MovieBox] Search error:', err);
@@ -1196,6 +1208,10 @@ export async function resolveMovieBoxStream(params: {
     .filter(item => item.score >= 15)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
+
+  if (topSubjects.length === 0 && !lastMovieBoxDiagnostic) {
+    lastMovieBoxDiagnostic = `search returned ${scoredCandidates.size} subjects, 0 passed score>=15 for "${rawTitle}"`;
+  }
 
   for (const candidate of topSubjects) {
     const { subjectId, subject } = candidate;
@@ -1289,5 +1305,8 @@ export async function resolveMovieBoxStream(params: {
     return resolvedResult;
   }
 
+  if (!lastMovieBoxDiagnostic) {
+    lastMovieBoxDiagnostic = `top ${topSubjects.length} subjects had 0 playable non-dash streams`;
+  }
   return null;
 }

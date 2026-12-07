@@ -3,7 +3,7 @@ import { config, isCineproConfigured } from '../config/env.js';
 import { contentProviderMappingRepository } from '../repositories/contentProviderMappingRepository.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { cineproService } from './cineproService.js';
-import { resolveMovieBoxStream } from './movieBoxService.js';
+import { resolveMovieBoxStream, getLastMovieBoxDiagnostic } from './movieBoxService.js';
 import {
   makeProviders,
   makeStandardFetcher,
@@ -999,6 +999,7 @@ export async function resolveHybridStream(params: {
   const timeoutTimer = setTimeout(() => controller.abort(), EXTRACTION_TIMEOUT_MS);
 
   try {
+    let mbDiagnostic = '';
     // 1. Primary Live Engine: Ported MovieBox-Tui Scraper (searches & fetches live MP4/HLS + captions)
     if (meta.title) {
       try {
@@ -1114,11 +1115,15 @@ export async function resolveHybridStream(params: {
             servers: mbBackupServers,
           };
         }
-      } catch (err) {
+        mbDiagnostic = getLastMovieBoxDiagnostic() || 'MovieBox returned null';
+      } catch (err: any) {
+        mbDiagnostic = err?.message || String(err);
         if (config.nodeEnv !== 'production') {
           console.warn('[MovieBox] Extraction failed, trying secondary direct providers:', err);
         }
       }
+    } else {
+      mbDiagnostic = 'No title metadata resolved';
     }
 
     // 2. Secondary Direct-Stream Fallback (no VidSrc/VidLink/VidFast embeds)
@@ -1177,7 +1182,7 @@ export async function resolveHybridStream(params: {
       season: mediaType === 'tv' ? season : undefined,
       episode: mediaType === 'tv' ? episode : undefined,
       servers: [],
-      reason: 'Stream extraction returned no direct playable stream for this title.',
+      reason: `No direct stream resolved (${mbDiagnostic || 'MovieBox unavailable'}).`,
     };
   } finally {
     clearTimeout(timeoutTimer);

@@ -332,9 +332,9 @@ function isSessionValid(session: MovieBoxSession | null): boolean {
   if (!session || !session.token.trim()) return false;
   const nowSec = Math.floor(Date.now() / 1000);
   if (session.expiresAt) {
-    return nowSec + 60 < session.expiresAt;
+    return nowSec + 60 < Math.min(session.expiresAt, session.createdAtSec + 2 * 3600);
   }
-  return nowSec < session.createdAtSec + 7 * 24 * 3600;
+  return nowSec < session.createdAtSec + 2 * 3600;
 }
 
 const LANGUAGE_NAME_TO_CODE: Record<string, string> = {
@@ -420,6 +420,13 @@ class MovieBoxClient {
     return this.userAgent;
   }
 
+  private rotateIdentity(): void {
+    const { userAgent, clientInfo } = generateClientInfoAndUa();
+    this.userAgent = userAgent;
+    this.clientInfo = clientInfo;
+    this.spoofedIp = randomSpoofedIp();
+  }
+
   private buildSignedHeaders(
     method: string,
     fullUrl: string,
@@ -500,7 +507,7 @@ class MovieBoxClient {
       const headers = this.buildSignedHeaders(method, fullUrl, body, authToken);
 
       try {
-        const hostTimeout = AbortSignal.timeout(8000);
+        const hostTimeout = AbortSignal.timeout(4000);
         const combinedSignal =
           signal && typeof (AbortSignal as any).any === 'function'
             ? (AbortSignal as any).any([signal, hostTimeout])
@@ -539,6 +546,12 @@ class MovieBoxClient {
 
         this.activeBaseIdx = idx;
         const json: any = await resp.json();
+        if (json && typeof json === 'object' && 'code' in json && Number(json.code) !== 0 && !json.data) {
+          const codeNum = Number(json.code);
+          const err: any = new Error(`MovieBox BFF error code ${codeNum}: ${json.message || 'error'}`);
+          err.statusCode = codeNum === 429 ? 429 : 401;
+          throw err;
+        }
         return json && typeof json === 'object' && 'data' in json ? json.data : json;
       } catch (err: any) {
         if (err?.statusCode === 401) throw err;
@@ -588,6 +601,7 @@ class MovieBoxClient {
 
   private invalidateSession(): void {
     this.session = null;
+    this.rotateIdentity();
   }
 
   private async request(
@@ -1053,21 +1067,25 @@ async function probeStreamCodecs(
   candidates: MovieBoxStreamCandidate[],
   signal?: AbortSignal
 ): Promise<MovieBoxStreamCandidate[]> {
-  const toProbe = candidates.slice(0, 6);
-  const remaining = candidates.slice(6);
+  // Only probe up to 3 top non-HEVC candidates to avoid triggering CDN 429 rate-limit bursts
+  const probeTargets: MovieBoxStreamCandidate[] = [];
+  const untouched: MovieBoxStreamCandidate[] = [];
+
+  for (const c of candidates) {
+    if (c.format === 'mp4' && !looksHevcHint(c) && probeTargets.length < 3) {
+      probeTargets.push(c);
+    } else {
+      untouched.push(c);
+    }
+  }
 
   const probed = await Promise.all(
-    toProbe.map(async (c): Promise<MovieBoxStreamCandidate | null> => {
-      if (c.format === 'hls') {
-        return { ...c, isH264: true };
-      }
-      if (c.format !== 'mp4') return null;
-
+    probeTargets.map(async (c): Promise<MovieBoxStreamCandidate | null> => {
       try {
         const probeSignal =
           signal && typeof (AbortSignal as any).any === 'function'
-            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2500)])
-            : AbortSignal.timeout(2500);
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(1800)])
+            : AbortSignal.timeout(1800);
 
         const headers: Record<string, string> = {
           'User-Agent': c.headers.userAgent,
@@ -1078,7 +1096,11 @@ async function probeStreamCodecs(
         if (c.headers.cookie) headers['Cookie'] = c.headers.cookie;
 
         const resp = await fetch(c.url, { method: 'GET', headers, redirect: 'follow', signal: probeSignal });
-        if (!resp.ok) return null;
+        if (resp.status === 404 || resp.status === 410) return null;
+        if (!resp.ok) {
+          // Do NOT discard candidate on transient 429/403/5xx CDN rate-limit responses
+          return c;
+        }
 
         const ct = (resp.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('text/html')) return null;
@@ -1099,8 +1121,11 @@ async function probeStreamCodecs(
   );
 
   const reachable = probed.filter((x): x is MovieBoxStreamCandidate => x !== null);
-  return dedupeAndSortCandidates([...reachable, ...remaining]);
+  return dedupeAndSortCandidates([...reachable, ...untouched]);
 }
+
+const STREAM_RESOLVE_CACHE_TTL_MS = 3 * 60 * 1000;
+const streamResolveCache = new Map<string, { expiresAt: number; result: MovieBoxResolveResult }>();
 
 /**
  * Resolves live stream URL & subtitles from MovieBox (mesamirh/MovieBox-Tui HTTP API engine)
@@ -1121,6 +1146,11 @@ export async function resolveMovieBoxStream(params: {
 
   const se = params.mediaType === 'tv' ? Math.max(1, Number(params.season) || 1) : 0;
   const ep = params.mediaType === 'tv' ? Math.max(1, Number(params.episode) || 1) : 0;
+  const cacheKey = `${params.mediaType}:${normalizeForMatch(rawTitle)}:${params.releaseYear || 0}:${se}:${ep}`;
+  const cached = streamResolveCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
+  }
 
   const cleanedTitle = cleanMovieboxTitle(rawTitle);
   const queries = Array.from(
@@ -1238,7 +1268,7 @@ export async function resolveMovieBoxStream(params: {
       }
     }
 
-    return {
+    const resolvedResult: MovieBoxResolveResult = {
       subjectId,
       matchedTitle: String(subject?.title || rawTitle),
       stream: primary,
@@ -1246,6 +1276,17 @@ export async function resolveMovieBoxStream(params: {
       subtitles,
       dubs,
     };
+
+    if (streamResolveCache.size > 150) {
+      const oldestKey = streamResolveCache.keys().next().value;
+      if (oldestKey) streamResolveCache.delete(oldestKey);
+    }
+    streamResolveCache.set(cacheKey, {
+      expiresAt: Date.now() + STREAM_RESOLVE_CACHE_TTL_MS,
+      result: resolvedResult,
+    });
+
+    return resolvedResult;
   }
 
   return null;

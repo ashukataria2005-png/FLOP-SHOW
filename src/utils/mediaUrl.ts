@@ -428,7 +428,8 @@ export function isDirectPlayableStreamUrl(rawUrl?: string | null): boolean {
     lower.includes('.webm') ||
     lower.includes('.mkv') ||
     lower.includes('/api/proxy/hls') ||
-    lower.includes('/api/stream/')
+    lower.includes('/api/stream/') ||
+    lower.includes('/api/streaming/')
   );
 }
 

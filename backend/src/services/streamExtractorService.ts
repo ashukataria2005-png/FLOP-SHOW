@@ -299,7 +299,7 @@ export interface StreamExtractionResult {
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-const EXTRACTION_TIMEOUT_MS = 20000;
+const EXTRACTION_TIMEOUT_MS = 25000;
 
 const LANGUAGE_NAME_MAP: Record<string, string> = {
   hi: 'Hindi',

@@ -1352,60 +1352,68 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
-      try {
-        const hints = { title: content.title, year: content.releaseYear };
-        const extractRes =
-          mediaType === 'tv'
-            ? await api.stream.extractTv(lookupId, season, episodeNum, hints)
-            : await api.stream.extractMovie(lookupId, hints);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (attempt > 0) {
+            await new Promise(resolve => setTimeout(resolve, 450));
+          }
+          const hints = { title: content.title, year: content.releaseYear };
+          const extractRes =
+            mediaType === 'tv'
+              ? await api.stream.extractTv(lookupId, season, episodeNum, hints)
+              : await api.stream.extractMovie(lookupId, hints);
 
-        const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
+          const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
 
-        if (
-          (extractRes?.mode === 'hls' || extractRes?.success) &&
-          extractRes?.streamUrl &&
-          extractRes.streamUrl.trim() !== ''
-        ) {
-          const streamFmt: 'hls' | 'mp4' = extractRes.format === 'mp4' ? 'mp4' : 'hls';
-          const directServer: PlayerServerOption = {
-            id: 'direct',
-            shortLabel: 'HD',
-            label: extractRes.providerName || 'MovieBox',
-            provider: extractRes.providerName || 'MovieBox',
-            url: extractRes.streamUrl,
-            mode: 'native',
-            format: streamFmt,
-            sandbox: false,
-          };
+          if (
+            (extractRes?.mode === 'hls' || extractRes?.success) &&
+            extractRes?.streamUrl &&
+            extractRes.streamUrl.trim() !== ''
+          ) {
+            const streamFmt: 'hls' | 'mp4' = extractRes.format === 'mp4' ? 'mp4' : 'hls';
+            const directServer: PlayerServerOption = {
+              id: 'direct',
+              shortLabel: 'HD',
+              label: extractRes.providerName || 'MovieBox',
+              provider: extractRes.providerName || 'MovieBox',
+              url: extractRes.streamUrl,
+              mode: 'native',
+              format: streamFmt,
+              sandbox: false,
+            };
 
-          const backupStreams: PlayerServerOption[] = Array.isArray(extractRes?.servers)
-            ? extractRes.servers
-                .filter(s => s && s.embedUrl && s.embedUrl !== extractRes.streamUrl)
-                .map((s, idx) => ({
-                  id: s.id || `alt-${idx}`,
-                  shortLabel: s.shortLabel || 'HD',
-                  label: s.name || 'MovieBox',
-                  provider: s.provider || 'MovieBox',
-                  url: s.embedUrl,
-                  mode: 'native' as const,
-                  format: s.embedUrl.includes('.m3u8') ? 'hls' as const : 'mp4' as const,
-                  sandbox: false,
-                }))
-            : [];
+            const backupStreams: PlayerServerOption[] = Array.isArray(extractRes?.servers)
+              ? extractRes.servers
+                  .filter(s => s && s.embedUrl && s.embedUrl !== extractRes.streamUrl)
+                  .map((s, idx) => ({
+                    id: s.id || `alt-${idx}`,
+                    shortLabel: s.shortLabel || 'HD',
+                    label: s.name || 'MovieBox',
+                    provider: s.provider || 'MovieBox',
+                    url: s.embedUrl,
+                    mode: 'native' as const,
+                    format: s.embedUrl.includes('.m3u8') ? 'hls' as const : 'mp4' as const,
+                    sandbox: false,
+                  }))
+              : [];
 
-          return {
-            mode: streamFmt,
-            tmdbId: resolvedTmdb || undefined,
-            streamUrl: extractRes.streamUrl,
-            audioTracks: extractRes.audioTracks,
-            subtitles: extractRes.subtitles,
-            servers: [directServer, ...backupStreams],
-            selectedId: 'direct',
-            selectedUrl: extractRes.streamUrl,
-          };
+            return {
+              mode: streamFmt,
+              tmdbId: resolvedTmdb || undefined,
+              streamUrl: extractRes.streamUrl,
+              audioTracks: extractRes.audioTracks,
+              subtitles: extractRes.subtitles,
+              servers: [directServer, ...backupStreams],
+              selectedId: 'direct',
+              selectedUrl: extractRes.streamUrl,
+            };
+          }
+          break;
+        } catch (err: any) {
+          if (err?.status === 403 || err?.status === 400 || err?.code === 'PURCHASE_REQUIRED' || err?.code === 'SUBSCRIPTION_REQUIRED') {
+            break;
+          }
         }
-      } catch {
-        // Extraction unavailable
       }
 
       return {

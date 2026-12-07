@@ -858,7 +858,7 @@ export const api = {
   stream: {
     async extractMovie(tmdbOrContentId: string, hints?: { title?: string; year?: number }) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+      const timer = setTimeout(() => controller.abort(), 30000);
       try {
         const params = new URLSearchParams();
         if (hints?.title) params.set('title', hints.title);
@@ -914,7 +914,7 @@ export const api = {
 
     async extractTv(tmdbOrContentId: string, season: number, episode: number, hints?: { title?: string; year?: number }) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+      const timer = setTimeout(() => controller.abort(), 30000);
       try {
         const params = new URLSearchParams();
         if (hints?.title) params.set('title', hints.title);

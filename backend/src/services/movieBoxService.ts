@@ -910,11 +910,13 @@ function parseStreamsFromPlayInfo(
       codec: codecName,
       sizeBytes: Number(s?.size) || undefined,
       resourceId: streamId,
-      headers: {
-        userAgent,
-        referer: MOVIEBOX_STREAM_REFERER,
-        cookie: cleanCookie,
-      },
+      headers: cleanCookie
+        ? {
+            userAgent,
+            referer: MOVIEBOX_STREAM_REFERER,
+            cookie: cleanCookie,
+          }
+        : { userAgent },
     });
   }
 
@@ -1158,7 +1160,7 @@ async function probeStreamCodecs(
   const untouched: MovieBoxStreamCandidate[] = [];
 
   for (const c of candidates) {
-    if (c.format === 'mp4' && !looksHevcHint(c) && probeTargets.length < 3) {
+    if (c.format === 'mp4' && probeTargets.length < 5) {
       probeTargets.push(c);
     } else {
       untouched.push(c);
@@ -1212,6 +1214,98 @@ async function probeStreamCodecs(
 
 const STREAM_RESOLVE_CACHE_TTL_MS = 3 * 60 * 1000;
 const streamResolveCache = new Map<string, { expiresAt: number; result: MovieBoxResolveResult }>();
+
+async function resolveFromH5WebHostsNode(
+  subjectId: string,
+  se: number,
+  ep: number,
+  userAgent: string,
+  signal?: AbortSignal
+): Promise<MovieBoxStreamCandidate[]> {
+  try {
+    const dynCfg = await getDynamicMovieBoxConfig();
+    const webHosts = dynCfg.movieboxWebDomains.length > 0 ? dynCfg.movieboxWebDomains : [...DEFAULT_MOVIEBOX_WEB_DOMAINS];
+    for (const host of webHosts) {
+      const cleanHost = host.replace(/\/+$/, '');
+      try {
+        const detSig =
+          signal && typeof (AbortSignal as any).any === 'function'
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2200)])
+            : AbortSignal.timeout(2200);
+        const detRes = await fetch(
+          `${cleanHost}/wefeed-h5-bff/web/subject/detail?subjectId=${encodeURIComponent(subjectId)}`,
+          {
+            headers: {
+              'User-Agent': userAgent,
+              Accept: 'application/json',
+              'X-Client-Info': JSON.stringify({ timezone: 'Asia/Kolkata' }),
+            },
+            signal: detSig,
+          }
+        );
+        if (!detRes.ok) continue;
+        const detJson: any = await detRes.json();
+        const detailPath = String(detJson?.data?.subject?.detailPath || '').trim();
+        if (!detailPath) continue;
+
+        const playSig =
+          signal && typeof (AbortSignal as any).any === 'function'
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2500)])
+            : AbortSignal.timeout(2500);
+        const playRes = await fetch(
+          `${cleanHost}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}`,
+          {
+            headers: {
+              'User-Agent': userAgent,
+              Accept: 'application/json',
+              Referer: `${cleanHost}/movies/${detailPath}`,
+              'X-Client-Info': JSON.stringify({ timezone: 'Asia/Kolkata' }),
+            },
+            signal: playSig,
+          }
+        );
+        if (!playRes.ok) continue;
+        const playJson: any = await playRes.json();
+        const hlsList: any[] = Array.isArray(playJson?.data?.hls) ? playJson.data.hls : [];
+        const streamList: any[] = Array.isArray(playJson?.data?.streams) ? playJson.data.streams : [];
+        const out: MovieBoxStreamCandidate[] = [];
+
+        for (const s of [...hlsList, ...streamList]) {
+          const rawUrl = String(s?.url || '').trim();
+          if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || isDeprecationNoticeUrl(rawUrl)) continue;
+          const resNum = parseResolutionNumber(s?.resolutions || s?.resolution) || 1080;
+          const fmt = inferStreamFormat(rawUrl, s?.format);
+          if (fmt === 'dash') continue;
+          const codecName = typeof s?.codecName === 'string' ? s.codecName : typeof s?.codec === 'string' ? s.codec : undefined;
+          const hevc = Boolean(
+            (codecName && /hevc|265/i.test(codecName)) ||
+            rawUrl.toLowerCase().includes('/h265/') ||
+            rawUrl.toLowerCase().includes('/265/')
+          );
+          out.push({
+            url: rawUrl,
+            format: fmt,
+            quality: `${resNum}p`,
+            resolution: resNum,
+            codec: codecName,
+            isH264: fmt === 'hls' ? true : !hevc,
+            sizeBytes: Number(s?.size) || undefined,
+            headers: {
+              userAgent,
+              referer: dynCfg.movieboxStreamReferer || DEFAULT_MOVIEBOX_STREAM_REFERER,
+            },
+          });
+        }
+        if (out.length > 0) return out;
+      } catch {
+        // Try next H5 web host
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return [];
+}
 
 /**
  * Resolves live stream URL & subtitles from MovieBox (mesamirh/MovieBox-Tui HTTP API engine)
@@ -1292,7 +1386,8 @@ export async function resolveMovieBoxStream(params: {
 
   for (const candidate of topSubjects) {
     const { subjectId, subject } = candidate;
-    const [detailsRes, playInfoRes, resourcesRes] = await Promise.allSettled([
+    const [h5Res, detailsRes, playInfoRes, resourcesRes] = await Promise.allSettled([
+      resolveFromH5WebHostsNode(subjectId, se, ep, singletonClient.getUserAgent(), params.signal),
       singletonClient.getSubjectDetails(subjectId, params.signal),
       singletonClient.getPlayInfo(subjectId, se, ep, params.signal),
       singletonClient.getResourcesV2(subjectId, se, ep, params.signal),
@@ -1300,6 +1395,10 @@ export async function resolveMovieBoxStream(params: {
 
     const rawCandidates: MovieBoxStreamCandidate[] = [];
     let dubs: MovieBoxDubTrack[] = [];
+
+    if (h5Res.status === 'fulfilled' && h5Res.value.length > 0) {
+      rawCandidates.push(...h5Res.value);
+    }
 
     if (playInfoRes.status === 'fulfilled') {
       rawCandidates.push(...parseStreamsFromPlayInfo(playInfoRes.value, singletonClient.getUserAgent()));

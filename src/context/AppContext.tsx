@@ -16,6 +16,8 @@ import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
+  isHlsStreamUrl,
+  canBrowserPlayHevc,
   PlayerServerOption,
   StreamDomainConfig,
   getSavedStreamDomainConfig,
@@ -1410,13 +1412,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             extractRes?.streamUrl &&
             extractRes.streamUrl.trim() !== ''
           ) {
+            const hevcAllowed = canBrowserPlayHevc();
             const streamFmt: 'hls' | 'mp4' = extractRes.format === 'mp4' ? 'mp4' : 'hls';
+            const resolvedPrimaryUrl = resolveMediaUrl(extractRes.streamUrl, API_BASE_URL);
             const directServer: PlayerServerOption = {
               id: 'direct',
               shortLabel: 'HD',
               label: extractRes.providerName || 'MovieBox',
               provider: extractRes.providerName || 'MovieBox',
-              url: extractRes.streamUrl,
+              url: resolvedPrimaryUrl,
               mode: 'native',
               format: streamFmt,
               sandbox: false,
@@ -1424,28 +1428,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
             const backupStreams: PlayerServerOption[] = Array.isArray(extractRes?.servers)
               ? extractRes.servers
-                  .filter(s => s && s.embedUrl && s.embedUrl !== extractRes.streamUrl)
-                  .map((s, idx) => ({
-                    id: s.id || `alt-${idx}`,
-                    shortLabel: s.shortLabel || 'HD',
-                    label: s.name || 'MovieBox',
-                    provider: s.provider || 'MovieBox',
-                    url: s.embedUrl,
-                    mode: 'native' as const,
-                    format: s.embedUrl.includes('.m3u8') ? 'hls' as const : 'mp4' as const,
-                    sandbox: false,
-                  }))
+                  .filter(s => {
+                    if (!s || !s.embedUrl || s.embedUrl === extractRes.streamUrl) return false;
+                    if (!hevcAllowed && /(\/h265\/|\/265\/|hevc)/i.test(s.embedUrl)) return false;
+                    return true;
+                  })
+                  .map((s, idx) => {
+                    const resolvedAltUrl = resolveMediaUrl(s.embedUrl, API_BASE_URL);
+                    const altFmt: 'hls' | 'mp4' =
+                      (s as any).format === 'hls' || isHlsStreamUrl(resolvedAltUrl)
+                        ? 'hls'
+                        : 'mp4';
+                    return {
+                      id: s.id || `alt-${idx}`,
+                      shortLabel: s.shortLabel || 'HD',
+                      label: s.name || 'MovieBox',
+                      provider: s.provider || 'MovieBox',
+                      url: resolvedAltUrl,
+                      mode: 'native' as const,
+                      format: altFmt,
+                      sandbox: false,
+                    };
+                  })
               : [];
 
             return {
               mode: streamFmt,
               tmdbId: resolvedTmdb || undefined,
-              streamUrl: extractRes.streamUrl,
+              streamUrl: resolvedPrimaryUrl,
               audioTracks: extractRes.audioTracks,
               subtitles: extractRes.subtitles,
               servers: [directServer, ...backupStreams],
               selectedId: 'direct',
-              selectedUrl: extractRes.streamUrl,
+              selectedUrl: resolvedPrimaryUrl,
             };
           }
           break;
@@ -1475,7 +1490,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             mobileHosts: domainCfg.movieboxMobileDomains,
             streamReferer: domainCfg.movieboxStreamReferer,
             proxyBaseUrl: domainCfg.streamProxyUrl,
-            allowHevc: true,
+            fallbackJsonProxyUrl: `${API_BASE_URL.replace(/\/+$/, '')}/proxy/hls`,
+            allowHevc: canBrowserPlayHevc(),
           });
           if (mb && mb.streamUrl) {
             const mbServers: PlayerServerOption[] = mb.alternatives.map((alt, idx) => ({

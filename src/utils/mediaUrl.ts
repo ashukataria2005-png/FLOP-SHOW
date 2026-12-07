@@ -323,15 +323,22 @@ export function isDirectMediaStreamUrl(rawUrl: string): boolean {
  */
 export function isHlsStreamUrl(rawUrl: string, mimeType?: string, format?: string): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
-  if (format === 'mp4') return false;
 
   const lower = rawUrl.toLowerCase();
+  const isExplicitM3u8 =
+    lower.includes('.m3u8') ||
+    lower.includes('/master.m3u8') ||
+    Boolean(mimeType && (mimeType.toLowerCase().includes('mpegurl') || mimeType.toLowerCase().includes('m3u8')));
+
+  if (isExplicitM3u8 && !lower.includes('.mp4')) {
+    return true;
+  }
+  if (format === 'mp4') return false;
+
   if (
     format === 'hls' ||
-    lower.includes('.m3u8') ||
-    lower.includes('stream.vcdn.me') ||
-    lower.includes('/master.m3u8') ||
-    Boolean(mimeType && (mimeType.toLowerCase().includes('mpegurl') || mimeType.toLowerCase().includes('m3u8')))
+    isExplicitM3u8 ||
+    lower.includes('stream.vcdn.me')
   ) {
     return true;
   }

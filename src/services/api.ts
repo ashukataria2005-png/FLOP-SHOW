@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { ContentItem, Season, Episode } from '../types/content';
-import { resolveMediaUrl } from '../utils/mediaUrl';
+import { resolveMediaUrl, canBrowserPlayHevc } from '../utils/mediaUrl';
 
 /**
  * Backend API Base URL Configuration:
@@ -898,6 +898,7 @@ export const api = {
         const params = new URLSearchParams();
         if (hints?.title) params.set('title', hints.title);
         if (hints?.year) params.set('year', String(hints.year));
+        params.set('allowHevc', canBrowserPlayHevc() ? '1' : '0');
         const qs = params.toString() ? `?${params.toString()}` : '';
         const res = await request<{
           success: boolean;
@@ -921,7 +922,7 @@ export const api = {
             url?: string;
           }>;
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
-          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
+          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; format?: 'hls' | 'mp4'; sandbox?: boolean }>;
           reason?: string;
         }>(`/stream/movie/${encodeURIComponent(tmdbOrContentId)}${qs}`, {
           signal: controller.signal
@@ -954,6 +955,7 @@ export const api = {
         const params = new URLSearchParams();
         if (hints?.title) params.set('title', hints.title);
         if (hints?.year) params.set('year', String(hints.year));
+        params.set('allowHevc', canBrowserPlayHevc() ? '1' : '0');
         const qs = params.toString() ? `?${params.toString()}` : '';
         const res = await request<{
           success: boolean;
@@ -979,7 +981,7 @@ export const api = {
             url?: string;
           }>;
           subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
-          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
+          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; format?: 'hls' | 'mp4'; sandbox?: boolean }>;
           reason?: string;
         }>(`/stream/tv/${encodeURIComponent(tmdbOrContentId)}/${season}/${episode}${qs}`, {
           signal: controller.signal

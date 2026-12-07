@@ -416,6 +416,78 @@ function resolutionScore(res: number): number {
   return 0;
 }
 
+async function probeVidlinkMp4Candidates(
+  candidates: VidlinkDirectCandidate[],
+  cleanBase: string,
+  signal?: AbortSignal
+): Promise<VidlinkDirectCandidate[]> {
+  const targets: VidlinkDirectCandidate[] = [];
+  const untouched: VidlinkDirectCandidate[] = [];
+
+  for (const c of candidates) {
+    if (c.format === 'mp4' && targets.length < 3) {
+      targets.push(c);
+    } else {
+      untouched.push(c);
+    }
+  }
+
+  if (targets.length === 0) return candidates;
+
+  const probed = await Promise.all(
+    targets.map(async (c): Promise<VidlinkDirectCandidate | null> => {
+      try {
+        const probeSig =
+          signal && typeof (AbortSignal as any).any === 'function'
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(1800)])
+            : AbortSignal.timeout(1800);
+
+        const reqHeaders: Record<string, string> = {
+          'User-Agent': DEFAULT_BROWSER_UA,
+          Range: 'bytes=0-32767',
+        };
+        if (c.headers?.Referer || c.headers?.referer) {
+          reqHeaders['Referer'] = c.headers.Referer || c.headers.referer;
+        }
+        if (c.headers?.Origin || c.headers?.origin) {
+          reqHeaders['Origin'] = c.headers.Origin || c.headers.origin;
+        }
+
+        const resp = await fetch(c.url, { method: 'GET', headers: reqHeaders, redirect: 'follow', signal: probeSig });
+        if (resp.status === 404 || resp.status === 410) return null;
+        if (!resp.ok) {
+          // If direct probe without Referer returned 403/428, mark Referer proxy headers cleanly
+          if ((resp.status === 403 || resp.status === 428) && !reqHeaders['Referer']) {
+            return {
+              ...c,
+              requiresProxy: true,
+              headers: { ...(c.headers || {}), Referer: `${cleanBase}/`, Origin: cleanBase },
+            };
+          }
+          return c;
+        }
+
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return null;
+
+        const buf = Buffer.from(await resp.arrayBuffer());
+        const headText = buf.toString('latin1');
+        const hasAvc1 = headText.includes('avc1');
+        const hasHevc = headText.includes('hvc1') || headText.includes('hev1');
+
+        return {
+          ...c,
+          isH264: hasAvc1 ? true : hasHevc ? false : c.isH264,
+        };
+      } catch {
+        return c;
+      }
+    })
+  );
+
+  return [...probed.filter((x): x is VidlinkDirectCandidate => x !== null), ...untouched];
+}
+
 export async function resolveVidlinkApiStream(params: {
   tmdbId: string;
   mediaType: 'movie' | 'tv';
@@ -525,11 +597,26 @@ export async function resolveVidlinkApiStream(params: {
     }
 
     // Prioritize H.264 & HLS streams strictly before HEVC, then preferred resolution
-    candidates.sort((a, b) => {
-      if (a.isH264 !== b.isH264) return a.isH264 ? -1 : 1;
-      if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
-      return resolutionScore(b.resolution) - resolutionScore(a.resolution);
-    });
+    const sortCands = (list: VidlinkDirectCandidate[]) =>
+      list.sort((a, b) => {
+        if (a.isH264 !== b.isH264) return a.isH264 ? -1 : 1;
+        if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
+        return resolutionScore(b.resolution) - resolutionScore(a.resolution);
+      });
+
+    sortCands(candidates);
+    const verifiedCandidates = sortCands(
+      await probeVidlinkMp4Candidates(candidates, cleanBase, params.signal)
+    ).map(c =>
+      c.requiresProxy && !c.headers?.Referer && !c.headers?.referer
+        ? { ...c, headers: { ...(c.headers || {}), Referer: `${cleanBase}/`, Origin: cleanBase } }
+        : c
+    );
+
+    if (verifiedCandidates.length === 0) {
+      vidlinkResultCache.set(cacheKey, { expiresAt: Date.now() + 60_000, value: null });
+      return null;
+    }
 
     const subtitles: VidlinkDirectSubtitle[] = [];
     if (Array.isArray(streamObj.captions)) {
@@ -549,8 +636,8 @@ export async function resolveVidlinkApiStream(params: {
     }
 
     const result: VidlinkDirectResult = {
-      stream: candidates[0],
-      alternatives: candidates,
+      stream: verifiedCandidates[0],
+      alternatives: verifiedCandidates,
       subtitles,
     };
 

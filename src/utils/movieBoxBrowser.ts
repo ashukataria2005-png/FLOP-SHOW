@@ -390,18 +390,78 @@ function resolutionScore(res: number): number {
   return 0;
 }
 
+async function probeBrowserMp4Codecs(
+  candidates: BrowserMovieBoxCandidate[],
+  allowHevc: boolean
+): Promise<BrowserMovieBoxCandidate[]> {
+  const toProbe: BrowserMovieBoxCandidate[] = [];
+  const untouched: BrowserMovieBoxCandidate[] = [];
+
+  for (const c of candidates) {
+    if (c.format === 'mp4' && !c.isHevcHint && toProbe.length < 4) {
+      toProbe.push(c);
+    } else {
+      untouched.push(c);
+    }
+  }
+
+  if (toProbe.length === 0) {
+    return allowHevc ? candidates : candidates.filter(c => !c.isHevcHint);
+  }
+
+  const probed = await Promise.all(
+    toProbe.map(async (c): Promise<BrowserMovieBoxCandidate | null> => {
+      try {
+        const resp = await fetch(c.url, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-32767' },
+          signal: AbortSignal.timeout(2000),
+        });
+        if (resp.status === 403 || resp.status === 404 || resp.status === 410 || resp.status === 428) {
+          return null;
+        }
+        if (!resp.ok) return c;
+
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return null;
+
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        let text = '';
+        for (let i = 0; i < buf.length; i++) {
+          text += String.fromCharCode(buf[i]);
+        }
+        const hasAvc1 = text.includes('avc1');
+        const hasHevc = text.includes('hvc1') || text.includes('hev1');
+
+        if (hasHevc && !hasAvc1) {
+          return { ...c, isHevcHint: true };
+        }
+        return c;
+      } catch {
+        // CORS or timeout — keep as fallback candidate
+        return c;
+      }
+    })
+  );
+
+  const merged = [...probed.filter((x): x is BrowserMovieBoxCandidate => x !== null), ...untouched];
+  return allowHevc ? merged : merged.filter(c => !c.isHevcHint);
+}
+
 async function resolveFromH5WebHost(
   subjectId: string,
   se: number,
   ep: number,
   webHosts: readonly string[],
   streamReferer: string,
-  proxyBaseUrl: string
+  proxyBaseUrl: string,
+  fallbackJsonProxyUrl = ''
 ): Promise<{ candidates: BrowserMovieBoxCandidate[]; subtitles: BrowserMovieBoxSubtitle[] }> {
   const candidates: BrowserMovieBoxCandidate[] = [];
   const subtitles: BrowserMovieBoxSubtitle[] = [];
   const cleanProxy = proxyBaseUrl.trim();
-  if (!cleanProxy) {
+  const jsonProxy = cleanProxy || fallbackJsonProxyUrl.trim();
+  if (!jsonProxy) {
     return { candidates, subtitles };
   }
 
@@ -425,7 +485,7 @@ async function resolveFromH5WebHost(
 
       const rawPlayUrl = `${cleanHost}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}`;
       const playPageRef = `${cleanHost}/movies/${detailPath}`;
-      const playRes = await fetch(buildWorkerOrDirectUrl(rawPlayUrl, cleanProxy, playPageRef, false), {
+      const playRes = await fetch(buildWorkerOrDirectUrl(rawPlayUrl, jsonProxy, playPageRef, false), {
         signal: AbortSignal.timeout(4000),
       });
       if (!playRes.ok) continue;
@@ -436,7 +496,8 @@ async function resolveFromH5WebHost(
       for (const s of [...hlsList, ...streamList]) {
         const rawUrl = String(s?.url || '').trim();
         if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || isDeprecationNoticeUrl(rawUrl)) continue;
-        const finalUrl = buildWorkerOrDirectUrl(rawUrl, cleanProxy, streamReferer, false);
+        // Stream video URLs go through user Worker proxy if configured; otherwise play directly from browser IP
+        const finalUrl = cleanProxy ? buildWorkerOrDirectUrl(rawUrl, cleanProxy, streamReferer, false) : rawUrl;
         const resNum = parseResolutionNumber(s?.resolutions || s?.resolution) || 1080;
         const fmt: 'mp4' | 'hls' =
           String(s?.format || '').toUpperCase() === 'HLS' || rawUrl.toLowerCase().includes('.m3u8')
@@ -459,7 +520,7 @@ async function resolveFromH5WebHost(
           try {
             const rawCapUrl = `${cleanHost}/wefeed-h5-bff/web/subject/caption?format=${capFmt}&id=${encodeURIComponent(firstId)}&subjectId=${encodeURIComponent(subjectId)}`;
             const capRes = await fetch(
-              buildWorkerOrDirectUrl(rawCapUrl, cleanProxy, playPageRef, false),
+              buildWorkerOrDirectUrl(rawCapUrl, jsonProxy, playPageRef, false),
               { signal: AbortSignal.timeout(3000) }
             );
             if (capRes.ok) {
@@ -472,7 +533,7 @@ async function resolveFromH5WebHost(
                   id: String(c?.id || `mb-sub-${subtitles.length}`),
                   label: String(c?.lanName || c?.lan || 'English'),
                   language: String(c?.lan || 'en').slice(0, 2).toLowerCase(),
-                  url: buildWorkerOrDirectUrl(subUrl, cleanProxy, streamReferer, subUrl.toLowerCase().includes('.srt')),
+                  url: buildWorkerOrDirectUrl(subUrl, jsonProxy, streamReferer, subUrl.toLowerCase().includes('.srt')),
                   format: 'vtt',
                 });
               }
@@ -483,8 +544,8 @@ async function resolveFromH5WebHost(
         }
       }
 
-      // Host responded cleanly with valid JSON; stop iterating blocked mirrors
-      break;
+      // Host responded cleanly with valid JSON; stop once streams were found
+      if (candidates.length > 0) break;
     } catch {
       // Try next configured H5 host
     }
@@ -508,6 +569,7 @@ export async function resolveMovieBoxInBrowser(params: {
   mobileHosts?: string[];
   streamReferer?: string;
   proxyBaseUrl?: string;
+  fallbackJsonProxyUrl?: string;
   allowHevc?: boolean;
 }): Promise<BrowserMovieBoxResult | null> {
   const rawTitle = (params.title || '').trim();
@@ -559,7 +621,15 @@ export async function resolveMovieBoxInBrowser(params: {
   for (const cand of topSubjects) {
     const { subjectId, subject } = cand;
     const [h5Res, detRes, resV2] = await Promise.allSettled([
-      resolveFromH5WebHost(subjectId, se, ep, webHosts, streamReferer, proxyBaseUrl),
+      resolveFromH5WebHost(
+        subjectId,
+        se,
+        ep,
+        webHosts,
+        streamReferer,
+        proxyBaseUrl,
+        params.fallbackJsonProxyUrl || ''
+      ),
       browserClient.getSubjectDetails(subjectId, mobileHosts),
       browserClient.getResourcesV2(subjectId, se, ep, mobileHosts),
     ]);
@@ -659,12 +729,14 @@ export async function resolveMovieBoxInBrowser(params: {
       if (!dedup.has(k)) dedup.set(k, c);
     }
 
-    const sorted = Array.from(dedup.values()).sort((a, b) => {
+    const preSorted = Array.from(dedup.values()).sort((a, b) => {
       if (a.isHevcHint !== b.isHevcHint) return a.isHevcHint ? 1 : -1;
       const rDiff = resolutionScore(b.resolution) - resolutionScore(a.resolution);
       if (rDiff !== 0) return rDiff;
       return (a.sizeBytes || 0) - (b.sizeBytes || 0);
     });
+
+    const sorted = await probeBrowserMp4Codecs(preSorted, allowHevc);
 
     if (sorted.length > 0) {
       const result: BrowserMovieBoxResult = {

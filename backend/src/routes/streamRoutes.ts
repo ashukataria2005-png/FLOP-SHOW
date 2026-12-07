@@ -76,12 +76,14 @@ streamRouter.get('/movie/:tmdbId', optionalAuth, async (req: AuthenticatedReques
 
     const titleHint = typeof req.query.title === 'string' ? req.query.title.trim() : undefined;
     const yearHint = typeof req.query.year === 'string' ? parseInt(req.query.year, 10) || undefined : undefined;
+    const allowHevc = req.query.allowHevc === '1' || req.query.allowHevc === 'true';
 
     const result = await resolveHybridStream({
       idOrTmdbId: tmdbId,
       mediaType: 'movie',
       titleHint,
       yearHint,
+      allowHevc,
     });
 
     res.json(result);
@@ -196,6 +198,7 @@ streamRouter.get('/tv/:tmdbId/:season/:episode', optionalAuth, async (req: Authe
 
     const titleHint = typeof req.query.title === 'string' ? req.query.title.trim() : undefined;
     const yearHint = typeof req.query.year === 'string' ? parseInt(req.query.year, 10) || undefined : undefined;
+    const allowHevc = req.query.allowHevc === '1' || req.query.allowHevc === 'true';
 
     const result = await resolveHybridStream({
       idOrTmdbId: tmdbId,
@@ -204,6 +207,7 @@ streamRouter.get('/tv/:tmdbId/:season/:episode', optionalAuth, async (req: Authe
       episode,
       titleHint,
       yearHint,
+      allowHevc,
     });
 
     res.json(result);

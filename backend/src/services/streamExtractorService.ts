@@ -52,6 +52,7 @@ export interface EmbedServerOption {
   name: string;
   provider: string;
   embedUrl: string;
+  format?: 'hls' | 'mp4';
   sandbox: boolean;
 }
 
@@ -1010,12 +1011,14 @@ function buildDirectOrProxyUrl(
     return buildStreamProxyOrWorkerUrl(rawUrl, cleanProxy, referer, origin, userAgent, cookie, convertVtt);
   }
   const lowerUrl = rawUrl.toLowerCase();
-  const isBcdnDirect = lowerUrl.includes('bcdn.hakunaymatata.com');
+  const isHakunaDirect =
+    lowerUrl.includes('hakunaymatata.com') &&
+    !lowerUrl.includes('bcdnxw.hakunaymatata.com');
   const needsCustomProxy =
     Boolean(convertVtt) ||
     lowerUrl.includes('bcdnxw.hakunaymatata.com') ||
     lowerUrl.includes('sbcdn') ||
-    (!isBcdnDirect && Boolean(referer || origin || cookie));
+    (!isHakunaDirect && Boolean(referer || origin || cookie));
   if (needsCustomProxy) {
     return buildHlsProxyUrl(rawUrl, referer, origin, userAgent, cookie, convertVtt);
   }
@@ -1034,6 +1037,7 @@ export async function resolveHybridStream(params: {
   episode?: number;
   titleHint?: string;
   yearHint?: number;
+  allowHevc?: boolean;
 }): Promise<StreamExtractionResult> {
   const { mediaType, season = 1, episode = 1 } = params;
   const tmdbId = await resolveTmdbIdForStream(params.idOrTmdbId, mediaType);
@@ -1162,21 +1166,35 @@ export async function resolveHybridStream(params: {
     };
 
     if (vlResult?.alternatives?.length) {
+      const cleanVlBase = (streamDomainCfg.vidlinkApiDomain || 'https://vidlink.pro').replace(/\/+$/, '');
       for (const cand of vlResult.alternatives) {
+        const ref =
+          cand.headers?.Referer ||
+          cand.headers?.referer ||
+          (cand.requiresProxy ? `${cleanVlBase}/` : undefined);
+        const orig =
+          cand.headers?.Origin ||
+          cand.headers?.origin ||
+          (cand.requiresProxy ? cleanVlBase : undefined);
         pushCand(cand.url, cand.format, cand.quality, cand.isH264, 'MovieBox H.264', {
-          referer: cand.headers?.Referer || cand.headers?.referer,
-          origin: cand.headers?.Origin || cand.headers?.origin,
+          referer: ref,
+          origin: orig,
         });
       }
     }
 
     if (mbResult?.alternatives?.length) {
       for (const alt of mbResult.alternatives) {
+        const hevcUrlOrCodec =
+          alt.isH264 === false ||
+          (alt.codec ? /hevc|265/i.test(alt.codec) : false) ||
+          alt.url.toLowerCase().includes('/h265/') ||
+          alt.url.toLowerCase().includes('/265/');
         pushCand(
           alt.url,
           alt.format === 'hls' ? 'hls' : 'mp4',
           alt.quality || '1080p',
-          alt.isH264 !== false,
+          alt.format === 'hls' ? true : !hevcUrlOrCodec,
           'MovieBox',
           alt.headers
         );
@@ -1190,8 +1208,12 @@ export async function resolveHybridStream(params: {
       return 0;
     });
 
-    if (unifiedCands.length > 0) {
-      const primary = unifiedCands[0];
+    const playableCands = params.allowHevc
+      ? unifiedCands
+      : unifiedCands.filter(c => c.isH264 !== false);
+
+    if (playableCands.length > 0) {
+      const primary = playableCands[0];
       const subsRaw = [
         ...(vlResult?.subtitles || []).map(sub => ({
           id: sub.id,
@@ -1230,12 +1252,13 @@ export async function resolveHybridStream(params: {
         if (!dedupSubs.has(s.label)) dedupSubs.set(s.label, s);
       }
 
-      const backupServers: EmbedServerOption[] = unifiedCands.slice(0, 6).map((c, idx) => ({
+      const backupServers: EmbedServerOption[] = playableCands.slice(0, 6).map((c, idx) => ({
         id: idx === 0 ? 'direct' : `mb-${idx}`,
         shortLabel: c.quality,
         name: `${c.provider} (${c.quality})`,
         provider: c.provider,
         embedUrl: c.url,
+        format: c.format,
         sandbox: false,
       }));
 

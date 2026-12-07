@@ -1349,8 +1349,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Real Media Player controls (3-Priority Hybrid Streaming Engine)
   const startPlaying = async (content: ContentItem, episode?: Episode, skipOwnershipCheck?: boolean) => {
-    // Immediately request fullscreen + landscape lock inside the user-gesture call stack
-    enterLandscapeFullscreen();
     setActivePlayerContent(content);
 
     let ep = episode;
@@ -1526,7 +1524,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       };
     };
 
-    if (content.type === 'series') {
+    try {
+      if (content.type === 'series') {
       // If no specific episode was provided, try to find from progress or first season episode
       if (!ep) {
         if (!content.seasons || content.seasons.length === 0) {
@@ -1732,30 +1731,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const resolvedUrl = resolveMediaUrl(sourceUrl, API_BASE_URL);
     const progress = ep ? getProgress(content.id, ep.id) : getProgress(content.id);
 
-    // If item was already completed (>= 90%), restart from beginning (0s); otherwise resume exact position
-    const resumeTime = (progress && !progress.completed && (progress.percent || 0) < 90) ? (progress.currentTime || 0) : 0;
+      // If item was already completed (>= 90%), restart from beginning (0s); otherwise resume exact position
+      const resumeTime = (progress && !progress.completed && (progress.percent || 0) < 90) ? (progress.currentTime || 0) : 0;
 
-    setActiveMediaSource({
-      title: content.title,
-      subtitle,
-      mediaType: 'MAIN',
-      url: resolvedUrl,
-      poster: ep?.thumbnailUrl || content.backdropUrl || content.posterUrl,
-      contentId: content.id,
-      episodeId,
-      initialTimeSeconds: resumeTime,
-      vcdnStatus: activeVcdnStatus || (content as any)?.vcdnStatus,
-      maxResolution: activeMaxResolution,
-      downloadAllowed: activeDownloadAllowed,
-      format: activeFormat,
-      tmdbId: resolvedTmdbId,
-      seasonNumber: ep?.seasonNumber,
-      episodeNumber: ep?.episodeNumber,
-      servers: extractedServers.length > 0 ? extractedServers : undefined,
-      activeServerId: preferredServerId,
-      audioTracks: activeAudioTracks,
-      subtitles: activeSubtitles
-    });
+      enterLandscapeFullscreen();
+
+      setActiveMediaSource({
+        title: content.title,
+        subtitle,
+        mediaType: 'MAIN',
+        url: resolvedUrl,
+        poster: ep?.thumbnailUrl || content.backdropUrl || content.posterUrl,
+        contentId: content.id,
+        episodeId,
+        initialTimeSeconds: resumeTime,
+        vcdnStatus: activeVcdnStatus || (content as any)?.vcdnStatus,
+        maxResolution: activeMaxResolution,
+        downloadAllowed: activeDownloadAllowed,
+        format: activeFormat,
+        tmdbId: resolvedTmdbId,
+        seasonNumber: ep?.seasonNumber,
+        episodeNumber: ep?.episodeNumber,
+        servers: extractedServers.length > 0 ? extractedServers : undefined,
+        activeServerId: preferredServerId,
+        audioTracks: activeAudioTracks,
+        subtitles: activeSubtitles
+      });
+    } catch (playErr: any) {
+      exitLandscapeFullscreen();
+      showToast(playErr?.message || 'Unable to start playback. Please try again.', 'error');
+    }
   };
 
   const playTrailer = async (content: ContentItem) => {

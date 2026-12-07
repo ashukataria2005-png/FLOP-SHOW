@@ -150,10 +150,45 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(url, {
-    ...options,
-    headers
-  });
+  const method = String(options.method || 'GET').toUpperCase();
+  const canRetryGatewayStatus =
+    !options._isRetry &&
+    !options.signal?.aborted &&
+    (method === 'GET' || method === 'HEAD' || isAuthLoginEndpoint || endpoint.startsWith('/auth/'));
+
+  const retryDelaysMs = [1200, 2500];
+  let response!: Response;
+
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers
+      });
+    } catch (networkErr: any) {
+      const isAborted = Boolean(options.signal?.aborted || networkErr?.name === 'AbortError');
+      if (!isAborted && !options._isRetry && attempt < retryDelaysMs.length) {
+        await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]));
+        continue;
+      }
+      const msg = String(networkErr?.message || '');
+      if (!isAborted && /failed to fetch|networkerror|load failed/i.test(msg)) {
+        throw new Error('Server is waking up or temporarily unreachable. Please try again in a few seconds.');
+      }
+      throw networkErr;
+    }
+
+    if (
+      canRetryGatewayStatus &&
+      (response.status === 502 || response.status === 503 || response.status === 504) &&
+      attempt < retryDelaysMs.length
+    ) {
+      await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]));
+      continue;
+    }
+
+    break;
+  }
 
   const data = await response.json().catch(() => ({}));
 

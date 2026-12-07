@@ -357,10 +357,19 @@ async function ensureVidlinkTokenGenerator(baseUrl: string, signal?: AbortSignal
       if (typeof GoCtor !== 'function') return null;
 
       const go = new GoCtor();
+      // Prevent Go WASM exit/panic from invoking Node process.exit and crashing the backend
+      go.exit = (code: number) => {
+        if (code !== 0) {
+          cachedWasm = null;
+        }
+      };
+      delete g.getAdv;
       const wasmApi = (globalThis as any).WebAssembly;
       if (!wasmApi) return null;
       const inst = await wasmApi.instantiate(wasmBuf, go.importObject);
-      go.run(inst.instance).catch(() => {});
+      go.run(inst.instance).catch(() => {
+        cachedWasm = null;
+      });
 
       for (let i = 0; i < 15; i++) {
         if (typeof g.getAdv === 'function') break;
@@ -369,9 +378,17 @@ async function ensureVidlinkTokenGenerator(baseUrl: string, signal?: AbortSignal
 
       if (typeof g.getAdv !== 'function') return null;
 
+      const advFn = g.getAdv;
       const state: WasmState = {
         expiresAt: Date.now() + WASM_CACHE_TTL_MS,
-        getAdv: (id: string) => g.getAdv(String(id)),
+        getAdv: (id: string) => {
+          try {
+            return advFn(String(id));
+          } catch {
+            cachedWasm = null;
+            return '';
+          }
+        },
       };
       cachedWasm = state;
       return state;

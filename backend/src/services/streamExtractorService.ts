@@ -1151,8 +1151,9 @@ export async function resolveHybridStream(params: {
       provider: string,
       headers?: { referer?: string; origin?: string; userAgent?: string; cookie?: string }
     ) => {
+      if (!rawUrl || /\s/.test(rawUrl) || /\.html(?:\/|$)/i.test(rawUrl)) return;
       const dedupKey = rawUrl.split('?')[0];
-      if (!rawUrl || seenUrls.has(dedupKey)) return;
+      if (!dedupKey || seenUrls.has(dedupKey)) return;
       seenUrls.add(dedupKey);
       const finalUrl = buildDirectOrProxyUrl(
         rawUrl,
@@ -1184,7 +1185,9 @@ export async function resolveHybridStream(params: {
     }
 
     if (mbResult?.alternatives?.length) {
+      const hasWorkerProxy = Boolean(streamDomainCfg.streamProxyUrl && streamDomainCfg.streamProxyUrl.trim());
       for (const alt of mbResult.alternatives) {
+        if (alt.renderProxyBlocked && !hasWorkerProxy) continue;
         const hevcUrlOrCodec =
           alt.isH264 === false ||
           (alt.codec ? /hevc|265/i.test(alt.codec) : false) ||
@@ -1201,9 +1204,12 @@ export async function resolveHybridStream(params: {
       }
     }
 
-    // Prioritize browser-universal H.264 / HLS streams strictly before HEVC
+    // Prioritize browser-universal H.264 / direct CDN streams strictly before Render-proxied or HEVC streams
     unifiedCands.sort((a, b) => {
       if (a.isH264 !== b.isH264) return a.isH264 ? -1 : 1;
+      const aDirect = a.url.startsWith('/api/proxy/hls') ? 0 : 1;
+      const bDirect = b.url.startsWith('/api/proxy/hls') ? 0 : 1;
+      if (aDirect !== bDirect) return bDirect - aDirect;
       if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
       return 0;
     });

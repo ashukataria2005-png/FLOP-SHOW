@@ -390,6 +390,23 @@ function resolutionScore(res: number): number {
   return 0;
 }
 
+function isValidBrowserMediaUrl(rawUrl: string, hasWorkerProxy: boolean): boolean {
+  if (!rawUrl || /\s/.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (/\.html(?:\/|$)/i.test(parsed.pathname)) return false;
+    const host = parsed.hostname.toLowerCase();
+    // Proxy-only CDNs return 429 text/html directly in browser without a proxy
+    if (!hasWorkerProxy && (host.includes('bcdnxw.hakunaymatata.com') || host.includes('sbcdn'))) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function probeBrowserMp4Codecs(
   candidates: BrowserMovieBoxCandidate[],
   allowHevc: boolean
@@ -417,19 +434,19 @@ async function probeBrowserMp4Codecs(
           headers: { Range: 'bytes=0-32767' },
           signal: AbortSignal.timeout(2000),
         });
-        if (resp.status === 403 || resp.status === 404 || resp.status === 410 || resp.status === 428) {
+        if (!resp.ok) {
           return null;
         }
-        if (!resp.ok) return c;
 
         const ct = (resp.headers.get('content-type') || '').toLowerCase();
-        if (ct.includes('text/html')) return null;
+        if (ct.includes('text/html') || ct.includes('application/json')) return null;
 
         const buf = new Uint8Array(await resp.arrayBuffer());
         let text = '';
         for (let i = 0; i < buf.length; i++) {
           text += String.fromCharCode(buf[i]);
         }
+        if (text.trimStart().startsWith('<')) return null;
         const hasAvc1 = text.includes('avc1');
         const hasHevc = text.includes('hvc1') || text.includes('hev1');
 
@@ -438,8 +455,13 @@ async function probeBrowserMp4Codecs(
         }
         return c;
       } catch {
-        // CORS or timeout — keep as fallback candidate
-        return c;
+        // Direct hakunaymatata CDN lacks ACAO:* header so JS fetch hits CORS TypeError even though <video src> plays 206;
+        // drop unknown/unreachable domains that error out
+        const lower = c.url.toLowerCase();
+        if (lower.includes('hakunaymatata.com') && !lower.includes('bcdnxw.hakunaymatata.com')) {
+          return c;
+        }
+        return null;
       }
     })
   );
@@ -706,7 +728,7 @@ export async function resolveMovieBoxInBrowser(params: {
         }
       }
 
-      if (!link || !/^https?:\/\//i.test(link) || isDeprecationNoticeUrl(link)) continue;
+      if (!link || !isValidBrowserMediaUrl(link, Boolean(proxyBaseUrl)) || isDeprecationNoticeUrl(link)) continue;
       if (link.toLowerCase().includes('.mpd')) continue;
 
       const isHevc = looksHevcHint(link, codec);
@@ -729,12 +751,17 @@ export async function resolveMovieBoxInBrowser(params: {
       if (!dedup.has(k)) dedup.set(k, c);
     }
 
-    const preSorted = Array.from(dedup.values()).sort((a, b) => {
-      if (a.isHevcHint !== b.isHevcHint) return a.isHevcHint ? 1 : -1;
-      const rDiff = resolutionScore(b.resolution) - resolutionScore(a.resolution);
-      if (rDiff !== 0) return rDiff;
-      return (a.sizeBytes || 0) - (b.sizeBytes || 0);
-    });
+    const preSorted = Array.from(dedup.values())
+      .filter(c => isValidBrowserMediaUrl(c.url, Boolean(proxyBaseUrl)))
+      .sort((a, b) => {
+        if (a.isHevcHint !== b.isHevcHint) return a.isHevcHint ? 1 : -1;
+        const aDirect = a.url.toLowerCase().includes('bcdnxw.hakunaymatata.com') ? 0 : 1;
+        const bDirect = b.url.toLowerCase().includes('bcdnxw.hakunaymatata.com') ? 0 : 1;
+        if (aDirect !== bDirect) return bDirect - aDirect;
+        const rDiff = resolutionScore(b.resolution) - resolutionScore(a.resolution);
+        if (rDiff !== 0) return rDiff;
+        return (a.sizeBytes || 0) - (b.sizeBytes || 0);
+      });
 
     const sorted = await probeBrowserMp4Codecs(preSorted, allowHevc);
 

@@ -121,6 +121,7 @@ export interface MovieBoxStreamCandidate {
   resolution: number;
   codec?: string;
   isH264?: boolean;
+  renderProxyBlocked?: boolean;
   sizeBytes?: number;
   resourceId?: string;
   headers: {
@@ -1140,6 +1141,11 @@ function dedupeAndSortCandidates(candidates: MovieBoxStreamCandidate[]): MovieBo
     const bH264Rank = b.format === 'hls' || b.isH264 === true ? 2 : b.isH264 === false || looksHevcHint(b) ? 0 : 1;
     if (bH264Rank !== aH264Rank) return bH264Rank - aH264Rank;
 
+    // Prefer direct browser-reachable CDN links over Render-blocked/proxy-only links (bcdnxw)
+    const aDirect = a.url.toLowerCase().includes('bcdnxw.hakunaymatata.com') || Boolean(a.headers?.referer) ? 0 : 1;
+    const bDirect = b.url.toLowerCase().includes('bcdnxw.hakunaymatata.com') || Boolean(b.headers?.referer) ? 0 : 1;
+    if (bDirect !== aDirect) return bDirect - aDirect;
+
     const resDiff = resolutionPreferenceScore(b.resolution) - resolutionPreferenceScore(a.resolution);
     if (resDiff !== 0) return resDiff;
 
@@ -1155,12 +1161,12 @@ async function probeStreamCodecs(
   candidates: MovieBoxStreamCandidate[],
   signal?: AbortSignal
 ): Promise<MovieBoxStreamCandidate[]> {
-  // Only probe up to 3 top non-HEVC candidates to avoid triggering CDN 429 rate-limit bursts
   const probeTargets: MovieBoxStreamCandidate[] = [];
   const untouched: MovieBoxStreamCandidate[] = [];
 
   for (const c of candidates) {
-    if (c.format === 'mp4' && probeTargets.length < 5) {
+    if (/\s/.test(c.url) || /\.html(?:\/|$)/i.test(c.url)) continue;
+    if (c.format === 'mp4' && probeTargets.length < 8) {
       probeTargets.push(c);
     } else {
       untouched.push(c);
@@ -1169,11 +1175,17 @@ async function probeStreamCodecs(
 
   const probed = await Promise.all(
     probeTargets.map(async (c): Promise<MovieBoxStreamCandidate | null> => {
+      const lowerUrl = c.url.toLowerCase();
+      const isProxyCdn =
+        lowerUrl.includes('bcdnxw.hakunaymatata.com') ||
+        lowerUrl.includes('sbcdn') ||
+        Boolean(c.headers.referer);
+
       try {
         const probeSignal =
           signal && typeof (AbortSignal as any).any === 'function'
-            ? (AbortSignal as any).any([signal, AbortSignal.timeout(1800)])
-            : AbortSignal.timeout(1800);
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2000)])
+            : AbortSignal.timeout(2000);
 
         const headers: Record<string, string> = {
           'User-Agent': c.headers.userAgent,
@@ -1185,25 +1197,31 @@ async function probeStreamCodecs(
 
         const resp = await fetch(c.url, { method: 'GET', headers, redirect: 'follow', signal: probeSignal });
         if (resp.status === 404 || resp.status === 410) return null;
-        if (!resp.ok) {
-          // Do NOT discard candidate on transient 429/403/5xx CDN rate-limit responses
-          return c;
-        }
-
         const ct = (resp.headers.get('content-type') || '').toLowerCase();
-        if (ct.includes('text/html')) return null;
+
+        if (!resp.ok || ct.includes('text/html') || ct.includes('application/json')) {
+          try { await resp.body?.cancel(); } catch { }
+          // Proxy-only CDNs (bcdnxw) return 426/403 on datacenter IPs; mark so streamExtractorService drops unless CF Worker proxy is set
+          if (isProxyCdn && (resp.status === 426 || resp.status === 403 || resp.status === 428)) {
+            return { ...c, renderProxyBlocked: true };
+          }
+          return null;
+        }
 
         const buf = Buffer.from(await resp.arrayBuffer());
         const headText = buf.toString('latin1');
+        if (headText.trimStart().startsWith('<')) return null;
         const hasAvc1 = headText.includes('avc1');
         const hasHevc = headText.includes('hvc1') || headText.includes('hev1');
 
         return {
           ...c,
+          renderProxyBlocked: false,
           isH264: hasAvc1 ? true : hasHevc ? false : !looksHevcHint(c),
         };
       } catch {
-        return c;
+        // Reject dead/unresolvable links cleanly
+        return isProxyCdn ? { ...c, renderProxyBlocked: true } : null;
       }
     })
   );
@@ -1224,14 +1242,14 @@ async function resolveFromH5WebHostsNode(
 ): Promise<MovieBoxStreamCandidate[]> {
   try {
     const dynCfg = await getDynamicMovieBoxConfig();
-    const webHosts = dynCfg.movieboxWebDomains.length > 0 ? dynCfg.movieboxWebDomains : [...DEFAULT_MOVIEBOX_WEB_DOMAINS];
+    const webHosts = (dynCfg.movieboxWebDomains.length > 0 ? dynCfg.movieboxWebDomains : [...DEFAULT_MOVIEBOX_WEB_DOMAINS]).slice(0, 2);
     for (const host of webHosts) {
       const cleanHost = host.replace(/\/+$/, '');
       try {
         const detSig =
           signal && typeof (AbortSignal as any).any === 'function'
-            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2200)])
-            : AbortSignal.timeout(2200);
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(1500)])
+            : AbortSignal.timeout(1500);
         const detRes = await fetch(
           `${cleanHost}/wefeed-h5-bff/web/subject/detail?subjectId=${encodeURIComponent(subjectId)}`,
           {

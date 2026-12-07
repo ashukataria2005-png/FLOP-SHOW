@@ -1313,6 +1313,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 .then(() => setIsPlaying(true))
                 .catch((err) => {
                   if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
+                    if (tryAdvanceNextServer()) {
+                      return;
+                    }
                     setErrorMessage('Unable to start playback: ' + (err?.message || 'unknown error'));
                   }
                   setIsPlaying(false);

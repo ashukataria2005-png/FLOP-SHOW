@@ -416,76 +416,104 @@ function resolutionScore(res: number): number {
   return 0;
 }
 
-async function probeVidlinkMp4Candidates(
+function isValidCandidateMediaUrl(rawUrl: string): boolean {
+  if (!rawUrl || /\s/.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (/\.html(?:\/|$)/i.test(parsed.pathname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function probeVidlinkCandidates(
   candidates: VidlinkDirectCandidate[],
   cleanBase: string,
   signal?: AbortSignal
 ): Promise<VidlinkDirectCandidate[]> {
-  const targets: VidlinkDirectCandidate[] = [];
-  const untouched: VidlinkDirectCandidate[] = [];
-
-  for (const c of candidates) {
-    if (c.format === 'mp4' && targets.length < 3) {
-      targets.push(c);
-    } else {
-      untouched.push(c);
-    }
-  }
-
-  if (targets.length === 0) return candidates;
+  const targets = candidates.slice(0, 6);
+  if (targets.length === 0) return [];
 
   const probed = await Promise.all(
     targets.map(async (c): Promise<VidlinkDirectCandidate | null> => {
-      try {
+      if (!isValidCandidateMediaUrl(c.url)) return null;
+
+      const attemptFetch = async (withReferer: boolean) => {
         const probeSig =
           signal && typeof (AbortSignal as any).any === 'function'
-            ? (AbortSignal as any).any([signal, AbortSignal.timeout(1800)])
-            : AbortSignal.timeout(1800);
+            ? (AbortSignal as any).any([signal, AbortSignal.timeout(2200)])
+            : AbortSignal.timeout(2200);
 
         const reqHeaders: Record<string, string> = {
           'User-Agent': DEFAULT_BROWSER_UA,
-          Range: 'bytes=0-32767',
+          ...(c.format === 'mp4' ? { Range: 'bytes=0-32767' } : {}),
         };
-        if (c.headers?.Referer || c.headers?.referer) {
-          reqHeaders['Referer'] = c.headers.Referer || c.headers.referer;
-        }
-        if (c.headers?.Origin || c.headers?.origin) {
-          reqHeaders['Origin'] = c.headers.Origin || c.headers.origin;
+        const ref = c.headers?.Referer || c.headers?.referer || (withReferer ? `${cleanBase}/` : '');
+        const orig = c.headers?.Origin || c.headers?.origin || (withReferer ? cleanBase : '');
+        if (ref) reqHeaders['Referer'] = ref;
+        if (orig) reqHeaders['Origin'] = orig;
+
+        return fetch(c.url, { method: 'GET', headers: reqHeaders, redirect: 'follow', signal: probeSig });
+      };
+
+      try {
+        const hasPresetRef = Boolean(c.headers?.Referer || c.headers?.referer);
+        let usedReferer = hasPresetRef;
+        let resp = await attemptFetch(usedReferer);
+
+        if ((resp.status === 403 || resp.status === 426 || resp.status === 428) && !usedReferer) {
+          try { await resp.body?.cancel(); } catch { }
+          usedReferer = true;
+          resp = await attemptFetch(true);
         }
 
-        const resp = await fetch(c.url, { method: 'GET', headers: reqHeaders, redirect: 'follow', signal: probeSig });
-        if (resp.status === 404 || resp.status === 410) return null;
         if (!resp.ok) {
-          // If direct probe without Referer returned 403/428, mark Referer proxy headers cleanly
-          if ((resp.status === 403 || resp.status === 428) && !reqHeaders['Referer']) {
-            return {
-              ...c,
-              requiresProxy: true,
-              headers: { ...(c.headers || {}), Referer: `${cleanBase}/`, Origin: cleanBase },
-            };
-          }
-          return c;
+          try { await resp.body?.cancel(); } catch { }
+          return null;
         }
 
         const ct = (resp.headers.get('content-type') || '').toLowerCase();
-        if (ct.includes('text/html')) return null;
+        if (ct.includes('text/html') || ct.includes('application/json')) {
+          try { await resp.body?.cancel(); } catch { }
+          return null;
+        }
+
+        const nextHeaders = usedReferer
+          ? { ...(c.headers || {}), Referer: c.headers?.Referer || c.headers?.referer || `${cleanBase}/`, Origin: c.headers?.Origin || c.headers?.origin || cleanBase }
+          : undefined;
+
+        if (c.format === 'hls') {
+          const text = (await resp.text()).slice(0, 8192);
+          if (!text.trimStart().startsWith('#EXTM3U')) return null;
+          return {
+            ...c,
+            requiresProxy: usedReferer,
+            headers: nextHeaders,
+          };
+        }
 
         const buf = Buffer.from(await resp.arrayBuffer());
         const headText = buf.toString('latin1');
+        if (headText.trimStart().startsWith('<')) return null;
         const hasAvc1 = headText.includes('avc1');
         const hasHevc = headText.includes('hvc1') || headText.includes('hev1');
 
         return {
           ...c,
           isH264: hasAvc1 ? true : hasHevc ? false : c.isH264,
+          requiresProxy: usedReferer,
+          headers: nextHeaders,
         };
       } catch {
-        return c;
+        // Reject unreachable / non-resolving / timed-out hosts (e.g. dead domains like fzmovies.cms)
+        return null;
       }
     })
   );
 
-  return [...probed.filter((x): x is VidlinkDirectCandidate => x !== null), ...untouched];
+  return probed.filter((x): x is VidlinkDirectCandidate => x !== null);
 }
 
 export async function resolveVidlinkApiStream(params: {
@@ -551,7 +579,7 @@ export async function resolveVidlinkApiStream(params: {
 
     const candidates: VidlinkDirectCandidate[] = [];
 
-    if (typeof streamObj.playlist === 'string' && /^https?:\/\//i.test(streamObj.playlist)) {
+    if (typeof streamObj.playlist === 'string' && isValidCandidateMediaUrl(streamObj.playlist.trim())) {
       candidates.push({
         url: streamObj.playlist.trim(),
         format: 'hls',
@@ -566,7 +594,7 @@ export async function resolveVidlinkApiStream(params: {
     if (streamObj.qualities && typeof streamObj.qualities === 'object') {
       for (const [qKey, qVal] of Object.entries<any>(streamObj.qualities)) {
         const u = String(qVal?.url || '').trim();
-        if (!u || !/^https?:\/\//i.test(u)) continue;
+        if (!u || !isValidCandidateMediaUrl(u)) continue;
         const typeStr = String(qVal?.type || '').toLowerCase();
         if (typeStr === 'dash' || u.toLowerCase().includes('.mpd')) continue;
         const codec = typeof qVal?.codecName === 'string' ? qVal.codecName.toLowerCase() : undefined;
@@ -606,7 +634,7 @@ export async function resolveVidlinkApiStream(params: {
 
     sortCands(candidates);
     const verifiedCandidates = sortCands(
-      await probeVidlinkMp4Candidates(candidates, cleanBase, params.signal)
+      await probeVidlinkCandidates(candidates, cleanBase, params.signal)
     ).map(c =>
       c.requiresProxy && !c.headers?.Referer && !c.headers?.referer
         ? { ...c, headers: { ...(c.headers || {}), Referer: `${cleanBase}/`, Origin: cleanBase } }

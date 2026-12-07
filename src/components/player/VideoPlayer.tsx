@@ -357,7 +357,9 @@ export const VideoPlayer: React.FC = () => {
           } else {
             hls.destroy();
             hlsRef.current = null;
-            setCodecError(true);
+            if (!tryAdvanceStreamCandidate()) {
+              setCodecError(true);
+            }
           }
         }
       });
@@ -563,7 +565,22 @@ export const VideoPlayer: React.FC = () => {
       .catch(() => setIsPlaying(false));
   };
 
-  const handleVideoError = () => setCodecError(true);
+  const tryAdvanceStreamCandidate = (): boolean => {
+    const idx = serverOptions.findIndex(s => s.id === (activeServer?.id || activeServerId));
+    const next = idx >= 0 ? serverOptions[idx + 1] : undefined;
+    if (next) {
+      setCodecError(false);
+      setActiveServerId(next.id);
+      return true;
+    }
+    return false;
+  };
+
+  const handleVideoError = () => {
+    if (!tryAdvanceStreamCandidate()) {
+      setCodecError(true);
+    }
+  };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!videoRef.current) return;
@@ -965,6 +982,7 @@ export const VideoPlayer: React.FC = () => {
               zIndex: 2,
             }}
             preload="metadata"
+            crossOrigin={currentVideoSrc?.includes('/api/proxy/') ? 'anonymous' : undefined}
             playsInline
             // @ts-ignore
             webkit-playsinline="true"

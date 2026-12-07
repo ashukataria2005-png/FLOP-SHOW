@@ -18,6 +18,7 @@ import {
   isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
+import { resolveMovieBoxInBrowser } from '../utils/movieBoxBrowser';
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -1352,6 +1353,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
+      let entitlementBlocked = false;
+
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           if (attempt > 0) {
@@ -1410,9 +1413,61 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
           break;
         } catch (err: any) {
-          if (err?.status === 403 || err?.status === 400 || err?.code === 'PURCHASE_REQUIRED' || err?.code === 'SUBSCRIPTION_REQUIRED') {
+          if (err?.status === 403 || err?.code === 'PURCHASE_REQUIRED' || err?.code === 'SUBSCRIPTION_REQUIRED') {
+            entitlementBlocked = true;
             break;
           }
+          if (err?.status === 400) {
+            break;
+          }
+        }
+      }
+
+      // If backend extraction failed (e.g. MovieBox blocking datacenter IP) and
+      // user entitlement is NOT blocked, resolve directly from the browser IP.
+      if (!entitlementBlocked) {
+        try {
+          const mb = await resolveMovieBoxInBrowser({
+            title: content.title,
+            releaseYear: content.releaseYear,
+            mediaType,
+            season,
+            episode: episodeNum,
+          });
+          if (mb && mb.streamUrl) {
+            const mbServers: PlayerServerOption[] = mb.alternatives.map((alt, idx) => ({
+              id: idx === 0 ? 'direct' : `mb-${idx}`,
+              shortLabel: alt.quality || 'HD',
+              label: 'MovieBox',
+              provider: 'MovieBox',
+              url: alt.url,
+              mode: 'native' as const,
+              format: alt.format,
+              sandbox: false,
+            }));
+            const primaryServer = mbServers[0] || {
+              id: 'direct',
+              shortLabel: mb.quality || 'HD',
+              label: 'MovieBox',
+              provider: 'MovieBox',
+              url: mb.streamUrl,
+              mode: 'native' as const,
+              format: mb.format,
+              sandbox: false,
+            };
+            const allServers = mbServers.length > 0 ? mbServers : [primaryServer];
+            const resolvedFmt: 'hls' | 'mp4' = mb.alternatives[0]?.format || mb.format;
+            return {
+              mode: resolvedFmt,
+              tmdbId: tmdbIdCandidate ? String(tmdbIdCandidate).trim() : undefined,
+              streamUrl: primaryServer.url,
+              servers: allServers,
+              selectedId: primaryServer.id,
+              selectedUrl: primaryServer.url,
+            };
+          }
+        } catch {
+          // Non-fatal fallback failure; return empty result cleanly below
         }
       }
 

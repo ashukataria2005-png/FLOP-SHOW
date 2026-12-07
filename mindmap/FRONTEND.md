@@ -36,6 +36,7 @@
 - `src/components/player/hooks/usePopupBlocker.ts` — Anti-popup guard + `togglePlayerOrientation` / `enterLandscapeFullscreen`
 - `src/utils/audioTracks.ts` — `formatAudioTrackLabel`, `mapHlsAudioTracks`, `mapNativeVideoAudioTracks`
 - `src/utils/mediaUrl.ts` — URL classification (`isHlsStreamUrl` with MP4/HLS proxy inspection, `parseEmbedUrl`, `parseYouTubeUrl`)
+- `src/utils/movieBoxCrypto.ts` & `src/utils/movieBoxBrowser.ts` — Pure-TS MD5/HMAC signing & direct browser CORS MovieBox resolver fallback when datacenter IPs are blocked
 
 ## Admin Pages (`src/pages/admin/`)
 - `src/pages/admin/AdminLayout.tsx` — Admin sidebar / hamburger layout (`PURCHASES` includes `Verify Payments`, `UPI Settings`, `Telegram Bot`)

@@ -17,8 +17,45 @@ import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
+  StreamDomainConfig,
+  getSavedStreamDomainConfig,
+  saveStreamDomainConfig,
+  buildFallbackEmbedServers,
+  canBrowserPlayHevc,
 } from '../utils/mediaUrl';
-import { resolveMovieBoxInBrowser } from '../utils/movieBoxBrowser';
+import { resolveMovieBoxInBrowser, invalidateBrowserMovieBoxCache } from '../utils/movieBoxBrowser';
+
+let cachedStreamDomainConfig: { expiresAt: number; value: StreamDomainConfig } | null = null;
+
+export function invalidateStreamDomainConfigCache(): void {
+  cachedStreamDomainConfig = null;
+  invalidateBrowserMovieBoxCache();
+}
+
+async function fetchLiveStreamDomainConfig(): Promise<StreamDomainConfig> {
+  if (cachedStreamDomainConfig && cachedStreamDomainConfig.expiresAt > Date.now()) {
+    return cachedStreamDomainConfig.value;
+  }
+  const fallback = getSavedStreamDomainConfig();
+  try {
+    const res = await api.stream.getConfig();
+    if (res && res.success) {
+      const merged = saveStreamDomainConfig({
+        movieboxWebDomains: res.movieboxWebDomains,
+        movieboxMobileDomains: res.movieboxMobileDomains,
+        movieboxStreamReferer: res.movieboxStreamReferer,
+        streamProxyUrl: res.streamProxyUrl,
+        templates: res.templates,
+      });
+      cachedStreamDomainConfig = { expiresAt: Date.now() + 30_000, value: merged };
+      return merged;
+    }
+  } catch {
+    // Fall back to local/default domain config if backend config endpoint unreachable
+  }
+  cachedStreamDomainConfig = { expiresAt: Date.now() + 15_000, value: fallback };
+  return fallback;
+}
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -1339,7 +1376,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       season = 1,
       episodeNum = 1
     ): Promise<{
-      mode: 'hls' | 'mp4';
+      mode: 'hls' | 'mp4' | 'embed';
       tmdbId?: string;
       streamUrl?: string;
       audioTracks?: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }>;
@@ -1353,7 +1390,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
+      const domainCfg = await fetchLiveStreamDomainConfig();
+      const browserHevcSupported = canBrowserPlayHevc();
+      let resolvedTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
       let entitlementBlocked = false;
+      let backendEmbedServers: PlayerServerOption[] = [];
 
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -1366,7 +1407,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               ? await api.stream.extractTv(lookupId, season, episodeNum, hints)
               : await api.stream.extractMovie(lookupId, hints);
 
-          const resolvedTmdb = extractRes?.tmdbId || (tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '');
+          if (extractRes?.tmdbId) {
+            resolvedTmdb = extractRes.tmdbId;
+          }
+
+          if (Array.isArray(extractRes?.servers)) {
+            backendEmbedServers = extractRes.servers
+              .filter(s => s && s.embedUrl)
+              .map((s, idx) => ({
+                id: s.id || `srv-${idx}`,
+                shortLabel: s.shortLabel || `S${idx + 1}`,
+                label: s.name || 'Stream',
+                provider: s.provider || 'Stream',
+                url: s.embedUrl,
+                mode: (s.embedUrl.includes('.m3u8') || s.embedUrl.includes('.mp4') || s.embedUrl.includes('/api/proxy/') || s.embedUrl.includes('url=http')) ? 'native' as const : 'embed' as const,
+                format: s.embedUrl.includes('.m3u8') ? 'hls' as const : s.embedUrl.includes('.mp4') ? 'mp4' as const : 'embed' as const,
+                sandbox: s.sandbox !== false,
+              }));
+          }
 
           if (
             (extractRes?.mode === 'hls' || extractRes?.success) &&
@@ -1385,20 +1443,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               sandbox: false,
             };
 
-            const backupStreams: PlayerServerOption[] = Array.isArray(extractRes?.servers)
-              ? extractRes.servers
-                  .filter(s => s && s.embedUrl && s.embedUrl !== extractRes.streamUrl)
-                  .map((s, idx) => ({
-                    id: s.id || `alt-${idx}`,
-                    shortLabel: s.shortLabel || 'HD',
-                    label: s.name || 'MovieBox',
-                    provider: s.provider || 'MovieBox',
-                    url: s.embedUrl,
-                    mode: 'native' as const,
-                    format: s.embedUrl.includes('.m3u8') ? 'hls' as const : 'mp4' as const,
-                    sandbox: false,
-                  }))
-              : [];
+            const backupStreams = backendEmbedServers.filter(s => s.url !== extractRes.streamUrl);
+            const fallbackEmbeds = buildFallbackEmbedServers(
+              resolvedTmdb || tmdbIdCandidate,
+              mediaType,
+              season,
+              episodeNum,
+              domainCfg.templates
+            );
+            const mergedServers = [
+              directServer,
+              ...backupStreams,
+              ...fallbackEmbeds.filter(f => !backupStreams.some(b => b.url === f.url)),
+            ];
 
             return {
               mode: streamFmt,
@@ -1406,7 +1463,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               streamUrl: extractRes.streamUrl,
               audioTracks: extractRes.audioTracks,
               subtitles: extractRes.subtitles,
-              servers: [directServer, ...backupStreams],
+              servers: mergedServers,
               selectedId: 'direct',
               selectedUrl: extractRes.streamUrl,
             };
@@ -1423,8 +1480,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
+      const fallbackEmbeds = buildFallbackEmbedServers(
+        resolvedTmdb || tmdbIdCandidate,
+        mediaType,
+        season,
+        episodeNum,
+        domainCfg.templates
+      );
+      const effectiveFallbacks = fallbackEmbeds.length > 0
+        ? fallbackEmbeds
+        : backendEmbedServers.filter(s => s.mode === 'embed');
+
       // If backend extraction failed (e.g. MovieBox blocking datacenter IP) and
-      // user entitlement is NOT blocked, resolve directly from the browser IP.
+      // user entitlement is NOT blocked, resolve directly from the browser IP
+      // using Admin-configured domains + proxy + browser HEVC capability check.
       if (!entitlementBlocked) {
         try {
           const mb = await resolveMovieBoxInBrowser({
@@ -1433,6 +1502,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             mediaType,
             season,
             episode: episodeNum,
+            webHosts: domainCfg.movieboxWebDomains,
+            mobileHosts: domainCfg.movieboxMobileDomains,
+            streamReferer: domainCfg.movieboxStreamReferer,
+            proxyBaseUrl: domainCfg.streamProxyUrl,
+            allowHevc: browserHevcSupported,
           });
           if (mb && mb.streamUrl) {
             const mbServers: PlayerServerOption[] = mb.alternatives.map((alt, idx) => ({
@@ -1455,25 +1529,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               format: mb.format,
               sandbox: false,
             };
-            const allServers = mbServers.length > 0 ? mbServers : [primaryServer];
+            const allServers = [
+              ...(mbServers.length > 0 ? mbServers : [primaryServer]),
+              ...effectiveFallbacks,
+            ];
             const resolvedFmt: 'hls' | 'mp4' = mb.alternatives[0]?.format || mb.format;
             return {
               mode: resolvedFmt,
-              tmdbId: tmdbIdCandidate ? String(tmdbIdCandidate).trim() : undefined,
+              tmdbId: resolvedTmdb || undefined,
               streamUrl: primaryServer.url,
+              subtitles: mb.subtitles,
               servers: allServers,
               selectedId: primaryServer.id,
               selectedUrl: primaryServer.url,
             };
           }
         } catch {
-          // Non-fatal fallback failure; return empty result cleanly below
+          // Non-fatal fallback failure; proceed cleanly to configured H.264 fallback players
+        }
+
+        if (effectiveFallbacks.length > 0) {
+          return {
+            mode: 'embed',
+            tmdbId: resolvedTmdb || undefined,
+            servers: effectiveFallbacks,
+            selectedId: effectiveFallbacks[0].id,
+            selectedUrl: effectiveFallbacks[0].url,
+          };
         }
       }
 
       return {
         mode: 'mp4',
-        tmdbId: tmdbIdCandidate ? String(tmdbIdCandidate).trim() : undefined,
+        tmdbId: resolvedTmdb || undefined,
         servers: [],
         selectedId: 'direct',
         selectedUrl: '',
@@ -1596,7 +1684,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl) || isLegacyOrInvalidPlaybackUrl(sourceUrl)) {
+      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
         exitLandscapeFullscreen();
         showToast(`No playable video is currently configured for Episode ${ep.episodeNumber}: "${ep.title}".`, 'info');
         return;
@@ -1676,7 +1764,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl) || isLegacyOrInvalidPlaybackUrl(sourceUrl)) {
+      if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
         exitLandscapeFullscreen();
         showToast(`No playable video is currently configured for "${content.title}".`, 'info');
         return;

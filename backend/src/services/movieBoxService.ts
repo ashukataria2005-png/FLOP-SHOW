@@ -1,9 +1,18 @@
 import crypto from 'node:crypto';
 import { config } from '../config/env.js';
+import { getAdapter } from '../db/adapter.js';
 
+export const DEFAULT_MOVIEBOX_STREAM_REFERER = 'https://123movienow.cc/';
 export const MOVIEBOX_STREAM_REFERER = 'https://sportslive.wine';
 
-const HOST_POOL = [
+export const DEFAULT_MOVIEBOX_WEB_DOMAINS = [
+  'https://h5.aoneroom.com',
+  'https://moviebox.pk',
+  'https://moviebox.id',
+  'https://movieboxapp.in',
+] as const;
+
+export const DEFAULT_MOVIEBOX_MOBILE_DOMAINS = [
   'https://api6.aoneroom.com',
   'https://api5.aoneroom.com',
   'https://api4.aoneroom.com',
@@ -12,6 +21,66 @@ const HOST_POOL = [
   'https://api6sg.aoneroom.com',
   'https://api.inmoviebox.com',
 ] as const;
+
+export interface DynamicMovieBoxDomainConfig {
+  movieboxWebDomains: string[];
+  movieboxMobileDomains: string[];
+  movieboxStreamReferer: string;
+  streamProxyUrl: string;
+}
+
+export function parseDomainListSetting(raw: string | undefined | null, fallback: readonly string[]): string[] {
+  if (!raw || typeof raw !== 'string') return [...fallback];
+  const items = raw
+    .split(/[\n,;]+/)
+    .map(s => s.trim().replace(/\/+$/, ''))
+    .filter(s => /^https?:\/\//i.test(s));
+  return items.length > 0 ? Array.from(new Set(items)) : [...fallback];
+}
+
+let cachedDomainConfig: { expiresAt: number; value: DynamicMovieBoxDomainConfig } | null = null;
+
+export function invalidateMovieBoxDomainConfigCache(): void {
+  cachedDomainConfig = null;
+  streamResolveCache.clear();
+}
+
+export async function getDynamicMovieBoxConfig(): Promise<DynamicMovieBoxDomainConfig> {
+  if (cachedDomainConfig && cachedDomainConfig.expiresAt > Date.now()) {
+    return cachedDomainConfig.value;
+  }
+
+  const result: DynamicMovieBoxDomainConfig = {
+    movieboxWebDomains: [...DEFAULT_MOVIEBOX_WEB_DOMAINS],
+    movieboxMobileDomains: [...DEFAULT_MOVIEBOX_MOBILE_DOMAINS],
+    movieboxStreamReferer: DEFAULT_MOVIEBOX_STREAM_REFERER,
+    streamProxyUrl: '',
+  };
+
+  try {
+    const db = getAdapter();
+    const { rows } = await db.query(
+      `SELECT key, value FROM app_settings WHERE key IN ('moviebox_web_domains', 'moviebox_mobile_domains', 'moviebox_stream_referer', 'stream_proxy_url');`
+    );
+    const map: Record<string, string> = {};
+    for (const r of (rows || []) as Array<{ key?: string; value?: string }>) {
+      if (r?.key && typeof r.value === 'string') map[r.key] = r.value;
+    }
+    result.movieboxWebDomains = parseDomainListSetting(map.moviebox_web_domains, DEFAULT_MOVIEBOX_WEB_DOMAINS);
+    result.movieboxMobileDomains = parseDomainListSetting(map.moviebox_mobile_domains, DEFAULT_MOVIEBOX_MOBILE_DOMAINS);
+    if (map.moviebox_stream_referer && /^https?:\/\//i.test(map.moviebox_stream_referer.trim())) {
+      result.movieboxStreamReferer = map.moviebox_stream_referer.trim();
+    }
+    if (map.stream_proxy_url && /^https?:\/\//i.test(map.stream_proxy_url.trim())) {
+      result.streamProxyUrl = map.stream_proxy_url.trim();
+    }
+  } catch {
+    // Use defaults if DB unavailable
+  }
+
+  cachedDomainConfig = { expiresAt: Date.now() + 30_000, value: result };
+  return result;
+}
 
 const RETRY_STATUS_CODES = new Set([403, 406, 407, 429, 500, 502, 503, 504]);
 
@@ -494,10 +563,12 @@ class MovieBoxClient {
     authToken: string | null,
     signal?: AbortSignal
   ): Promise<any> {
-    const startIdx = this.activeBaseIdx;
+    const dynConfig = await getDynamicMovieBoxConfig();
+    const hostPool = dynConfig.movieboxMobileDomains;
+    const startIdx = this.activeBaseIdx % hostPool.length;
     let backoffMs = 50;
 
-    for (let i = 0; i < HOST_POOL.length; i++) {
+    for (let i = 0; i < hostPool.length; i++) {
       if (signal?.aborted) {
         throw new Error('MovieBox request aborted');
       }
@@ -506,8 +577,8 @@ class MovieBoxClient {
         backoffMs = 50;
       }
 
-      const idx = (startIdx + i) % HOST_POOL.length;
-      const base = HOST_POOL[idx];
+      const idx = (startIdx + i) % hostPool.length;
+      const base = hostPool[idx];
       const fullUrl = `${base}${pathAndQuery}`;
       const headers = this.buildSignedHeaders(method, fullUrl, body, authToken);
 
@@ -529,7 +600,7 @@ class MovieBoxClient {
 
         if (RETRY_STATUS_CODES.has(resp.status)) {
           lastMovieBoxDiagnostic = `host ${base} HTTP ${resp.status} on ${pathAndQuery.split('?')[0]}`;
-          this.activeBaseIdx = (idx + 1) % HOST_POOL.length;
+          this.activeBaseIdx = (idx + 1) % hostPool.length;
           if (resp.status === 429) {
             const ra = Number(resp.headers.get('retry-after'));
             if (Number.isFinite(ra) && ra > 0) {
@@ -540,7 +611,7 @@ class MovieBoxClient {
           }
           const err: any = new Error(`MovieBox API status ${resp.status}`);
           err.statusCode = resp.status;
-          if (i === HOST_POOL.length - 1) throw err;
+          if (i === hostPool.length - 1) throw err;
           continue;
         }
 
@@ -564,8 +635,8 @@ class MovieBoxClient {
       } catch (err: any) {
         lastMovieBoxDiagnostic = `host ${base} err=${err?.message || String(err)} on ${pathAndQuery.split('?')[0]}`;
         if (err?.statusCode === 401) throw err;
-        this.activeBaseIdx = (idx + 1) % HOST_POOL.length;
-        if (i === HOST_POOL.length - 1) throw err;
+        this.activeBaseIdx = (idx + 1) % hostPool.length;
+        if (i === hostPool.length - 1) throw err;
       }
     }
 

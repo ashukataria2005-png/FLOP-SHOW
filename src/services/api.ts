@@ -970,6 +970,25 @@ export const api = {
       }
     },
 
+    async getConfig() {
+      return request<{
+        success: boolean;
+        movieboxWebDomains: string[];
+        movieboxMobileDomains: string[];
+        movieboxStreamReferer: string;
+        streamProxyUrl: string;
+        templates: Array<{
+          id: string;
+          shortLabel: string;
+          name: string;
+          movieTemplate: string;
+          tvTemplate: string;
+          sandbox: boolean;
+          enabled: boolean;
+        }>;
+      }>('/stream/config');
+    },
+
     async getEmbedConfig() {
       return request<{
         success: boolean;

@@ -12,6 +12,7 @@ import {
   isSafeExternalUrl,
   buildHlsProxyUrl,
   getConfiguredEmbedTemplates,
+  getPublicStreamDomainConfig,
   buildEmbedServers,
   probeEmbedServerChain,
   resolveTmdbIdForStream,
@@ -90,8 +91,22 @@ streamRouter.get('/movie/:tmdbId', optionalAuth, async (req: AuthenticatedReques
 });
 
 /**
+ * GET /api/stream/config
+ * Public endpoint returning Admin-configured MovieBox domains, CDN referer,
+ * optional stream relay proxy URL, and fallback H.264 player templates.
+ */
+streamRouter.get('/config', async (_req: Request, res: Response, next) => {
+  try {
+    const cfg = await getPublicStreamDomainConfig();
+    res.json({ success: true, ...cfg });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * GET /api/stream/embed-config
- * Public endpoint returning Admin-configured Embed Base URL Templates (with 5-server defaults).
+ * Public endpoint returning Admin-configured Embed Base URL Templates.
  */
 streamRouter.get('/embed-config', async (_req: Request, res: Response, next) => {
   try {

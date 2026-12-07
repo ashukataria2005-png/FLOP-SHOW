@@ -31,24 +31,217 @@ export interface PlayerServerOption {
 }
 
 export const EMBED_TEMPLATES_STORAGE_KEY = 'flopshow_embed_server_templates';
+export const STREAM_DOMAIN_CONFIG_STORAGE_KEY = 'flopshow_stream_domain_config';
 export const AUDIO_BOOST_STORAGE_KEY = 'flopshow_audio_boost_level';
 
-export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [];
+export const DEFAULT_MOVIEBOX_WEB_DOMAINS = [
+  'https://h5.aoneroom.com',
+  'https://moviebox.pk',
+  'https://moviebox.id',
+  'https://movieboxapp.in',
+];
+
+export const DEFAULT_MOVIEBOX_MOBILE_DOMAINS = [
+  'https://api6.aoneroom.com',
+  'https://api5.aoneroom.com',
+  'https://api4.aoneroom.com',
+  'https://api4sg.aoneroom.com',
+  'https://api3.aoneroom.com',
+  'https://api6sg.aoneroom.com',
+  'https://api.inmoviebox.com',
+];
+
+export const DEFAULT_MOVIEBOX_STREAM_REFERER = 'https://123movienow.cc/';
+
+export interface StreamDomainConfig {
+  movieboxWebDomains: string[];
+  movieboxMobileDomains: string[];
+  movieboxStreamReferer: string;
+  streamProxyUrl: string;
+  templates: EmbedServerTemplate[];
+}
+
+export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
+  {
+    id: 'vidlink',
+    shortLabel: 'F1',
+    name: 'VidLink',
+    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
+    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'vidfast',
+    shortLabel: 'F2',
+    name: 'VidFast',
+    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}?autoPlay=true',
+    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}?autoPlay=true',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'autoembed',
+    shortLabel: 'F3',
+    name: 'AutoEmbed',
+    movieTemplate: 'https://autoembed.co/movie/tmdb/{tmdbId}',
+    tvTemplate: 'https://autoembed.co/tv/tmdb/{tmdbId}-{season}-{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+  {
+    id: 'vidsrc',
+    shortLabel: 'F4',
+    name: 'VidSrc',
+    movieTemplate: 'https://vidsrc.to/embed/movie/{tmdbId}',
+    tvTemplate: 'https://vidsrc.to/embed/tv/{tmdbId}/{season}/{episode}',
+    sandbox: true,
+    enabled: true,
+  },
+];
 
 export function inferServerSandboxDefault(_urlOrName: string): boolean {
   return true;
 }
 
+export function normalizeDomainListInput(raw: string | string[] | undefined | null, fallback: readonly string[]): string[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[\n,;]+/)
+    : [];
+  const cleaned = arr
+    .map(s => String(s || '').trim().replace(/\/+$/, ''))
+    .filter(s => /^https?:\/\//i.test(s));
+  return cleaned.length > 0 ? Array.from(new Set(cleaned)) : [...fallback];
+}
+
+export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return DEFAULT_EMBED_SERVER_TEMPLATES.map(t => ({ ...t }));
+  }
+  const normalized: EmbedServerTemplate[] = [];
+  for (let idx = 0; idx < rawList.length; idx++) {
+    const item = rawList[idx];
+    if (!item || typeof item !== 'object') continue;
+    const movieTemplate = String(item.movieTemplate || '').trim();
+    const tvTemplate = String(item.tvTemplate || movieTemplate).trim();
+    if (!movieTemplate && !tvTemplate) continue;
+    normalized.push({
+      id: String(item.id || `server-${idx + 1}`).trim(),
+      shortLabel: String(item.shortLabel || `F${idx + 1}`).trim(),
+      name: String(item.name || `Fallback ${idx + 1}`).trim(),
+      movieTemplate: movieTemplate || tvTemplate,
+      tvTemplate: tvTemplate || movieTemplate,
+      sandbox: item.sandbox !== false,
+      enabled: item.enabled !== false,
+    });
+  }
+  return normalized.length > 0
+    ? normalized
+    : DEFAULT_EMBED_SERVER_TEMPLATES.map(t => ({ ...t }));
+}
+
 export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
-  return [];
+  try {
+    const raw = localStorage.getItem(EMBED_TEMPLATES_STORAGE_KEY);
+    if (raw) {
+      return normalizeEmbedTemplates(JSON.parse(raw));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_EMBED_SERVER_TEMPLATES.map(t => ({ ...t }));
 }
 
-export function saveEmbedTemplates(_templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
-  return [];
+export function saveEmbedTemplates(templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
+  const normalized = normalizeEmbedTemplates(templates);
+  try {
+    localStorage.setItem(EMBED_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // ignore storage errors
+  }
+  return normalized;
 }
 
-export function normalizeEmbedTemplates(_rawList: any[]): EmbedServerTemplate[] {
-  return [];
+export function getSavedStreamDomainConfig(): StreamDomainConfig {
+  try {
+    const raw = localStorage.getItem(STREAM_DOMAIN_CONFIG_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        movieboxWebDomains: normalizeDomainListInput(parsed?.movieboxWebDomains, DEFAULT_MOVIEBOX_WEB_DOMAINS),
+        movieboxMobileDomains: normalizeDomainListInput(parsed?.movieboxMobileDomains, DEFAULT_MOVIEBOX_MOBILE_DOMAINS),
+        movieboxStreamReferer:
+          typeof parsed?.movieboxStreamReferer === 'string' && /^https?:\/\//i.test(parsed.movieboxStreamReferer.trim())
+            ? parsed.movieboxStreamReferer.trim()
+            : DEFAULT_MOVIEBOX_STREAM_REFERER,
+        streamProxyUrl:
+          typeof parsed?.streamProxyUrl === 'string' && /^https?:\/\//i.test(parsed.streamProxyUrl.trim())
+            ? parsed.streamProxyUrl.trim()
+            : '',
+        templates: normalizeEmbedTemplates(parsed?.templates || getSavedEmbedTemplates()),
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    movieboxWebDomains: [...DEFAULT_MOVIEBOX_WEB_DOMAINS],
+    movieboxMobileDomains: [...DEFAULT_MOVIEBOX_MOBILE_DOMAINS],
+    movieboxStreamReferer: DEFAULT_MOVIEBOX_STREAM_REFERER,
+    streamProxyUrl: '',
+    templates: getSavedEmbedTemplates(),
+  };
+}
+
+export function saveStreamDomainConfig(cfg: Partial<StreamDomainConfig>): StreamDomainConfig {
+  const current = getSavedStreamDomainConfig();
+  const next: StreamDomainConfig = {
+    movieboxWebDomains: normalizeDomainListInput(cfg.movieboxWebDomains ?? current.movieboxWebDomains, DEFAULT_MOVIEBOX_WEB_DOMAINS),
+    movieboxMobileDomains: normalizeDomainListInput(cfg.movieboxMobileDomains ?? current.movieboxMobileDomains, DEFAULT_MOVIEBOX_MOBILE_DOMAINS),
+    movieboxStreamReferer:
+      typeof cfg.movieboxStreamReferer === 'string' && /^https?:\/\//i.test(cfg.movieboxStreamReferer.trim())
+        ? cfg.movieboxStreamReferer.trim()
+        : current.movieboxStreamReferer,
+    streamProxyUrl:
+      typeof cfg.streamProxyUrl === 'string'
+        ? cfg.streamProxyUrl.trim()
+        : current.streamProxyUrl,
+    templates: normalizeEmbedTemplates(cfg.templates ?? current.templates),
+  };
+  try {
+    localStorage.setItem(STREAM_DOMAIN_CONFIG_STORAGE_KEY, JSON.stringify(next));
+    localStorage.setItem(EMBED_TEMPLATES_STORAGE_KEY, JSON.stringify(next.templates));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+/**
+ * Checks whether the current browser natively supports HEVC / H.265 playback in MP4 containers.
+ * Desktop Chrome/Firefox without hardware HEVC usually return '' (false), while Safari and
+ * HEVC-enabled mobile browsers return 'probably' / 'maybe'.
+ */
+export function canBrowserPlayHevc(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const v = document.createElement('video');
+    if (typeof v.canPlayType !== 'function') return false;
+    const checks = [
+      'video/mp4; codecs="hvc1.1.6.L93.B0"',
+      'video/mp4; codecs="hev1.1.6.L93.B0"',
+      'video/mp4; codecs="hvc1"',
+      'video/mp4; codecs="hev1"',
+    ];
+    return checks.some(mime => {
+      const res = v.canPlayType(mime);
+      return res === 'probably' || res === 'maybe';
+    });
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -164,6 +357,10 @@ export function isDirectMediaStreamUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(trimmed, 'https://flopshow.local');
     pathname = parsed.pathname || trimmed;
+    const proxiedInner = parsed.searchParams.get('url');
+    if (proxiedInner && /\.(mp4|webm|mkv|m3u8|mpd|mov|ogg|m4v)(\?|$)/i.test(proxiedInner)) {
+      return true;
+    }
   } catch {
     pathname = trimmed.split('?')[0].split('#')[0];
   }
@@ -428,6 +625,7 @@ export function isDirectPlayableStreamUrl(rawUrl?: string | null): boolean {
     lower.includes('.webm') ||
     lower.includes('.mkv') ||
     lower.includes('/api/proxy/hls') ||
+    lower.includes('url=http') ||
     lower.includes('/api/stream/') ||
     lower.includes('/api/streaming/')
   );

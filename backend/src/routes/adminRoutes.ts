@@ -19,6 +19,7 @@ import { getAdapter } from '../db/adapter.js';
 import { ingestionService } from '../services/ingestionService.js';
 import { metadataCron } from '../jobs/metadataCron.js';
 import { telegramService } from '../services/telegramService.js';
+import { invalidateMovieBoxDomainConfigCache } from '../services/movieBoxService.js';
 
 export const adminRouter = Router();
 
@@ -813,6 +814,7 @@ adminRouter.put('/settings', requireAnyPermission(['settings', 'payments', 'mone
       return;
     }
     await adminService.updateSettings(settings);
+    invalidateMovieBoxDomainConfigCache();
     const updated = await adminService.getSettings();
     res.json({ success: true, message: 'Settings saved successfully.', settings: updated });
   } catch (err) {

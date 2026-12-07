@@ -2,16 +2,14 @@ import {
   buildBrowserSignedHeaders,
   generateBrowserClientInfo,
 } from './movieBoxCrypto';
+import {
+  DEFAULT_MOVIEBOX_MOBILE_DOMAINS,
+  DEFAULT_MOVIEBOX_STREAM_REFERER,
+  DEFAULT_MOVIEBOX_WEB_DOMAINS,
+} from './mediaUrl';
 
-const HOST_POOL = [
-  'https://api6.aoneroom.com',
-  'https://api5.aoneroom.com',
-  'https://api4.aoneroom.com',
-  'https://api4sg.aoneroom.com',
-  'https://api3.aoneroom.com',
-  'https://api6sg.aoneroom.com',
-  'https://api.inmoviebox.com',
-] as const;
+const DEFAULT_HOST_POOL = DEFAULT_MOVIEBOX_MOBILE_DOMAINS;
+const DEFAULT_WEB_POOL = DEFAULT_MOVIEBOX_WEB_DOMAINS;
 
 const RETRY_STATUS_CODES = new Set([403, 406, 407, 429, 500, 502, 503, 504]);
 const DEPRECATION_NOTICE_MARKERS = [
@@ -30,6 +28,14 @@ export interface BrowserMovieBoxCandidate {
   sizeBytes?: number;
 }
 
+export interface BrowserMovieBoxSubtitle {
+  id: string;
+  label: string;
+  language: string;
+  url: string;
+  format: 'vtt' | 'srt';
+}
+
 export interface BrowserMovieBoxResult {
   subjectId: string;
   matchedTitle: string;
@@ -37,6 +43,37 @@ export interface BrowserMovieBoxResult {
   format: 'mp4' | 'hls';
   quality: string;
   alternatives: BrowserMovieBoxCandidate[];
+  subtitles?: BrowserMovieBoxSubtitle[];
+}
+
+export function invalidateBrowserMovieBoxCache(): void {
+  browserResolveCache.clear();
+}
+
+function buildWorkerOrDirectUrl(
+  rawUrl: string,
+  proxyBaseUrl: string,
+  referer: string,
+  convertVtt = false
+): string {
+  const cleanProxy = (proxyBaseUrl || '').trim();
+  if (!cleanProxy) return rawUrl;
+  const encodedUrl = encodeURIComponent(rawUrl);
+  const encodedRef = encodeURIComponent(referer || DEFAULT_MOVIEBOX_STREAM_REFERER);
+  if (cleanProxy.includes('{url}')) {
+    return (
+      cleanProxy
+        .replace(/\{url\}/gi, encodedUrl)
+        .replace(/\{referer\}/gi, encodedRef) + (convertVtt ? '&convert=vtt' : '')
+    );
+  }
+  const base = cleanProxy.replace(/\/+$/, '');
+  const sep = base.includes('?') ? '&' : '?';
+  const params = new URLSearchParams();
+  params.set('url', rawUrl);
+  if (referer) params.set('referer', referer);
+  if (convertVtt) params.set('convert', 'vtt');
+  return `${base}${sep}${params.toString()}`;
 }
 
 function cleanMovieboxTitle(raw: string): string {
@@ -134,12 +171,14 @@ class BrowserMovieBoxClient {
     method: 'GET' | 'POST',
     pathAndQuery: string,
     body: string | undefined,
-    authToken: string | null
+    authToken: string | null,
+    hostPool: readonly string[] = DEFAULT_HOST_POOL
   ): Promise<any> {
-    const startIdx = this.activeBaseIdx;
-    for (let i = 0; i < HOST_POOL.length; i++) {
-      const idx = (startIdx + i) % HOST_POOL.length;
-      const fullUrl = `${HOST_POOL[idx]}${pathAndQuery}`;
+    const activePool = hostPool.length > 0 ? hostPool : DEFAULT_HOST_POOL;
+    const startIdx = this.activeBaseIdx % activePool.length;
+    for (let i = 0; i < activePool.length; i++) {
+      const idx = (startIdx + i) % activePool.length;
+      const fullUrl = `${activePool[idx]}${pathAndQuery}`;
       const headers = buildBrowserSignedHeaders(method, fullUrl, body, authToken, this.clientInfo);
 
       const controller = new AbortController();
@@ -153,8 +192,8 @@ class BrowserMovieBoxClient {
         });
 
         if (RETRY_STATUS_CODES.has(resp.status)) {
-          this.activeBaseIdx = (idx + 1) % HOST_POOL.length;
-          if (i === HOST_POOL.length - 1) {
+          this.activeBaseIdx = (idx + 1) % activePool.length;
+          if (i === activePool.length - 1) {
             const err: any = new Error(`MovieBox HTTP ${resp.status}`);
             err.statusCode = resp.status;
             throw err;
@@ -178,8 +217,8 @@ class BrowserMovieBoxClient {
         return json && typeof json === 'object' && 'data' in json ? json.data : json;
       } catch (err: any) {
         if (err?.statusCode === 401) throw err;
-        this.activeBaseIdx = (idx + 1) % HOST_POOL.length;
-        if (i === HOST_POOL.length - 1) throw err;
+        this.activeBaseIdx = (idx + 1) % activePool.length;
+        if (i === activePool.length - 1) throw err;
       } finally {
         clearTimeout(timer);
       }
@@ -187,7 +226,7 @@ class BrowserMovieBoxClient {
     throw new Error('MovieBox browser hosts exhausted');
   }
 
-  private async ensureSession(): Promise<string> {
+  private async ensureSession(hostPool: readonly string[] = DEFAULT_HOST_POOL): Promise<string> {
     if (this.isSessionValid()) {
       return this.session!.token;
     }
@@ -200,7 +239,8 @@ class BrowserMovieBoxClient {
           'POST',
           '/wefeed-mobile-bff/user-api/visitor-login',
           '{}',
-          null
+          null,
+          hostPool
         );
         const token = typeof data?.token === 'string' ? data.token.trim() : '';
         if (!token) throw new Error('MovieBox missing visitor token');
@@ -217,50 +257,67 @@ class BrowserMovieBoxClient {
     return this.initPromise;
   }
 
-  private async request(method: 'GET' | 'POST', pathAndQuery: string, body?: any): Promise<any> {
+  private async request(
+    method: 'GET' | 'POST',
+    pathAndQuery: string,
+    body?: any,
+    hostPool: readonly string[] = DEFAULT_HOST_POOL
+  ): Promise<any> {
     const bodyStr = body !== undefined ? JSON.stringify(body) : undefined;
-    const token = await this.ensureSession();
+    const token = await this.ensureSession(hostPool);
     try {
-      return await this.requestHosts(method, pathAndQuery, bodyStr, token);
+      return await this.requestHosts(method, pathAndQuery, bodyStr, token, hostPool);
     } catch (err: any) {
       if (err?.statusCode === 401 || err?.statusCode === 403 || String(err?.message || '').includes('exhausted')) {
         this.invalidateSession();
-        const fresh = await this.ensureSession();
-        return this.requestHosts(method, pathAndQuery, bodyStr, fresh);
+        const fresh = await this.ensureSession(hostPool);
+        return this.requestHosts(method, pathAndQuery, bodyStr, fresh, hostPool);
       }
       throw err;
     }
   }
 
-  public search(query: string): Promise<any> {
-    return this.request('POST', '/wefeed-mobile-bff/subject-api/search/v2', {
-      keyword: query,
-      page: 1,
-      perPage: 15,
-      subjectType: 0,
-    });
-  }
-
-  public getSubjectDetails(subjectId: string): Promise<any> {
-    return this.request('GET', `/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(subjectId)}`);
-  }
-
-  public getResourcesV2(subjectId: string, se: number, ep: number): Promise<any> {
+  public search(query: string, hostPool?: readonly string[]): Promise<any> {
     return this.request(
-      'GET',
-      `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(subjectId)}&page=1&perPage=20&all=0&startPosition=1&endPosition=1&pagerMode=2&resolution=0&se=${se}&epFrom=${ep}&epTo=${ep}&isVip=true`
+      'POST',
+      '/wefeed-mobile-bff/subject-api/search/v2',
+      {
+        keyword: query,
+        page: 1,
+        perPage: 15,
+        subjectType: 0,
+      },
+      hostPool
     );
   }
 
-  public getResourcesV1(subjectId: string, se: number, ep: number, page = 1): Promise<any> {
+  public getSubjectDetails(subjectId: string, hostPool?: readonly string[]): Promise<any> {
+    return this.request(
+      'GET',
+      `/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(subjectId)}`,
+      undefined,
+      hostPool
+    );
+  }
+
+  public getResourcesV2(subjectId: string, se: number, ep: number, hostPool?: readonly string[]): Promise<any> {
+    return this.request(
+      'GET',
+      `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(subjectId)}&page=1&perPage=20&all=0&startPosition=1&endPosition=1&pagerMode=2&resolution=0&se=${se}&epFrom=${ep}&epTo=${ep}&isVip=true`,
+      undefined,
+      hostPool
+    );
+  }
+
+  public getResourcesV1(subjectId: string, se: number, ep: number, page = 1, hostPool?: readonly string[]): Promise<any> {
     const path =
       se === 0 && ep === 0
         ? `/wefeed-mobile-bff/subject-api/resource?subjectId=${encodeURIComponent(subjectId)}&page=${page}&perPage=20`
         : `/wefeed-mobile-bff/subject-api/resource?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&page=${page}&perPage=20`;
-    return this.request('GET', path);
+    return this.request('GET', path, undefined, hostPool);
   }
 
-  public getResourcePosition(subjectId: string, resourceId: string, failedUrl: string): Promise<any> {
+  public getResourcePosition(subjectId: string, resourceId: string, failedUrl: string, hostPool?: readonly string[]): Promise<any> {
     const params = new URLSearchParams({
       subjectId,
       resourceId,
@@ -269,7 +326,7 @@ class BrowserMovieBoxClient {
       resourceNum: '0',
       isVip: 'true',
     });
-    return this.request('GET', `/wefeed-mobile-bff/subject-api/resource-position/v2?${params.toString()}`);
+    return this.request('GET', `/wefeed-mobile-bff/subject-api/resource-position/v2?${params.toString()}`, undefined, hostPool);
   }
 }
 
@@ -333,10 +390,113 @@ function resolutionScore(res: number): number {
   return 0;
 }
 
+async function resolveFromH5WebHost(
+  subjectId: string,
+  se: number,
+  ep: number,
+  webHosts: readonly string[],
+  streamReferer: string,
+  proxyBaseUrl: string
+): Promise<{ candidates: BrowserMovieBoxCandidate[]; subtitles: BrowserMovieBoxSubtitle[] }> {
+  const candidates: BrowserMovieBoxCandidate[] = [];
+  const subtitles: BrowserMovieBoxSubtitle[] = [];
+  const cleanProxy = proxyBaseUrl.trim();
+  if (!cleanProxy) {
+    return { candidates, subtitles };
+  }
+
+  const pool = webHosts.length > 0 ? webHosts : DEFAULT_WEB_POOL;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+
+  for (const host of pool) {
+    const cleanHost = host.replace(/\/+$/, '');
+    try {
+      const detRes = await fetch(
+        `${cleanHost}/wefeed-h5-bff/web/subject/detail?subjectId=${encodeURIComponent(subjectId)}`,
+        {
+          headers: { Accept: 'application/json', 'X-Client-Info': JSON.stringify({ timezone: tz }) },
+          signal: AbortSignal.timeout(3000),
+        }
+      );
+      if (!detRes.ok) continue;
+      const detJson: any = await detRes.json();
+      const detailPath = String(detJson?.data?.subject?.detailPath || '').trim();
+      if (!detailPath) continue;
+
+      const rawPlayUrl = `${cleanHost}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}`;
+      const playPageRef = `${cleanHost}/movies/${detailPath}`;
+      const playRes = await fetch(buildWorkerOrDirectUrl(rawPlayUrl, cleanProxy, playPageRef, false), {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!playRes.ok) continue;
+      const playJson: any = await playRes.json();
+      const hlsList: any[] = Array.isArray(playJson?.data?.hls) ? playJson.data.hls : [];
+      const streamList: any[] = Array.isArray(playJson?.data?.streams) ? playJson.data.streams : [];
+
+      for (const s of [...hlsList, ...streamList]) {
+        const rawUrl = String(s?.url || '').trim();
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || isDeprecationNoticeUrl(rawUrl)) continue;
+        const finalUrl = buildWorkerOrDirectUrl(rawUrl, cleanProxy, streamReferer, false);
+        const resNum = parseResolutionNumber(s?.resolutions || s?.resolution) || 1080;
+        const fmt: 'mp4' | 'hls' =
+          String(s?.format || '').toUpperCase() === 'HLS' || rawUrl.toLowerCase().includes('.m3u8')
+            ? 'hls'
+            : 'mp4';
+        candidates.push({
+          url: finalUrl,
+          format: fmt,
+          quality: `${resNum}p`,
+          resolution: resNum,
+          isHevcHint: looksHevcHint(rawUrl, s?.codecName),
+          sizeBytes: Number(s?.size) || undefined,
+        });
+      }
+
+      if (candidates.length > 0) {
+        const firstId = (hlsList[0]?.id || streamList[0]?.id) ? String(hlsList[0]?.id || streamList[0]?.id) : '';
+        const capFmt = hlsList.length > 0 ? 'HLS' : 'MP4';
+        if (firstId) {
+          try {
+            const rawCapUrl = `${cleanHost}/wefeed-h5-bff/web/subject/caption?format=${capFmt}&id=${encodeURIComponent(firstId)}&subjectId=${encodeURIComponent(subjectId)}`;
+            const capRes = await fetch(
+              buildWorkerOrDirectUrl(rawCapUrl, cleanProxy, playPageRef, false),
+              { signal: AbortSignal.timeout(3000) }
+            );
+            if (capRes.ok) {
+              const capJson: any = await capRes.json();
+              const caps: any[] = Array.isArray(capJson?.data?.captions) ? capJson.data.captions : [];
+              for (const c of caps) {
+                const subUrl = String(c?.url || '').trim();
+                if (!subUrl || !/^https?:\/\//i.test(subUrl)) continue;
+                subtitles.push({
+                  id: String(c?.id || `mb-sub-${subtitles.length}`),
+                  label: String(c?.lanName || c?.lan || 'English'),
+                  language: String(c?.lan || 'en').slice(0, 2).toLowerCase(),
+                  url: buildWorkerOrDirectUrl(subUrl, cleanProxy, streamReferer, subUrl.toLowerCase().includes('.srt')),
+                  format: 'vtt',
+                });
+              }
+            }
+          } catch {
+            // Optional captions
+          }
+        }
+      }
+
+      // Host responded cleanly with valid JSON; stop iterating blocked mirrors
+      break;
+    } catch {
+      // Try next configured H5 host
+    }
+  }
+
+  return { candidates, subtitles };
+}
+
 /**
  * Browser-side MovieBox live stream resolver.
- * Uses direct CORS calls from the user's residential IP and picks browser-playable CDN URLs
- * (resourceDetectors / resource/v2 / resource-position/v2) that require no custom Referer/UA headers.
+ * Uses Admin-configured Web (H5) & Mobile API hosts plus optional Stream Proxy URL
+ * to return browser-playable H.264/HLS streams first and avoid unplayable HEVC errors.
  */
 export async function resolveMovieBoxInBrowser(params: {
   title: string;
@@ -344,13 +504,24 @@ export async function resolveMovieBoxInBrowser(params: {
   mediaType: 'movie' | 'tv';
   season?: number;
   episode?: number;
+  webHosts?: string[];
+  mobileHosts?: string[];
+  streamReferer?: string;
+  proxyBaseUrl?: string;
+  allowHevc?: boolean;
 }): Promise<BrowserMovieBoxResult | null> {
   const rawTitle = (params.title || '').trim();
   if (!rawTitle || /^TMDB\s+\d+$/i.test(rawTitle)) return null;
 
+  const mobileHosts = params.mobileHosts && params.mobileHosts.length > 0 ? params.mobileHosts : DEFAULT_HOST_POOL;
+  const webHosts = params.webHosts && params.webHosts.length > 0 ? params.webHosts : DEFAULT_WEB_POOL;
+  const streamReferer = (params.streamReferer || DEFAULT_MOVIEBOX_STREAM_REFERER).trim();
+  const proxyBaseUrl = (params.proxyBaseUrl || '').trim();
+  const allowHevc = params.allowHevc !== false;
+
   const se = params.mediaType === 'tv' ? Math.max(1, Number(params.season) || 1) : 0;
   const ep = params.mediaType === 'tv' ? Math.max(1, Number(params.episode) || 1) : 0;
-  const cacheKey = `${params.mediaType}:${normalizeForMatch(rawTitle)}:${params.releaseYear || 0}:${se}:${ep}`;
+  const cacheKey = `${params.mediaType}:${normalizeForMatch(rawTitle)}:${params.releaseYear || 0}:${se}:${ep}:${proxyBaseUrl}:${allowHevc}`;
   const cached = browserResolveCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.result;
@@ -364,7 +535,7 @@ export async function resolveMovieBoxInBrowser(params: {
   const scored = new Map<string, { subject: any; score: number }>();
   for (const q of queries) {
     try {
-      const payload = await browserClient.search(q);
+      const payload = await browserClient.search(q, mobileHosts);
       for (const s of extractSearchSubjects(payload)) {
         const sid = s?.subjectId !== undefined ? String(s.subjectId) : s?.id !== undefined ? String(s.id) : '';
         if (!sid) continue;
@@ -387,10 +558,19 @@ export async function resolveMovieBoxInBrowser(params: {
 
   for (const cand of topSubjects) {
     const { subjectId, subject } = cand;
-    const [detRes, resV2] = await Promise.allSettled([
-      browserClient.getSubjectDetails(subjectId),
-      browserClient.getResourcesV2(subjectId, se, ep),
+    const [h5Res, detRes, resV2] = await Promise.allSettled([
+      resolveFromH5WebHost(subjectId, se, ep, webHosts, streamReferer, proxyBaseUrl),
+      browserClient.getSubjectDetails(subjectId, mobileHosts),
+      browserClient.getResourcesV2(subjectId, se, ep, mobileHosts),
     ]);
+
+    const candidates: BrowserMovieBoxCandidate[] = [];
+    const subtitles: BrowserMovieBoxSubtitle[] = [];
+
+    if (h5Res.status === 'fulfilled') {
+      candidates.push(...h5Res.value.candidates);
+      subtitles.push(...h5Res.value.subtitles);
+    }
 
     const items: any[] = [];
     if (detRes.status === 'fulfilled') {
@@ -417,10 +597,10 @@ export async function resolveMovieBoxInBrowser(params: {
       if (Array.isArray(list)) items.push(...list);
     }
 
-    if (items.length === 0) {
+    if (items.length === 0 && candidates.length === 0) {
       try {
         const page = ep > 0 ? Math.floor((ep - 1) / 20) + 1 : 1;
-        const v1 = await browserClient.getResourcesV1(subjectId, se, ep, page);
+        const v1 = await browserClient.getResourcesV1(subjectId, se, ep, page, mobileHosts);
         const list = v1?.list || v1?.data?.list || [];
         if (Array.isArray(list)) items.push(...list);
       } catch {
@@ -428,7 +608,6 @@ export async function resolveMovieBoxInBrowser(params: {
       }
     }
 
-    const candidates: BrowserMovieBoxCandidate[] = [];
     for (const item of items) {
       const iSe = Number(item?.se ?? 0) || 0;
       const iEp = Number(item?.ep ?? 0) || 0;
@@ -441,7 +620,7 @@ export async function resolveMovieBoxInBrowser(params: {
 
       if (link && isDeprecationNoticeUrl(link) && resId) {
         try {
-          const pos = await browserClient.getResourcePosition(subjectId, resId, link);
+          const pos = await browserClient.getResourcePosition(subjectId, resId, link, mobileHosts);
           const posList = pos?.list || pos?.data?.list || [];
           const hit = Array.isArray(posList)
             ? posList.find((p: any) => String(p?.resourceId || p?.id) === resId && Number(p?.se ?? 0) === se && Number(p?.ep ?? 0) === ep)
@@ -460,13 +639,16 @@ export async function resolveMovieBoxInBrowser(params: {
       if (!link || !/^https?:\/\//i.test(link) || isDeprecationNoticeUrl(link)) continue;
       if (link.toLowerCase().includes('.mpd')) continue;
 
+      const isHevc = looksHevcHint(link, codec);
+      if (isHevc && !allowHevc) continue;
+
       const fmt: 'mp4' | 'hls' = link.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
       candidates.push({
         url: link,
         format: fmt,
         quality: `${resNum}p`,
         resolution: resNum,
-        isHevcHint: looksHevcHint(link, codec),
+        isHevcHint: isHevc,
         sizeBytes: Number(item?.size) || undefined,
       });
     }
@@ -492,6 +674,7 @@ export async function resolveMovieBoxInBrowser(params: {
         format: sorted[0].format,
         quality: sorted[0].quality,
         alternatives: sorted,
+        subtitles: subtitles.length > 0 ? subtitles : undefined,
       };
       browserResolveCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60 * 1000, result });
       return result;

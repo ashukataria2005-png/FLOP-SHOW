@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
-import { useApp } from '../../context/AppContext';
+import { useApp, invalidateStreamDomainConfigCache } from '../../context/AppContext';
 import { AppThemeSelector } from '../../components/admin/AppThemeSelector';
 import {
   Sliders,
@@ -19,6 +19,8 @@ import {
   Twitter,
   Linkedin,
   Server,
+  Globe,
+  Copy,
   Plus,
   Trash2,
   ArrowUp,
@@ -31,8 +33,13 @@ import { getSavedSocials, saveSocials, SocialLinks } from '../../utils/socials';
 import {
   EmbedServerTemplate,
   DEFAULT_EMBED_SERVER_TEMPLATES,
+  DEFAULT_MOVIEBOX_WEB_DOMAINS,
+  DEFAULT_MOVIEBOX_MOBILE_DOMAINS,
+  DEFAULT_MOVIEBOX_STREAM_REFERER,
   getSavedEmbedTemplates,
   saveEmbedTemplates,
+  saveStreamDomainConfig,
+  normalizeDomainListInput,
   normalizeEmbedTemplates,
   interpolateEmbedTemplate
 } from '../../utils/mediaUrl';
@@ -64,6 +71,16 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
   const [probeResults, setProbeResults] = useState<Record<string, { healthy: boolean; status: number; latencyMs: number; reason?: string }>>({});
   const [savingEmbeds, setSavingEmbeds] = useState(false);
 
+  // Dynamic MovieBox & Stream Proxy Domain State
+  const [movieboxWebDomainsText, setMovieboxWebDomainsText] = useState<string>(DEFAULT_MOVIEBOX_WEB_DOMAINS.join('\n'));
+  const [movieboxMobileDomainsText, setMovieboxMobileDomainsText] = useState<string>(DEFAULT_MOVIEBOX_MOBILE_DOMAINS.join('\n'));
+  const [movieboxStreamReferer, setMovieboxStreamReferer] = useState<string>(DEFAULT_MOVIEBOX_STREAM_REFERER);
+  const [streamProxyUrl, setStreamProxyUrl] = useState<string>('');
+  const [savingDomains, setSavingDomains] = useState(false);
+  const [testingDomains, setTestingDomains] = useState(false);
+  const [domainTestResults, setDomainTestResults] = useState<Record<string, { ok: boolean; label: string }>>({});
+  const [showWorkerSnippet, setShowWorkerSnippet] = useState(false);
+
   const fetchSettings = async () => {
     try {
       setLoading(true);
@@ -80,15 +97,32 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         if (res.settings.app_theme && (res.settings.app_theme === 'netflix-red' || res.settings.app_theme === 'flopshow-gold')) {
           setTheme(res.settings.app_theme as any);
         }
+        const loadedWeb = normalizeDomainListInput(res.settings.moviebox_web_domains, DEFAULT_MOVIEBOX_WEB_DOMAINS);
+        const loadedMob = normalizeDomainListInput(res.settings.moviebox_mobile_domains, DEFAULT_MOVIEBOX_MOBILE_DOMAINS);
+        const loadedRef = res.settings.moviebox_stream_referer || DEFAULT_MOVIEBOX_STREAM_REFERER;
+        const loadedProxy = res.settings.stream_proxy_url || '';
+        setMovieboxWebDomainsText(loadedWeb.join('\n'));
+        setMovieboxMobileDomainsText(loadedMob.join('\n'));
+        setMovieboxStreamReferer(loadedRef);
+        setStreamProxyUrl(loadedProxy);
+
+        let loadedTemplates = embedTemplates;
         if (res.settings.embed_server_templates) {
           try {
             const parsed = JSON.parse(res.settings.embed_server_templates);
-            const normalized = saveEmbedTemplates(normalizeEmbedTemplates(parsed));
-            setEmbedTemplates(normalized);
+            loadedTemplates = saveEmbedTemplates(normalizeEmbedTemplates(parsed));
+            setEmbedTemplates(loadedTemplates);
           } catch {
             // Keep existing templates
           }
         }
+        saveStreamDomainConfig({
+          movieboxWebDomains: loadedWeb,
+          movieboxMobileDomains: loadedMob,
+          movieboxStreamReferer: loadedRef,
+          streamProxyUrl: loadedProxy,
+          templates: loadedTemplates,
+        });
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to load application settings.', 'error');
@@ -125,10 +159,10 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
       ...prev,
       {
         id: `server-${Date.now()}`,
-        shortLabel: `S${idx}`,
-        name: `Server ${idx}`,
-        movieTemplate: 'https://vidsrc.mov/embed/movie/{tmdbId}',
-        tvTemplate: 'https://vidsrc.mov/embed/tv/{tmdbId}/{season}/{episode}',
+        shortLabel: `F${idx}`,
+        name: `Fallback ${idx}`,
+        movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
+        tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
         sandbox: true,
         enabled: true,
       }
@@ -178,17 +212,89 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
     }
   };
 
+  const buildDomainSettingsPayload = () => {
+    const webList = normalizeDomainListInput(movieboxWebDomainsText, DEFAULT_MOVIEBOX_WEB_DOMAINS);
+    const mobileList = normalizeDomainListInput(movieboxMobileDomainsText, DEFAULT_MOVIEBOX_MOBILE_DOMAINS);
+    const cleanRef = /^https?:\/\//i.test(movieboxStreamReferer.trim())
+      ? movieboxStreamReferer.trim()
+      : DEFAULT_MOVIEBOX_STREAM_REFERER;
+    const cleanProxy = streamProxyUrl.trim();
+    return {
+      webList,
+      mobileList,
+      cleanRef,
+      cleanProxy,
+    };
+  };
+
+  const handleSaveMovieBoxDomainsOnly = async () => {
+    const { webList, mobileList, cleanRef, cleanProxy } = buildDomainSettingsPayload();
+    setMovieboxWebDomainsText(webList.join('\n'));
+    setMovieboxMobileDomainsText(mobileList.join('\n'));
+    setMovieboxStreamReferer(cleanRef);
+    setStreamProxyUrl(cleanProxy);
+    saveStreamDomainConfig({
+      movieboxWebDomains: webList,
+      movieboxMobileDomains: mobileList,
+      movieboxStreamReferer: cleanRef,
+      streamProxyUrl: cleanProxy,
+      templates: embedTemplates,
+    });
+    invalidateStreamDomainConfigCache();
+    try {
+      setSavingDomains(true);
+      await api.admin.updateSettings({
+        moviebox_web_domains: webList.join('\n'),
+        moviebox_mobile_domains: mobileList.join('\n'),
+        moviebox_stream_referer: cleanRef,
+        stream_proxy_url: cleanProxy,
+      });
+      showToast('MovieBox & Streaming domains saved & synced live!', 'success');
+    } catch (err: any) {
+      showToast(err?.message ? `Saved locally; DB sync failed: ${err.message}` : 'Saved locally!', 'info');
+    } finally {
+      setSavingDomains(false);
+    }
+  };
+
+  const handleTestMovieBoxDomains = async () => {
+    const { webList, mobileList } = buildDomainSettingsPayload();
+    const targets = [
+      ...webList.map(u => ({ url: u, path: '/wefeed-h5-bff/web/subject/detail?subjectId=6391474290696802080' })),
+      ...mobileList.slice(0, 4).map(u => ({ url: u, path: '/' })),
+    ];
+    setTestingDomains(true);
+    const nextResults: Record<string, { ok: boolean; label: string }> = {};
+    await Promise.all(
+      targets.map(async t => {
+        const started = Date.now();
+        try {
+          const r = await fetch(`${t.url}${t.path}`, { signal: AbortSignal.timeout(4500) });
+          const ms = Date.now() - started;
+          nextResults[t.url] = { ok: r.status < 500 && r.status !== 403, label: `HTTP ${r.status} (${ms}ms)` };
+        } catch (err: any) {
+          nextResults[t.url] = { ok: false, label: err?.name === 'TimeoutError' ? 'Timeout' : 'Blocked/Err' };
+        }
+      })
+    );
+    setDomainTestResults(nextResults);
+    setTestingDomains(false);
+  };
+
   const handleSaveEmbedServersOnly = async () => {
     try {
       setSavingEmbeds(true);
       const normalized = saveEmbedTemplates(embedTemplates);
       setEmbedTemplates(normalized);
+      saveStreamDomainConfig({ templates: normalized });
+      invalidateStreamDomainConfigCache();
       await api.admin.updateSettings({
         embed_server_templates: JSON.stringify(normalized)
       });
-      showToast('Embed Base URLs & Auto-Fallback order saved!', 'success');
+      showToast('Fallback Player domains & order saved live!', 'success');
     } catch (err: any) {
       saveEmbedTemplates(embedTemplates);
+      invalidateStreamDomainConfigCache();
       showToast(err?.message ? `Saved locally; DB sync failed: ${err.message}` : 'Saved locally!', 'info');
     } finally {
       setSavingEmbeds(false);
@@ -202,6 +308,15 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
       saveSocials(socials);
       const normalizedEmbeds = saveEmbedTemplates(embedTemplates);
       setEmbedTemplates(normalizedEmbeds);
+      const { webList, mobileList, cleanRef, cleanProxy } = buildDomainSettingsPayload();
+      saveStreamDomainConfig({
+        movieboxWebDomains: webList,
+        movieboxMobileDomains: mobileList,
+        movieboxStreamReferer: cleanRef,
+        streamProxyUrl: cleanProxy,
+        templates: normalizedEmbeds,
+      });
+      invalidateStreamDomainConfigCache();
       await api.admin.updateSettings({
         platform_name: platformName.trim(),
         platform_tagline: platformTagline.trim(),
@@ -212,9 +327,13 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         allow_guest_browsing: String(allowGuestBrowsing),
         plans_enabled: String(plansEnabled),
         app_theme: theme,
+        moviebox_web_domains: webList.join('\n'),
+        moviebox_mobile_domains: mobileList.join('\n'),
+        moviebox_stream_referer: cleanRef,
+        stream_proxy_url: cleanProxy,
         embed_server_templates: JSON.stringify(normalizedEmbeds)
       });
-      showToast('Application, Embed Servers & Community settings saved successfully!', 'success');
+      showToast('All Platform, MovieBox Domains & Fallback settings saved!', 'success');
     } catch (err: any) {
       showToast(err.message || 'Failed to save settings.', 'error');
     } finally {
@@ -504,7 +623,298 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           </div>
         </div>
 
-        {/* Section 3B: Embed Base URLs & Auto-Fallback Servers */}
+        {/* Section 3A: MovieBox Live Domains & Proxy Control (Dynamic) */}
+        <div
+          id="moviebox-domains-section"
+          style={{
+            backgroundColor: 'var(--bg-surface, #12121A)',
+            borderRadius: '16px',
+            border: '1px solid rgba(245, 197, 24, 0.22)',
+            padding: '24px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '10px' }}>
+            <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Globe size={20} style={{ color: 'var(--brand-gold, #F5C518)' }} />
+              <span>MovieBox &amp; Stream Domains (Dynamic Control)</span>
+            </h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleTestMovieBoxDomains}
+                disabled={testingDomains}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  color: '#FFFFFF',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                {testingDomains ? <Loader2 size={13} className="animate-spin" /> : <Activity size={13} />}
+                <span>Test Domains</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMovieboxWebDomainsText(DEFAULT_MOVIEBOX_WEB_DOMAINS.join('\n'));
+                  setMovieboxMobileDomainsText(DEFAULT_MOVIEBOX_MOBILE_DOMAINS.join('\n'));
+                  setMovieboxStreamReferer(DEFAULT_MOVIEBOX_STREAM_REFERER);
+                  setDomainTestResults({});
+                  showToast('Reset MovieBox domain pools to defaults.', 'info');
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#D1D5DB',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset Defaults</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveMovieBoxDomainsOnly}
+                disabled={savingDomains}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(245, 197, 24, 0.16)',
+                  border: '1px solid rgba(245, 197, 24, 0.45)',
+                  color: 'var(--brand-gold, #F5C518)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                {savingDomains ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                <span>Save Domains</span>
+              </button>
+            </div>
+          </div>
+
+          <p style={{ fontSize: '13px', color: '#9CA3AF', marginBottom: '16px', lineHeight: 1.5 }}>
+            If MovieBox changes its website, API, or Referer domains in the future, update them here and click <strong style={{ color: '#FBBF24' }}>Save Domains</strong>. Both the backend and browser stream resolvers apply changes immediately without any code deploy.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', marginBottom: '14px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px', textTransform: 'uppercase' }}>
+                MovieBox Web (H5) Domains (One per line — H.264 1080p)
+              </label>
+              <textarea
+                rows={4}
+                value={movieboxWebDomainsText}
+                onChange={e => setMovieboxWebDomainsText(e.target.value)}
+                placeholder="https://h5.aoneroom.com"
+                className="selectable-text"
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#E5E7EB',
+                  fontSize: '12.5px',
+                  fontFamily: 'monospace',
+                  boxSizing: 'border-box',
+                  resize: 'vertical'
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px', textTransform: 'uppercase' }}>
+                MovieBox Mobile API Domains (One per line)
+              </label>
+              <textarea
+                rows={4}
+                value={movieboxMobileDomainsText}
+                onChange={e => setMovieboxMobileDomainsText(e.target.value)}
+                placeholder="https://api6.aoneroom.com"
+                className="selectable-text"
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#E5E7EB',
+                  fontSize: '12.5px',
+                  fontFamily: 'monospace',
+                  boxSizing: 'border-box',
+                  resize: 'vertical'
+                }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px', textTransform: 'uppercase' }}>
+                Stream CDN Referer Domain (For H.264 bcdnxw streams)
+              </label>
+              <input
+                type="text"
+                value={movieboxStreamReferer}
+                onChange={e => setMovieboxStreamReferer(e.target.value)}
+                placeholder="https://123movienow.cc/"
+                className="selectable-text"
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#FFFFFF',
+                  fontSize: '12.5px',
+                  fontFamily: 'monospace',
+                  boxSizing: 'border-box'
+                }}
+              />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                {['https://123movienow.cc/', 'https://moviebox.pk/', 'https://moviebox.ac/', 'https://movieboxapp.in/'].map(preset => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setMovieboxStreamReferer(preset)}
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontSize: '10.5px',
+                      backgroundColor: movieboxStreamReferer === preset ? 'rgba(245, 197, 24, 0.2)' : 'rgba(255,255,255,0.06)',
+                      border: movieboxStreamReferer === preset ? '1px solid rgba(245, 197, 24, 0.45)' : '1px solid rgba(255,255,255,0.1)',
+                      color: movieboxStreamReferer === preset ? '#FBBF24' : '#9CA3AF',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {preset.replace(/^https?:\/\/|\/$/g, '')}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <label style={{ fontSize: '11.5px', fontWeight: 700, color: '#D1D5DB', textTransform: 'uppercase' }}>
+                  H.264 Stream Relay Proxy URL (Optional Cloudflare Worker)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowWorkerSnippet(v => !v)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#60A5FA',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textDecoration: 'underline'
+                  }}
+                >
+                  {showWorkerSnippet ? 'Hide Setup' : 'Get Free Worker'}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={streamProxyUrl}
+                onChange={e => setStreamProxyUrl(e.target.value)}
+                placeholder="https://your-worker.workers.dev/?url={url}&referer={referer}"
+                className="selectable-text"
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#FFFFFF',
+                  fontSize: '12.5px',
+                  fontFamily: 'monospace',
+                  boxSizing: 'border-box'
+                }}
+              />
+              <span style={{ display: 'block', marginTop: '5px', fontSize: '11px', color: '#9CA3AF' }}>
+                Add your Cloudflare Worker URL here to stream MovieBox 1080p H.264 MP4 directly inside the native player on all desktop &amp; mobile browsers.
+              </span>
+            </div>
+          </div>
+
+          {showWorkerSnippet && (
+            <div style={{ marginTop: '14px', padding: '12px', borderRadius: '10px', backgroundColor: 'rgba(0,0,0,0.4)', border: '1px solid rgba(96, 165, 250, 0.25)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#93C5FD' }}>
+                  Deploy `cloudflare-worker/moviebox-proxy.js` in Cloudflare Dashboard (Free 100k req/day) and paste the `*.workers.dev` URL above.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText('https://dash.cloudflare.com/');
+                    showToast('Opened instructions — deploy cloudflare-worker/moviebox-proxy.js from repo!', 'info');
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '4px 8px',
+                    borderRadius: '6px',
+                    backgroundColor: 'rgba(59, 130, 246, 0.2)',
+                    color: '#93C5FD',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Copy size={11} />
+                  <span>Copy CF URL</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {Object.keys(domainTestResults).length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
+              {Object.entries(domainTestResults).map(([host, r]) => (
+                <span
+                  key={host}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '4px 9px',
+                    borderRadius: '8px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    backgroundColor: r.ok ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+                    color: r.ok ? '#34D399' : '#F87171',
+                    border: r.ok ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)',
+                  }}
+                >
+                  {r.ok ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
+                  <span>{host.replace(/^https?:\/\//, '')}: {r.label}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Section 3B: Fallback H.264 Player Domains */}
         <div
           id="embed-base-urls-section"
           style={{
@@ -517,7 +927,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '10px' }}>
             <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Server size={20} style={{ color: 'var(--brand-gold, #F5C518)' }} />
-              <span>Embed Base URLs &amp; Auto-Fallback Servers</span>
+              <span>Fallback H.264 Player Domains (Auto-Fallback)</span>
             </h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <button
@@ -525,7 +935,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                 onClick={() => {
                   setEmbedTemplates(DEFAULT_EMBED_SERVER_TEMPLATES);
                   setProbeResults({});
-                  showToast('Reset to default vidsrc.mov embed configuration.', 'info');
+                  showToast('Reset to default fallback H.264 player domains.', 'info');
                 }}
                 style={{
                   display: 'inline-flex',
@@ -589,7 +999,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           </div>
 
           <p style={{ fontSize: '13px', color: '#9CA3AF', marginBottom: '18px', lineHeight: 1.5 }}>
-            Configure the priority order of dynamic embed base URLs using <code style={{ color: '#FBBF24' }}>{'{tmdbId}'}</code>, <code style={{ color: '#FBBF24' }}>{'{season}'}</code>, and <code style={{ color: '#FBBF24' }}>{'{episode}'}</code> placeholders. When a title has no direct MP4/M3U8, the backend probes active servers in priority order and selects the first healthy host.
+            Used automatically when a browser cannot natively decode MovieBox HEVC streams or when direct streaming is unavailable. Edit or reorder domains here anytime using <code style={{ color: '#FBBF24' }}>{'{tmdbId}'}</code>, <code style={{ color: '#FBBF24' }}>{'{season}'}</code>, and <code style={{ color: '#FBBF24' }}>{'{episode}'}</code>.
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

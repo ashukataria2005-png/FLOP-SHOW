@@ -57,6 +57,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
   const [movieboxMobileDomainsText, setMovieboxMobileDomainsText] = useState<string>(DEFAULT_MOVIEBOX_MOBILE_DOMAINS.join('\n'));
   const [movieboxStreamReferer, setMovieboxStreamReferer] = useState<string>(DEFAULT_MOVIEBOX_STREAM_REFERER);
   const [streamProxyUrl, setStreamProxyUrl] = useState<string>('');
+  const [vidlinkApiDomain, setVidlinkApiDomain] = useState<string>('https://vidlink.pro');
   const [savingDomains, setSavingDomains] = useState(false);
   const [testingDomains, setTestingDomains] = useState(false);
   const [domainTestResults, setDomainTestResults] = useState<Record<string, { ok: boolean; label: string }>>({});
@@ -82,10 +83,12 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         const loadedMob = normalizeDomainListInput(res.settings.moviebox_mobile_domains, DEFAULT_MOVIEBOX_MOBILE_DOMAINS);
         const loadedRef = res.settings.moviebox_stream_referer || DEFAULT_MOVIEBOX_STREAM_REFERER;
         const loadedProxy = res.settings.stream_proxy_url || '';
+        const loadedVlApi = res.settings.vidlink_api_domain || 'https://vidlink.pro';
         setMovieboxWebDomainsText(loadedWeb.join('\n'));
         setMovieboxMobileDomainsText(loadedMob.join('\n'));
         setMovieboxStreamReferer(loadedRef);
         setStreamProxyUrl(loadedProxy);
+        setVidlinkApiDomain(loadedVlApi);
 
         saveStreamDomainConfig({
           movieboxWebDomains: loadedWeb,
@@ -113,20 +116,25 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
       ? movieboxStreamReferer.trim()
       : DEFAULT_MOVIEBOX_STREAM_REFERER;
     const cleanProxy = streamProxyUrl.trim();
+    const cleanVlApi = /^https?:\/\//i.test(vidlinkApiDomain.trim())
+      ? vidlinkApiDomain.trim().replace(/\/+$/, '')
+      : 'https://vidlink.pro';
     return {
       webList,
       mobileList,
       cleanRef,
       cleanProxy,
+      cleanVlApi,
     };
   };
 
   const handleSaveMovieBoxDomainsOnly = async () => {
-    const { webList, mobileList, cleanRef, cleanProxy } = buildDomainSettingsPayload();
+    const { webList, mobileList, cleanRef, cleanProxy, cleanVlApi } = buildDomainSettingsPayload();
     setMovieboxWebDomainsText(webList.join('\n'));
     setMovieboxMobileDomainsText(mobileList.join('\n'));
     setMovieboxStreamReferer(cleanRef);
     setStreamProxyUrl(cleanProxy);
+    setVidlinkApiDomain(cleanVlApi);
     saveStreamDomainConfig({
       movieboxWebDomains: webList,
       movieboxMobileDomains: mobileList,
@@ -142,6 +150,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         moviebox_mobile_domains: mobileList.join('\n'),
         moviebox_stream_referer: cleanRef,
         stream_proxy_url: cleanProxy,
+        vidlink_api_domain: cleanVlApi,
       });
       showToast('MovieBox & Streaming domains saved & synced live!', 'success');
     } catch (err: any) {
@@ -180,7 +189,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
     try {
       setSaving(true);
       saveSocials(socials);
-      const { webList, mobileList, cleanRef, cleanProxy } = buildDomainSettingsPayload();
+      const { webList, mobileList, cleanRef, cleanProxy, cleanVlApi } = buildDomainSettingsPayload();
       saveStreamDomainConfig({
         movieboxWebDomains: webList,
         movieboxMobileDomains: mobileList,
@@ -203,6 +212,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         moviebox_mobile_domains: mobileList.join('\n'),
         moviebox_stream_referer: cleanRef,
         stream_proxy_url: cleanProxy,
+        vidlink_api_domain: cleanVlApi,
       });
       showToast('All Platform & MovieBox Domain settings saved!', 'success');
     } catch (err: any) {
@@ -725,6 +735,30 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                 Add your Cloudflare Worker URL here to stream MovieBox 1080p H.264 MP4 directly inside the native player on all desktop &amp; mobile browsers.
               </span>
             </div>
+          </div>
+
+          <div style={{ marginTop: '14px' }}>
+            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px', textTransform: 'uppercase' }}>
+              Unlocked H.264 Direct API Domain (Ad-Free JSON API, No Iframes)
+            </label>
+            <input
+              type="text"
+              value={vidlinkApiDomain}
+              onChange={e => setVidlinkApiDomain(e.target.value)}
+              placeholder="https://vidlink.pro"
+              className="selectable-text"
+              style={{
+                width: '100%',
+                padding: '9px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                color: '#FFFFFF',
+                fontSize: '12.5px',
+                fontFamily: 'monospace',
+                boxSizing: 'border-box'
+              }}
+            />
           </div>
 
           {showWorkerSnippet && (

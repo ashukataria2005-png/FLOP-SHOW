@@ -9,6 +9,7 @@ import {
   getDynamicMovieBoxConfig,
   DynamicMovieBoxDomainConfig,
 } from './movieBoxService.js';
+import { resolveVidlinkApiStream } from './vidlinkApiService.js';
 import {
   makeProviders,
   makeStandardFetcher,
@@ -995,10 +996,36 @@ function buildStreamProxyOrWorkerUrl(
   return buildHlsProxyUrl(rawUrl, referer, origin, userAgent, cookie, convertVtt);
 }
 
+function buildDirectOrProxyUrl(
+  rawUrl: string,
+  proxyBaseUrl: string,
+  referer?: string,
+  origin?: string,
+  userAgent?: string,
+  cookie?: string,
+  convertVtt?: boolean
+): string {
+  const cleanProxy = (proxyBaseUrl || '').trim();
+  if (cleanProxy) {
+    return buildStreamProxyOrWorkerUrl(rawUrl, cleanProxy, referer, origin, userAgent, cookie, convertVtt);
+  }
+  const lowerUrl = rawUrl.toLowerCase();
+  const isBcdnDirect = lowerUrl.includes('bcdn.hakunaymatata.com');
+  const needsCustomProxy =
+    Boolean(convertVtt) ||
+    lowerUrl.includes('bcdnxw.hakunaymatata.com') ||
+    lowerUrl.includes('sbcdn') ||
+    (!isBcdnDirect && Boolean(referer || origin || cookie));
+  if (needsCustomProxy) {
+    return buildHlsProxyUrl(rawUrl, referer, origin, userAgent, cookie, convertVtt);
+  }
+  return rawUrl;
+}
+
 /**
  * Unified Live Stream Resolver:
- * - Resolves movie/episode metadata and runs the ported MovieBox-Tui HTTP API engine (20s timeout).
- * - Uses Admin-configured domains, proxy relay, and fallback H.264 player templates.
+ * - Resolves movie/episode metadata and races MovieBox-Tui + Ad-Free VidLink JSON H.264 API.
+ * - Strictly prioritizes H.264 / HLS streams over HEVC and serves direct CDN URLs cleanly.
  */
 export async function resolveHybridStream(params: {
   idOrTmdbId: string;
@@ -1025,17 +1052,10 @@ export async function resolveHybridStream(params: {
       movieboxMobileDomains: [] as string[],
       movieboxStreamReferer: 'https://123movienow.cc/',
       streamProxyUrl: '',
+      vidlinkApiDomain: 'https://vidlink.pro',
       templates: DEFAULT_EMBED_SERVER_TEMPLATES,
     })),
   ]);
-
-  const fallbackEmbedServers = buildEmbedServers(
-    tmdbId,
-    mediaType,
-    season,
-    episode,
-    streamDomainCfg.templates
-  );
 
   if (!tmdbId && !meta.title) {
     return {
@@ -1061,102 +1081,177 @@ export async function resolveHybridStream(params: {
 
   try {
     let mbDiagnostic = '';
-    // 1. Primary Live Engine: Ported MovieBox-Tui HTTP API Engine
-    if (meta.title) {
-      try {
-        const mbResult = await resolveMovieBoxStream({
-          title: meta.title,
-          releaseYear: meta.releaseYear,
-          mediaType,
-          season,
-          episode,
-          signal: combinedSignal,
-        });
 
-        if (mbResult?.stream?.url) {
-          const s = mbResult.stream;
-          const buildMbProxy = (cand: typeof s) =>
-            buildStreamProxyOrWorkerUrl(
-              cand.url,
-              streamDomainCfg.streamProxyUrl,
-              cand.headers.referer,
-              cand.headers.origin,
-              cand.headers.userAgent,
-              cand.headers.cookie
-            );
-
-          const proxiedUrl = buildMbProxy(s);
-          const proxiedSubs: ExtractedSubtitle[] = mbResult.subtitles.map(sub => ({
-            id: sub.id,
-            label: sub.label,
-            language: sub.language,
-            url: buildStreamProxyOrWorkerUrl(
-              sub.url,
-              streamDomainCfg.streamProxyUrl,
-              s.headers.referer,
-              s.headers.origin,
-              s.headers.userAgent,
-              undefined,
-              sub.format === 'srt'
-            ),
-            format: 'vtt',
-          }));
-
-          const mbBackupServers: EmbedServerOption[] = mbResult.alternatives
-            .slice(0, 4)
-            .map((alt, idx) => ({
-              id: `mb-${idx}`,
-              shortLabel: alt.quality,
-              name: `MovieBox (${alt.quality})`,
-              provider: 'MovieBox',
-              embedUrl: buildMbProxy(alt),
-              sandbox: false,
-            }));
-
-          return {
-            success: true,
-            fallback: false,
-            mode: 'hls',
+    // 1. Run VidLink JSON H.264 API + MovieBox-Tui Engine in parallel (zero iframes, zero ads)
+    const [vlSettled, mbSettled] = await Promise.allSettled([
+      tmdbId
+        ? resolveVidlinkApiStream({
             tmdbId,
             mediaType,
-            season: mediaType === 'tv' ? season : undefined,
-            episode: mediaType === 'tv' ? episode : undefined,
-            streamUrl: proxiedUrl,
-            rawStreamUrl: s.url,
-            format: s.format === 'hls' ? 'hls' : 'mp4',
-            quality: s.quality || '1080p',
-            providerName: 'MovieBox',
-            audioTracks: [],
-            subtitles: proxiedSubs,
-            servers: mbBackupServers,
-          };
-        }
-        mbDiagnostic = getLastMovieBoxDiagnostic() || 'MovieBox returned null';
-      } catch (err: any) {
-        mbDiagnostic = err?.message || String(err);
-        if (config.nodeEnv !== 'production') {
-          console.warn('[MovieBox] Extraction failed, trying secondary direct providers:', err);
-        }
-      }
-    } else {
-      mbDiagnostic = 'No title metadata resolved';
+            season,
+            episode,
+            baseUrl: streamDomainCfg.vidlinkApiDomain,
+            signal: combinedSignal,
+          })
+        : Promise.resolve(null),
+      meta.title
+        ? resolveMovieBoxStream({
+            title: meta.title,
+            releaseYear: meta.releaseYear,
+            mediaType,
+            season,
+            episode,
+            signal: combinedSignal,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const vlResult = vlSettled.status === 'fulfilled' ? vlSettled.value : null;
+    const mbResult = mbSettled.status === 'fulfilled' ? mbSettled.value : null;
+    if (mbSettled.status === 'rejected') {
+      mbDiagnostic = mbSettled.reason?.message || String(mbSettled.reason);
+    } else if (!mbResult) {
+      mbDiagnostic = getLastMovieBoxDiagnostic() || 'MovieBox returned null';
     }
 
-    // 2. Secondary Direct-Stream Fallback
-    if (tmdbId && !combinedSignal.aborted) {
-      const secondaryPromise = Promise.any([
-        extractFromMovieWebProviders(params.idOrTmdbId, tmdbId, mediaType, season, episode, combinedSignal).then(res => {
-          if (!res) throw new Error('No MovieWeb provider stream');
-          return { ...res, providerName: res.providerName || 'MovieWeb HLS', format: 'hls' as const };
-        }),
+    interface UnifiedCand {
+      url: string;
+      rawUrl: string;
+      format: 'hls' | 'mp4';
+      quality: string;
+      isH264: boolean;
+      provider: string;
+    }
+
+    const unifiedCands: UnifiedCand[] = [];
+    const seenUrls = new Set<string>();
+
+    const pushCand = (
+      rawUrl: string,
+      format: 'hls' | 'mp4',
+      quality: string,
+      isH264: boolean,
+      provider: string,
+      headers?: { referer?: string; origin?: string; userAgent?: string; cookie?: string }
+    ) => {
+      const dedupKey = rawUrl.split('?')[0];
+      if (!rawUrl || seenUrls.has(dedupKey)) return;
+      seenUrls.add(dedupKey);
+      const finalUrl = buildDirectOrProxyUrl(
+        rawUrl,
+        streamDomainCfg.streamProxyUrl,
+        headers?.referer,
+        headers?.origin,
+        headers?.userAgent,
+        headers?.cookie
+      );
+      unifiedCands.push({ url: finalUrl, rawUrl, format, quality, isH264, provider });
+    };
+
+    if (vlResult?.alternatives?.length) {
+      for (const cand of vlResult.alternatives) {
+        pushCand(cand.url, cand.format, cand.quality, cand.isH264, 'MovieBox H.264', {
+          referer: cand.headers?.Referer || cand.headers?.referer,
+          origin: cand.headers?.Origin || cand.headers?.origin,
+        });
+      }
+    }
+
+    if (mbResult?.alternatives?.length) {
+      for (const alt of mbResult.alternatives) {
+        pushCand(
+          alt.url,
+          alt.format === 'hls' ? 'hls' : 'mp4',
+          alt.quality || '1080p',
+          alt.isH264 !== false,
+          'MovieBox',
+          alt.headers
+        );
+      }
+    }
+
+    // Prioritize browser-universal H.264 / HLS streams strictly before HEVC
+    unifiedCands.sort((a, b) => {
+      if (a.isH264 !== b.isH264) return a.isH264 ? -1 : 1;
+      if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
+      return 0;
+    });
+
+    if (unifiedCands.length > 0) {
+      const primary = unifiedCands[0];
+      const subsRaw = [
+        ...(vlResult?.subtitles || []).map(sub => ({
+          id: sub.id,
+          label: sub.label,
+          language: sub.language,
+          url: buildDirectOrProxyUrl(
+            sub.url,
+            streamDomainCfg.streamProxyUrl,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            sub.format === 'srt'
+          ),
+          format: 'vtt',
+        })),
+        ...(mbResult?.subtitles || []).map(sub => ({
+          id: sub.id,
+          label: sub.label,
+          language: sub.language,
+          url: buildDirectOrProxyUrl(
+            sub.url,
+            streamDomainCfg.streamProxyUrl,
+            mbResult?.stream?.headers?.referer,
+            mbResult?.stream?.headers?.origin,
+            mbResult?.stream?.headers?.userAgent,
+            undefined,
+            sub.format === 'srt'
+          ),
+          format: 'vtt',
+        })),
+      ];
+
+      const dedupSubs = new Map<string, ExtractedSubtitle>();
+      for (const s of subsRaw) {
+        if (!dedupSubs.has(s.label)) dedupSubs.set(s.label, s);
+      }
+
+      const backupServers: EmbedServerOption[] = unifiedCands.slice(0, 6).map((c, idx) => ({
+        id: idx === 0 ? 'direct' : `mb-${idx}`,
+        shortLabel: c.quality,
+        name: `${c.provider} (${c.quality})`,
+        provider: c.provider,
+        embedUrl: c.url,
+        sandbox: false,
+      }));
+
+      return {
+        success: true,
+        fallback: false,
+        mode: 'hls',
+        tmdbId,
+        mediaType,
+        season: mediaType === 'tv' ? season : undefined,
+        episode: mediaType === 'tv' ? episode : undefined,
+        streamUrl: primary.url,
+        rawStreamUrl: primary.rawUrl,
+        format: primary.format,
+        quality: primary.quality || '1080p',
+        providerName: primary.provider,
+        audioTracks: [],
+        subtitles: Array.from(dedupSubs.values()),
+        servers: backupServers,
+      };
+    }
+
+    // 2. Secondary Direct-Stream Fallback (CinePro OMSS only if configured)
+    if (tmdbId && !combinedSignal.aborted && isCineproConfigured()) {
+      const winner = await Promise.race([
         extractFromCinepro(tmdbId, mediaType, season, episode).then(res => {
-          if (!res) throw new Error('No CinePro stream');
+          if (!res) return null;
           return { ...res, providerName: 'CinePro HLS', format: 'hls' as const };
         }),
-      ]).catch(() => null);
-
-      const winner = await Promise.race([
-        secondaryPromise,
         new Promise<null>(resolve => setTimeout(() => resolve(null), 5000)),
       ]);
 

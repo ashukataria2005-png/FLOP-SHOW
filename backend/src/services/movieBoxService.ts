@@ -3,6 +3,7 @@ import { config } from '../config/env.js';
 import { getAdapter } from '../db/adapter.js';
 
 export const DEFAULT_MOVIEBOX_STREAM_REFERER = 'https://123movienow.cc/';
+export const DEFAULT_VIDLINK_API_DOMAIN = 'https://vidlink.pro';
 export const MOVIEBOX_STREAM_REFERER = 'https://sportslive.wine';
 
 export const DEFAULT_MOVIEBOX_WEB_DOMAINS = [
@@ -27,6 +28,7 @@ export interface DynamicMovieBoxDomainConfig {
   movieboxMobileDomains: string[];
   movieboxStreamReferer: string;
   streamProxyUrl: string;
+  vidlinkApiDomain: string;
 }
 
 export function parseDomainListSetting(raw: string | undefined | null, fallback: readonly string[]): string[] {
@@ -55,12 +57,13 @@ export async function getDynamicMovieBoxConfig(): Promise<DynamicMovieBoxDomainC
     movieboxMobileDomains: [...DEFAULT_MOVIEBOX_MOBILE_DOMAINS],
     movieboxStreamReferer: DEFAULT_MOVIEBOX_STREAM_REFERER,
     streamProxyUrl: '',
+    vidlinkApiDomain: DEFAULT_VIDLINK_API_DOMAIN,
   };
 
   try {
     const db = getAdapter();
     const { rows } = await db.query(
-      `SELECT key, value FROM app_settings WHERE key IN ('moviebox_web_domains', 'moviebox_mobile_domains', 'moviebox_stream_referer', 'stream_proxy_url');`
+      `SELECT key, value FROM app_settings WHERE key IN ('moviebox_web_domains', 'moviebox_mobile_domains', 'moviebox_stream_referer', 'stream_proxy_url', 'vidlink_api_domain');`
     );
     const map: Record<string, string> = {};
     for (const r of (rows || []) as Array<{ key?: string; value?: string }>) {
@@ -73,6 +76,9 @@ export async function getDynamicMovieBoxConfig(): Promise<DynamicMovieBoxDomainC
     }
     if (map.stream_proxy_url && /^https?:\/\//i.test(map.stream_proxy_url.trim())) {
       result.streamProxyUrl = map.stream_proxy_url.trim();
+    }
+    if (map.vidlink_api_domain && /^https?:\/\//i.test(map.vidlink_api_domain.trim())) {
+      result.vidlinkApiDomain = map.vidlink_api_domain.trim().replace(/\/+$/, '');
     }
   } catch {
     // Use defaults if DB unavailable

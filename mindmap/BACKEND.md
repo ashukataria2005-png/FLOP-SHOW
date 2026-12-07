@@ -20,8 +20,9 @@
 - `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
 
 ## Services (`backend/src/services/`)
+- `vidlinkApiService.ts` — Ad-free VidLink direct JSON `/api/b/` resolver (`xsalsa20Poly1305Easy` + Go WASM token generator) extracting unlocked 1080p/2160p H.264 MP4/HLS streams & captions (no iframes, no ads)
 - `movieBoxService.ts` — TypeScript port of `mesamirh/MovieBox-Tui`'s `moviebox` HTTP API + HMAC-MD5 request signing engine reading dynamic Admin-configured domain pools & CDN Referer from `app_settings`
-- `streamExtractorService.ts` — Ad-free live stream resolver prioritizing `movieBoxService.ts` and optional Admin-configured `streamProxyUrl` relay (zero third-party ad embed fallbacks)
+- `streamExtractorService.ts` — Ad-free live stream resolver running `vidlinkApiService.ts` + `movieBoxService.ts` in parallel, strictly prioritizing H.264/HLS streams over HEVC and returning direct CDN URLs cleanly
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

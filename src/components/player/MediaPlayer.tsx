@@ -159,8 +159,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [activeServerId, setActiveServerId] = useState<string>(
     () => source?.activeServerId || serverOptions[0]?.id || 'direct'
   );
+  const failedServerIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    failedServerIdsRef.current.clear();
     setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
   }, [source?.url, source?.contentId, source?.episodeId]);
 
@@ -170,6 +172,24 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   );
 
   const activeUrl = activeServer?.url || source?.url || '';
+
+  const tryAdvanceNextServer = useCallback((): boolean => {
+    failedServerIdsRef.current.add(activeServerId);
+    const currentIdx = serverOptions.findIndex(s => s.id === activeServerId);
+    const nextCandidate = serverOptions.find(
+      (s, idx) =>
+        idx > currentIdx &&
+        !failedServerIdsRef.current.has(s.id) &&
+        s.url !== activeUrl
+    );
+    if (nextCandidate) {
+      setErrorMessage(null);
+      setIsInitialLoading(true);
+      setActiveServerId(nextCandidate.id);
+      return true;
+    }
+    return false;
+  }, [activeServerId, serverOptions, activeUrl]);
 
   // Derived loading state for backwards compatibility
   const isLoading = isInitialLoading || isBuffering;
@@ -611,10 +631,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               console.error('[HLS] Fatal unrecoverable error:', data);
               hls.destroy();
               hlsRef.current = null;
-              setIsInitialLoading(false);
-              setIsBuffering(false);
-              setIsPlaying(false);
-              setErrorMessage('Stream failed to load. Please retry playback.');
+              if (!tryAdvanceNextServer()) {
+                setIsInitialLoading(false);
+                setIsBuffering(false);
+                setIsPlaying(false);
+                setErrorMessage('Stream failed to load. Please retry playback.');
+              }
               break;
           }
         }
@@ -629,10 +651,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
       // Safari native HLS support
       video.src = activeUrl;
+      video.load();
       video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
     } else {
       // Standard MP4 / WebM / direct URL video file
       video.src = activeUrl;
+      video.load();
       video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
     }
   }, [activeUrl, isYouTube, isEmbed, adChecking, adFinished, adConfig?.enabled, source?.initialTimeSeconds]);
@@ -749,7 +773,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   }
 
   const handleRetry = () => {
+    failedServerIdsRef.current.clear();
     setErrorMessage(null);
+    setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
     setIsInitialLoading(!isYouTube && !isEmbed);
     setIsBuffering(false);
     if (hlsRef.current && activeUrl) {
@@ -1327,13 +1353,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               }
             }}
             onError={() => {
-              const currentIdx = serverOptions.findIndex(s => s.id === activeServerId);
-              const nextCandidate =
-                (currentIdx >= 0 ? serverOptions[currentIdx + 1] : undefined) ||
-                serverOptions.find(s => s.id !== activeServerId);
-              if (nextCandidate && nextCandidate.url !== activeUrl) {
-                setErrorMessage(null);
-                setActiveServerId(nextCandidate.id);
+              if (tryAdvanceNextServer()) {
                 return;
               }
               setIsInitialLoading(false);

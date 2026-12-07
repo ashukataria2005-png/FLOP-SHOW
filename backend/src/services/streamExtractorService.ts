@@ -1082,36 +1082,49 @@ export async function resolveHybridStream(params: {
   try {
     let mbDiagnostic = '';
 
-    // 1. Run VidLink JSON H.264 API + MovieBox-Tui Engine in parallel (zero iframes, zero ads)
-    const [vlSettled, mbSettled] = await Promise.allSettled([
-      tmdbId
-        ? resolveVidlinkApiStream({
-            tmdbId,
-            mediaType,
-            season,
-            episode,
-            baseUrl: streamDomainCfg.vidlinkApiDomain,
-            signal: combinedSignal,
-          })
-        : Promise.resolve(null),
-      meta.title
-        ? resolveMovieBoxStream({
+    // 1. Run fast VidLink JSON H.264 API first (~350ms, zero iframes, zero ads).
+    // Only fall back to MovieBox-Tui HTTP API (capped at 5.5s) if VidLink returned null or HEVC-only.
+    let vlResult: Awaited<ReturnType<typeof resolveVidlinkApiStream>> = null;
+    if (tmdbId) {
+      try {
+        vlResult = await resolveVidlinkApiStream({
+          tmdbId,
+          mediaType,
+          season,
+          episode,
+          baseUrl: streamDomainCfg.vidlinkApiDomain,
+          signal: combinedSignal,
+        });
+      } catch {
+        vlResult = null;
+      }
+    }
+
+    let mbResult: Awaited<ReturnType<typeof resolveMovieBoxStream>> = null;
+    if ((!vlResult || !vlResult.stream?.isH264) && meta.title && !combinedSignal.aborted) {
+      try {
+        const mbTimeout = AbortSignal.timeout(5500);
+        const mbSignal =
+          typeof (AbortSignal as any).any === 'function'
+            ? (AbortSignal as any).any([combinedSignal, mbTimeout])
+            : mbTimeout;
+        mbResult = await Promise.race([
+          resolveMovieBoxStream({
             title: meta.title,
             releaseYear: meta.releaseYear,
             mediaType,
             season,
             episode,
-            signal: combinedSignal,
-          })
-        : Promise.resolve(null),
-    ]);
-
-    const vlResult = vlSettled.status === 'fulfilled' ? vlSettled.value : null;
-    const mbResult = mbSettled.status === 'fulfilled' ? mbSettled.value : null;
-    if (mbSettled.status === 'rejected') {
-      mbDiagnostic = mbSettled.reason?.message || String(mbSettled.reason);
-    } else if (!mbResult) {
-      mbDiagnostic = getLastMovieBoxDiagnostic() || 'MovieBox returned null';
+            signal: mbSignal,
+          }),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), 5500)),
+        ]);
+      } catch (err: any) {
+        mbDiagnostic = err?.message || String(err);
+      }
+      if (!mbResult && !mbDiagnostic) {
+        mbDiagnostic = getLastMovieBoxDiagnostic() || 'MovieBox returned null';
+      }
     }
 
     interface UnifiedCand {

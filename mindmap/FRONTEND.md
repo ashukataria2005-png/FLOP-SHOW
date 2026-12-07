@@ -36,7 +36,7 @@
 - `src/components/player/hooks/usePopupBlocker.ts` — Anti-popup guard + `togglePlayerOrientation` / `enterLandscapeFullscreen`
 - `src/utils/audioTracks.ts` — `formatAudioTrackLabel`, `mapHlsAudioTracks`, `mapNativeVideoAudioTracks`
 - `src/utils/mediaUrl.ts` — URL classification (`isHlsStreamUrl`, `isDirectMediaStreamUrl` supporting worker-proxied MP4/HLS, `parseEmbedUrl`, `canBrowserPlayHevc`, dynamic domain/fallback config storage)
-- `src/utils/movieBoxCrypto.ts` & `src/utils/movieBoxBrowser.ts` — Pure-TS MD5/HMAC signing & direct browser CORS MovieBox H5 + Mobile resolver using dynamic Admin-configured domains, optional Cloudflare Worker relay (`cloudflare-worker/moviebox-proxy.js`), and browser HEVC capability detection
+- `src/utils/movieBoxCrypto.ts` & `src/utils/movieBoxBrowser.ts` — Pure-TS MD5/HMAC signing & direct browser CORS MovieBox H5 + Mobile resolver using dynamic Admin-configured domains and optional Cloudflare Worker relay (`cloudflare-worker/moviebox-proxy.js`) with zero ads
 
 ## Admin Pages (`src/pages/admin/`)
 - `src/pages/admin/AdminLayout.tsx` — Admin sidebar / hamburger layout (`PURCHASES` includes `Verify Payments`, `UPI Settings`, `Telegram Bot`)
@@ -44,6 +44,6 @@
 - `src/pages/admin/AdminPaymentsPage.tsx` — Pending/approved UPI payment verification
 - `src/pages/admin/AdminUpiSettingsPage.tsx` — UPI ID & approval mode config
 - `src/pages/admin/AdminTelegramBotPage.tsx` — DB-driven Telegram Bot credentials, webhook health, test alert & disconnect
-- `src/pages/admin/AdminSettingsPage.tsx` — General settings, **Plans & Monetization System (ON/OFF)** toggle, Theme, **MovieBox & Stream Domains (Dynamic Control)**, and **Fallback H.264 Player Domains**
+- `src/pages/admin/AdminSettingsPage.tsx` — General settings, **Plans & Monetization System (ON/OFF)** toggle, Theme, and **MovieBox & Stream Domains (Dynamic Control)**
 - `src/pages/admin/AdminPlansPricingPage.tsx`, `AdminWatchPassPage.tsx`, `AdminMonetizationPage.tsx` — Pricing & pass management
 - `src/pages/admin/AdminContentPage.tsx`, `AdminContentEditorPage.tsx`, `AdminQuickAddPage.tsx`, `AdminIngestionPage.tsx`, `AdminAdsPage.tsx` — Catalog, ingestion & ads management

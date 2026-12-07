@@ -87,9 +87,10 @@ export const VideoPlayer: React.FC = () => {
   usePopupBlocker(Boolean(activePlayerContent));
 
   // Advertisement Pre-roll State
+  // Pre-roll Ads Disabled (ad-free playback)
   const [adConfig, setAdConfig] = useState<AdConfig | null>(null);
-  const [adFinished, setAdFinished] = useState(false);
-  const [adChecking, setAdChecking] = useState(true);
+  const [adFinished, setAdFinished] = useState(true);
+  const [adChecking, setAdChecking] = useState(false);
   /** Set when the video element fires an error or produces no decoded frames */
   const [codecError, setCodecError] = useState(false);
 
@@ -203,30 +204,11 @@ export const VideoPlayer: React.FC = () => {
     };
   }, []);
 
-  // Fetch native advertisement config for active content
+  // Pre-roll ads disabled
   useEffect(() => {
-    let active = true;
     setAdConfig(null);
-    setAdFinished(false);
-    setAdChecking(true);
-    api.content.getAdsConfig()
-      .then(cfg => {
-        if (active) {
-          if (cfg && cfg.enabled) {
-            setAdConfig(cfg);
-            setAdFinished(false);
-          } else {
-            setAdFinished(true);
-          }
-        }
-      })
-      .catch(() => {
-        if (active) setAdFinished(true);
-      })
-      .finally(() => {
-        if (active) setAdChecking(false);
-      });
-    return () => { active = false; };
+    setAdFinished(true);
+    setAdChecking(false);
   }, [activePlayerContent?.id, activeEpisode?.id]);
 
   // ── Restore watch-progress on mount / content change ─────────────────────

@@ -199,18 +199,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, [source?.subtitle, source?.title, source?.episodeId]);
 
-  // Advertisement Pre-roll State
+  // Advertisement Pre-roll System Disabled (strictly ad-free playback)
   const [adConfig, setAdConfig] = useState<AdConfig | null>(null);
-  // adFinished: true for trailers (no ad needed), initially checked for MAIN
-  const [adFinished, setAdFinished] = useState<boolean>(
-    !source || source.mediaType !== 'MAIN'
-  );
-  // adChecking: true while we are waiting for getAdsConfig() to resolve.
-  // The video element is NOT mounted until adChecking becomes false.
-  // This prevents the 1-second video flash before AdPreroll appears.
-  const [adChecking, setAdChecking] = useState<boolean>(
-    !!(source && source.mediaType === 'MAIN')
-  );
+  const [adFinished, setAdFinished] = useState<boolean>(true);
+  const [adChecking, setAdChecking] = useState<boolean>(false);
 
   // Determine if source is YouTube or External Embed (Universal URL Classification)
   const youtubeInfo = parseYouTubeUrl(activeUrl);
@@ -338,37 +330,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, []);
 
-  // Fetch ad config once per content/episode for MAIN type
+  // Pre-roll ads disabled: always proceed straight to main content
   useEffect(() => {
-    let active = true;
-    if (source?.mediaType === 'MAIN') {
-      setAdConfig(null);
-      setAdFinished(false);
-      setAdChecking(true);
-      api.content.getAdsConfig()
-        .then(cfg => {
-          if (active) {
-            if (cfg && cfg.enabled) {
-              setAdConfig(cfg);
-              setAdFinished(false);
-            } else {
-              setAdFinished(true);
-            }
-          }
-        })
-        .catch(() => {
-          // Ad check failed — skip ads and proceed to main content immediately
-          if (active) setAdFinished(true);
-        })
-        .finally(() => {
-          if (active) setAdChecking(false);
-        });
-    } else {
-      setAdConfig(null);
-      setAdFinished(true);
-      setAdChecking(false);
-    }
-    return () => { active = false; };
+    setAdConfig(null);
+    setAdFinished(true);
+    setAdChecking(false);
   }, [source?.contentId, source?.episodeId, source?.mediaType]);
 
   const hasSeekedRef = useRef(false);

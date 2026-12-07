@@ -61,44 +61,7 @@ export interface StreamDomainConfig {
   templates: EmbedServerTemplate[];
 }
 
-export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [
-  {
-    id: 'vidlink',
-    shortLabel: 'F1',
-    name: 'VidLink',
-    movieTemplate: 'https://vidlink.pro/movie/{tmdbId}?primaryColor=f59e0b&autoplay=true',
-    tvTemplate: 'https://vidlink.pro/tv/{tmdbId}/{season}/{episode}?primaryColor=f59e0b&autoplay=true',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'vidfast',
-    shortLabel: 'F2',
-    name: 'VidFast',
-    movieTemplate: 'https://vidfast.pro/movie/{tmdbId}?autoPlay=true',
-    tvTemplate: 'https://vidfast.pro/tv/{tmdbId}/{season}/{episode}?autoPlay=true',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'autoembed',
-    shortLabel: 'F3',
-    name: 'AutoEmbed',
-    movieTemplate: 'https://autoembed.co/movie/tmdb/{tmdbId}',
-    tvTemplate: 'https://autoembed.co/tv/tmdb/{tmdbId}-{season}-{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-  {
-    id: 'vidsrc',
-    shortLabel: 'F4',
-    name: 'VidSrc',
-    movieTemplate: 'https://vidsrc.to/embed/movie/{tmdbId}',
-    tvTemplate: 'https://vidsrc.to/embed/tv/{tmdbId}/{season}/{episode}',
-    sandbox: true,
-    enabled: true,
-  },
-];
+export const DEFAULT_EMBED_SERVER_TEMPLATES: EmbedServerTemplate[] = [];
 
 export function inferServerSandboxDefault(_urlOrName: string): boolean {
   return true;
@@ -116,52 +79,16 @@ export function normalizeDomainListInput(raw: string | string[] | undefined | nu
   return cleaned.length > 0 ? Array.from(new Set(cleaned)) : [...fallback];
 }
 
-export function normalizeEmbedTemplates(rawList: any[]): EmbedServerTemplate[] {
-  if (!Array.isArray(rawList) || rawList.length === 0) {
-    return DEFAULT_EMBED_SERVER_TEMPLATES.map(t => ({ ...t }));
-  }
-  const normalized: EmbedServerTemplate[] = [];
-  for (let idx = 0; idx < rawList.length; idx++) {
-    const item = rawList[idx];
-    if (!item || typeof item !== 'object') continue;
-    const movieTemplate = String(item.movieTemplate || '').trim();
-    const tvTemplate = String(item.tvTemplate || movieTemplate).trim();
-    if (!movieTemplate && !tvTemplate) continue;
-    normalized.push({
-      id: String(item.id || `server-${idx + 1}`).trim(),
-      shortLabel: String(item.shortLabel || `F${idx + 1}`).trim(),
-      name: String(item.name || `Fallback ${idx + 1}`).trim(),
-      movieTemplate: movieTemplate || tvTemplate,
-      tvTemplate: tvTemplate || movieTemplate,
-      sandbox: item.sandbox !== false,
-      enabled: item.enabled !== false,
-    });
-  }
-  return normalized.length > 0
-    ? normalized
-    : DEFAULT_EMBED_SERVER_TEMPLATES.map(t => ({ ...t }));
+export function normalizeEmbedTemplates(_rawList: any[]): EmbedServerTemplate[] {
+  return [];
 }
 
 export function getSavedEmbedTemplates(): EmbedServerTemplate[] {
-  try {
-    const raw = localStorage.getItem(EMBED_TEMPLATES_STORAGE_KEY);
-    if (raw) {
-      return normalizeEmbedTemplates(JSON.parse(raw));
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_EMBED_SERVER_TEMPLATES.map(t => ({ ...t }));
+  return [];
 }
 
-export function saveEmbedTemplates(templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
-  const normalized = normalizeEmbedTemplates(templates);
-  try {
-    localStorage.setItem(EMBED_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
-  } catch {
-    // ignore storage errors
-  }
-  return normalized;
+export function saveEmbedTemplates(_templates: EmbedServerTemplate[]): EmbedServerTemplate[] {
+  return [];
 }
 
 export function getSavedStreamDomainConfig(): StreamDomainConfig {

@@ -83,11 +83,14 @@ sourcesRouter.get('/', optionalAuth, async (req: AuthenticatedRequest, res: Resp
       ? Math.max(1, parseInt(req.query.episode, 10) || 1)
       : 1;
 
+    const fast = req.query.fast === '1' || req.query.fast === 'true';
+
     const result = await resolveSourcesForTitle({
       tmdbId,
       type: mediaType,
       season,
       episode,
+      fast,
     });
 
     res.json({
@@ -162,13 +165,10 @@ sourcesRouter.put(
 
 /**
  * GET /api/sources/health
- * Admin-authenticated live health probe for upstream SOURCE_API_URL + providers.
+ * Public lightweight health & wakeup probe for upstream SOURCE_API_URL + providers.
  */
 sourcesRouter.get(
   '/health',
-  requireAuth,
-  requireAdmin,
-  requirePermission('settings'),
   async (_req: AuthenticatedRequest, res: Response, next) => {
     try {
       const health = await checkProvidersHealth();

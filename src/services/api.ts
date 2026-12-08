@@ -854,6 +854,7 @@ export const api = {
       type: 'movie' | 'tv';
       season?: number;
       episode?: number;
+      fast?: boolean;
     }) {
       const qs = new URLSearchParams({
         tmdbId: params.tmdbId,
@@ -862,6 +863,9 @@ export const api = {
       if (params.type === 'tv') {
         qs.set('season', String(params.season ?? 1));
         qs.set('episode', String(params.episode ?? 1));
+      }
+      if (params.fast) {
+        qs.set('fast', '1');
       }
       const res = await request<{
         tmdbId: string;

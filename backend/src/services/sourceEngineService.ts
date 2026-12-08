@@ -13,14 +13,16 @@ import {
   SourceStrategy,
   buildGuaranteedFallbackIframes,
   findConfiguredProvider,
+  getProviderSandboxProfile,
   mergeWithDefaultProviders,
   normalizeProviderKey,
 } from '../../../lib/sources/providers.js';
 
 const SOURCE_CONFIG_SETTING_KEY = 'source_engine_v2_config';
 const SOURCE_CACHE_TTL_MS = 10 * 60 * 1000;
-const HEAD_TIMEOUT_MS = 4000;
-const PROVIDER_TIMEOUT_MS = 6000;
+const HEAD_TIMEOUT_MS = 3000;
+const PROVIDER_TIMEOUT_MS = 4000;
+const FAST_MODE_CAP_MS = 2500;
 const OVERALL_REQUEST_BUDGET_MS = 8500;
 const HEALTH_FAILURE_THRESHOLD = 3;
 const HEALTH_SKIP_DURATION_MS = 15 * 60 * 1000;
@@ -488,6 +490,7 @@ function normalizeUpstreamSources(
       url,
       ...(headers ? { headers } : {}),
       isFallback: false,
+      sandboxProfile: kind === 'iframe' ? (matchedProvider?.sandboxProfile || getProviderSandboxProfile(providerId)) : 'strict',
       priority: matchedProvider?.priority ?? 999,
       qScore: parseQualityScore(quality),
     });
@@ -595,6 +598,7 @@ async function probeDirectProvidersWithBudget(
               kind: 'iframe',
               url: candidateUrl,
               isFallback: false,
+              sandboxProfile: provider.sandboxProfile || getProviderSandboxProfile(provider.id),
             };
           }
         } catch {
@@ -620,18 +624,27 @@ function appendGuaranteedFallbacks(
   const fallbacks = buildGuaranteedFallbackIframes(tmdbId, type, season, episode);
   const existingUrls = new Set(primarySources.map((s) => s.url.trim()));
 
-  // Strict ordering: direct hls/mp4 -> non-fallback iframes -> isFallback iframes
-  const kindRank = (s: NormalizedSourceItem): number => {
-    if (s.isFallback) return 3;
+  // Strict FIX 4 order:
+  // 0: direct hls (strict)
+  // 1: direct mp4 (strict)
+  // 2: vidsrc.pm (strict)
+  // 3: vixsrc / other non-vidlink iframes (permissive)
+  // 4: vidlink (permissive, always last)
+  const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    return 2;
+    if (s.provider === 'vidsrc' || s.sandboxProfile === 'strict') return 2;
+    if (s.provider === 'vidlink') return 4;
+    return 3;
   };
 
-  const orderedPrimary = [...primarySources].sort((a, b) => kindRank(a) - kindRank(b));
-  const tailFallbacks = fallbacks.filter((fb) => !existingUrls.has(fb.url.trim()));
+  const merged = [
+    ...primarySources,
+    ...fallbacks.filter((fb) => !existingUrls.has(fb.url.trim())),
+  ];
 
-  return [...orderedPrimary, ...tailFallbacks];
+  merged.sort((a, b) => chainRank(a) - chainRank(b));
+  return merged;
 }
 
 export async function resolveSourcesForTitle(params: {
@@ -641,6 +654,7 @@ export async function resolveSourcesForTitle(params: {
   episode?: number;
   bypassCache?: boolean;
   onlyProviderId?: string;
+  fast?: boolean;
 }): Promise<{
   sources: NormalizedSourceItem[];
   cached: boolean;
@@ -666,6 +680,64 @@ export async function resolveSourcesForTitle(params: {
         upstreamConfigured: isSourceEngineConfigured(),
       };
     }
+  }
+
+  // Fast mode (FIX 1): return the moment the single highest-priority source resolves, hard cap 2.5s
+  if (params.fast) {
+    const fastFallback = appendGuaranteedFallbacks([], params.tmdbId, params.type, s, e);
+
+    if (!isSourceEngineConfigured() || upstreamSessionIframeOnly) {
+      return {
+        sources: fastFallback,
+        cached: false,
+        strategy: engineCfg.strategy,
+        upstreamConfigured: isSourceEngineConfigured(),
+      };
+    }
+
+    const basePath =
+      params.type === 'tv' ? SOURCE_API_ENDPOINTS.tvStreams : SOURCE_API_ENDPOINTS.movieStreams;
+    const endpoint = new URL(`${config.sourceApiUrl}${basePath}/${encodeURIComponent(params.tmdbId)}`);
+    endpoint.searchParams.set('season', params.type === 'tv' ? String(s) : '');
+    endpoint.searchParams.set('episode', params.type === 'tv' ? String(e) : '');
+    endpoint.searchParams.set('ENABLE_PROXY', 'true');
+
+    const fastDirectPromise = (async (): Promise<NormalizedSourceItem | null> => {
+      try {
+        const res = await fetch(endpoint.toString(), {
+          method: 'GET',
+          headers: { ...buildBrowserHeaders(endpoint.toString()), Accept: 'application/json' },
+          signal: AbortSignal.timeout(FAST_MODE_CAP_MS - 300),
+        });
+        if (!res.ok) return null;
+        const payload: unknown = await res.json();
+        const candidates = normalizeUpstreamSources(payload, engineCfg, params.onlyProviderId)
+          .filter((item) => item.kind !== 'iframe' && !item.label.toLowerCase().includes('10gbps'));
+        return candidates[0] || null;
+      } catch {
+        return null;
+      }
+    })();
+
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), FAST_MODE_CAP_MS);
+    });
+
+    const firstDirect = await Promise.race([fastDirectPromise, timeoutPromise]);
+    const fastSources = appendGuaranteedFallbacks(
+      firstDirect ? [firstDirect] : [],
+      params.tmdbId,
+      params.type,
+      s,
+      e
+    );
+
+    return {
+      sources: fastSources,
+      cached: false,
+      strategy: engineCfg.strategy,
+      upstreamConfigured: isSourceEngineConfigured(),
+    };
   }
 
   let verifiedPrimary: NormalizedSourceItem[] = [];

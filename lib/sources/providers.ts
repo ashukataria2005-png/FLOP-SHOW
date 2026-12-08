@@ -4,7 +4,15 @@ export type SourceStrategy = 'direct-only' | 'direct-then-iframe' | 'iframe-only
 
 export type SourceKind = 'hls' | 'mp4' | 'iframe';
 
+export type SandboxProfile = 'strict' | 'permissive';
+
 export type ProviderHealthState = 'healthy' | 'degraded' | 'offline' | 'unknown';
+
+export const STRICT_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-presentation allow-forms';
+
+export const PERMISSIVE_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-presentation allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation';
 
 export interface LastKnownGoodState {
   updatedAt: string;
@@ -35,6 +43,7 @@ export interface ProviderConfig {
   enabled: boolean;
   supportsDirect: boolean;
   supportsIframe: boolean;
+  sandboxProfile?: SandboxProfile;
 }
 
 export interface NormalizedSourceItem {
@@ -46,6 +55,7 @@ export interface NormalizedSourceItem {
   url: string;
   headers?: Record<string, string>;
   isFallback?: boolean;
+  sandboxProfile?: SandboxProfile;
 }
 
 export interface SourceEngineConfig {
@@ -82,26 +92,29 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     enabled: true,
     supportsDirect: true,
     supportsIframe: false,
+    sandboxProfile: 'strict',
   },
   {
     id: 'vidsrc',
-    label: 'VidSrc Fallback',
+    label: 'VidSrc',
     baseUrl: 'https://vidsrc.pm',
     fallbackHosts: ['https://vidsrc.pm'],
     priority: 2,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
+    sandboxProfile: 'strict',
   },
   {
     id: '2embed',
-    label: '2Embed Fallback',
+    label: '2Embed',
     baseUrl: 'https://www.2embed.cc',
     fallbackHosts: ['https://www.2embed.cc'],
     priority: 3,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
+    sandboxProfile: 'permissive',
   },
   {
     id: 'vidfast',
@@ -112,18 +125,28 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
+    sandboxProfile: 'permissive',
   },
   {
     id: 'vidlink',
-    label: 'VidLink (ads)',
+    label: 'VidLink',
     baseUrl: 'https://vidlink.pro',
     fallbackHosts: ['https://vidlink.pro'],
     priority: 5,
     enabled: true,
     supportsDirect: true,
     supportsIframe: true,
+    sandboxProfile: 'permissive',
   },
 ];
+
+export function getProviderSandboxProfile(providerId: string): SandboxProfile {
+  const key = normalizeProviderKey(providerId);
+  if (key === 'vidsrc' || key === '4khdhub' || key === 'direct') {
+    return 'strict';
+  }
+  return 'permissive';
+}
 
 export function buildGuaranteedFallbackIframes(
   tmdbId: string,
@@ -139,15 +162,33 @@ export function buildGuaranteedFallbackIframes(
   const parsedTs = Date.parse(lkg.updatedAt);
   const isFresh24h = Number.isFinite(parsedTs) && Date.now() - parsedTs <= LAST_KNOWN_GOOD_MAX_AGE_MS;
 
-  // Only emit players verified within the last 24h (with vixsrc/vidlink as persisted cold-start set)
   const allowedIframes = new Set<string>(
     isFresh24h && lkg.verifiedIframes.length > 0
       ? lkg.verifiedIframes
-      : []
+      : ['vidsrc', 'vixsrc', 'vidlink']
   );
 
   const out: NormalizedSourceItem[] = [];
 
+  // 1. Strict clean iframe first: vidsrc.pm
+  if (allowedIframes.has('vidsrc')) {
+    const vidsrcUrl =
+      type === 'tv'
+        ? `https://vidsrc.pm/embed/tv/${cleanId}/${s}/${e}`
+        : `https://vidsrc.pm/embed/movie/${cleanId}`;
+    out.push({
+      id: `fallback-vidsrc-${type}-${cleanId}`,
+      label: 'VidSrc',
+      provider: 'vidsrc',
+      quality: '1080p',
+      kind: 'iframe',
+      url: vidsrcUrl,
+      isFallback: true,
+      sandboxProfile: 'strict',
+    });
+  }
+
+  // 2. Permissive iframe: vixsrc.to (requires allow-top-navigation-by-user-activation)
   if (allowedIframes.has('vixsrc')) {
     const vixsrcUrl =
       type === 'tv'
@@ -161,10 +202,29 @@ export function buildGuaranteedFallbackIframes(
       kind: 'iframe',
       url: vixsrcUrl,
       isFallback: true,
+      sandboxProfile: 'permissive',
     });
   }
 
-  // VidLink stays strictly last (shows in-player banner ads)
+  // 3. Permissive iframe: 2embed.cc
+  if (allowedIframes.has('2embed')) {
+    const embed2Url =
+      type === 'tv'
+        ? `https://www.2embed.cc/embedtv/${cleanId}&s=${s}&e=${e}`
+        : `https://www.2embed.cc/embed/${cleanId}`;
+    out.push({
+      id: `fallback-2embed-${type}-${cleanId}`,
+      label: '2Embed',
+      provider: '2embed',
+      quality: '1080p',
+      kind: 'iframe',
+      url: embed2Url,
+      isFallback: true,
+      sandboxProfile: 'permissive',
+    });
+  }
+
+  // 4. VidLink strictly last (in-player banner ads)
   if (allowedIframes.has('vidlink')) {
     const vidlinkUrl =
       type === 'tv'
@@ -178,6 +238,7 @@ export function buildGuaranteedFallbackIframes(
       kind: 'iframe',
       url: vidlinkUrl,
       isFallback: true,
+      sandboxProfile: 'permissive',
     });
   }
 

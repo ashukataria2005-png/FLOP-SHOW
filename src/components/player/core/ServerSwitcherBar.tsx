@@ -58,6 +58,7 @@ export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({
 
       {servers.map((srv) => {
         const isActive = srv.id === activeServerId;
+        const showAdsChip = srv.kind === 'iframe' && srv.sandboxProfile !== 'strict';
         return (
           <button
             key={srv.id}
@@ -85,10 +86,10 @@ export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({
               whiteSpace: 'nowrap',
               transition: 'all 0.15s ease',
             }}
-            title={`${srv.label} (${srv.quality}) — ${srv.kind.toUpperCase()}${srv.kind === 'iframe' ? ' (ads)' : ''}${srv.isFallback ? ' (Fallback server)' : ''}`}
+            title={`${srv.label} (${srv.quality}) — ${srv.kind.toUpperCase()}${showAdsChip ? ' (ads)' : ''}${srv.isFallback ? ' (Fallback server)' : ''}`}
           >
             <span>{srv.label}</span>
-            {srv.kind === 'iframe' && (
+            {showAdsChip && (
               <span
                 style={{
                   fontSize: '9.5px',

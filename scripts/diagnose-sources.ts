@@ -256,7 +256,7 @@ async function main() {
   const workingIframeProviders = iframeRows
     .filter((r) => r.movie278 !== 'DEAD' && r.tv1399 !== 'DEAD')
     .map((r) => r.provider);
-  const verifiedFallbacks = ['vixsrc', 'vidlink'].filter((id) =>
+  const verifiedFallbacks = ['vidsrc', 'vixsrc', '2embed', 'vidlink'].filter((id) =>
     iframeRows.some((r) => r.provider === id)
   );
 
@@ -276,8 +276,9 @@ async function main() {
   const fallbacks27205 = buildGuaranteedFallbackIframes('27205', 'movie');
   const hasFallbacks = [fallbacks278, fallbacks1399, fallbacks27205].every(
     (list) =>
-      list.some((s) => s.provider === 'vixsrc' && s.isFallback === true) &&
-      list.some((s) => s.provider === 'vidlink' && s.isFallback === true)
+      list.some((s) => s.provider === 'vidsrc' && s.sandboxProfile === 'strict' && s.isFallback === true) &&
+      list.some((s) => s.provider === 'vixsrc' && s.sandboxProfile === 'permissive' && s.isFallback === true) &&
+      list.some((s) => s.provider === 'vidlink' && s.sandboxProfile === 'permissive' && s.isFallback === true)
   );
 
   const totalPlayableChain = playableApiProviders.length + Math.min(2, workingIframeProviders.length);

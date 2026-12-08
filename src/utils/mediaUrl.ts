@@ -14,6 +14,7 @@ export interface PlayerServerOption {
   kind: SourceKind;
   url: string;
   headers?: Record<string, string>;
+  isFallback?: boolean;
 }
 
 export function sourceItemToServerOption(item: NormalizedSourceItem): PlayerServerOption {
@@ -25,6 +26,7 @@ export function sourceItemToServerOption(item: NormalizedSourceItem): PlayerServ
     kind: item.kind,
     url: item.url,
     ...(item.headers ? { headers: item.headers } : {}),
+    ...(item.isFallback ? { isFallback: true } : {}),
   };
 }
 

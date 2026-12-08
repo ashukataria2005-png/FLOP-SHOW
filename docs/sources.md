@@ -108,3 +108,38 @@ If you ever need to revert Source Engine v2 back to `main`:
    - Before rolling back code that queries dropped `vcdn_*` or `content_provider_mappings` schema, restore your pre-deployment PostgreSQL/SQLite snapshot taken prior to deploying `feat/source-engine-v2`.
 4. **Environment Variable Restore**:
    - Restore legacy `VCDN_*` variables in Render Dashboard if reverting to pre-v2 code, and optionally remove `SOURCE_API_URL` / `SOURCE_API_KEY`.
+
+---
+
+## 7. Live Provider Self-Test (`npm run sources:check`)
+
+Run the live check script at any time to verify provider reachability across TMDB `278` (movie), `1399` (`tv` S1E1), and `27205` (movie) plus guaranteed fallback iframes (`videasy`, `vidlink`):
+
+```bash
+npm run sources:check
+```
+
+The command exits non-zero if fewer than 2 providers are `LIVE` or if the guaranteed `isFallback: true` iframes are missing.
+
+---
+
+## 8. Live Diagnosis Table & Repairs Applied
+
+Initial live diagnosis run (`scripts/diagnose-sources.ts`) against real provider hosts:
+
+| Provider | Initial Base URL | Base HTTP | Redirects | Cloudflare | Movie 278 | TV 1399 s1e1 | Classification | Action Taken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `vidlink` | `https://vidlink.pro` | `200` | `0` | No | `200` | `200` | `LIVE` | Kept + added as guaranteed fallback iframe |
+| `vidfast` | `https://vidfast.pro` | `200` | `1` (`vidfast.vc`) | No | `200` | `200` | `LIVE` | Kept with `fallbackHosts: ['https://vidfast.pro', 'https://vidfast.vc']` |
+| `vixsrc` | `https://vixsrc.to` | `403` | `0` | Yes (`Just a moment...`) | `403` | `ERR` | `CLOUDFLARE` | Added browser headers (`User-Agent`, `Accept`, `Accept-Language`, `Referer`, `Origin`) + warm cookie jar + 15m failure cooldown |
+| `rivestream` | `https://rivestream.org` | `ERR` | `0` | No | `ERR` | `ERR` | `DEAD_DOMAIN` | Removed (`.org`, `.live`, `.app` all timed out) |
+| `vidcloud` | `https://vidcloud.pro` | `ERR` | `0` | No | `ERR` | `ERR` | `DEAD_DOMAIN` | Removed (unreachable) |
+| `vidsrc` | `https://vidsrc.cc` | `ERR` | `0` | No | `ERR` | `ERR` | `DEAD_DOMAIN` | Replaced dead `.cc` host with verified `https://vidsrc.pm` (`200` on Movie 278, TV 1399 s1e1, Movie 27205) |
+| `2embed` | `https://www.2embed.cc` | `200` | `0` | No | `200` | `200` | `LIVE` | Kept |
+| `videasy` | `https://player.videasy.net` | `ERR` (local) | `1` | No | `ERR` (local) | `ERR` (local) | `DEAD_DOMAIN` (local) | Added as last-resort `isFallback: true` iframe (`https://player.videasy.net/movie/{tmdbId}` / `/tv/{tmdbId}/{s}/{e}`) |
+
+### Post-Repair Verification (`npm run sources:check`)
+- **4/6 providers `LIVE`** (`vidlink`, `vidfast`, `vidsrc.pm`, `2embed`), **`1` `CLOUDFLARE`** (`vixsrc`), **`1` `DEAD_DOMAIN` locally** (`videasy` reachable from non-blocked regions, kept strictly as `isFallback: true` per spec).
+- **`/api/sources` guarantees**: hard 6s per-provider timeout, `<9s` total response budget, 15-minute cooldown circuit breaker after 3 consecutive provider failures, strict sort order (`hls`/`mp4` -> API/live `iframe` -> `isFallback: true` iframes), and never returns `[]`.
+- **Player updates**: `"Fallback server"` chip in `ServerSwitcherBar`, 6-second `loadeddata` auto-advance watchdog, TMDB ID displayed on the final retry panel, and session in-memory source list cache in `AppContext`.
+

@@ -85,9 +85,23 @@ export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({
               whiteSpace: 'nowrap',
               transition: 'all 0.15s ease',
             }}
-            title={`${srv.label} (${srv.quality}) — ${srv.kind.toUpperCase()}`}
+            title={`${srv.label} (${srv.quality}) — ${srv.kind.toUpperCase()}${srv.isFallback ? ' (Fallback server)' : ''}`}
           >
             <span>{srv.label}</span>
+            {srv.isFallback && (
+              <span
+                style={{
+                  fontSize: '9.5px',
+                  fontWeight: 700,
+                  padding: '1px 5px',
+                  borderRadius: '4px',
+                  backgroundColor: 'rgba(245, 158, 11, 0.22)',
+                  color: '#FCD34D',
+                }}
+              >
+                Fallback server
+              </span>
+            )}
             <span
               style={{
                 fontSize: '10px',

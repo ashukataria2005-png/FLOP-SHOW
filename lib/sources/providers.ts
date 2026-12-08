@@ -8,6 +8,7 @@ export interface ProviderConfig {
   id: string;
   label: string;
   baseUrl: string;
+  fallbackHosts?: string[];
   priority: number;
   enabled: boolean;
   supportsDirect: boolean;
@@ -22,6 +23,7 @@ export interface NormalizedSourceItem {
   kind: SourceKind;
   url: string;
   headers?: Record<string, string>;
+  isFallback?: boolean;
 }
 
 export interface SourceEngineConfig {
@@ -51,52 +53,38 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     id: 'vidlink',
     label: 'VidLink Direct',
     baseUrl: 'https://vidlink.pro',
+    fallbackHosts: ['https://vidlink.pro'],
     priority: 1,
     enabled: true,
     supportsDirect: true,
-    supportsIframe: false,
+    supportsIframe: true,
   },
   {
     id: 'vidfast',
     label: 'VidFast Direct',
     baseUrl: 'https://vidfast.pro',
+    fallbackHosts: ['https://vidfast.pro', 'https://vidfast.vc'],
     priority: 2,
     enabled: true,
     supportsDirect: true,
-    supportsIframe: false,
+    supportsIframe: true,
   },
   {
     id: 'vixsrc',
     label: 'VixSrc Direct',
     baseUrl: 'https://vixsrc.to',
+    fallbackHosts: ['https://vixsrc.to'],
     priority: 3,
     enabled: true,
     supportsDirect: true,
     supportsIframe: false,
   },
   {
-    id: 'rivestream',
-    label: 'RiveStream',
-    baseUrl: 'https://rivestream.org',
-    priority: 4,
-    enabled: true,
-    supportsDirect: true,
-    supportsIframe: true,
-  },
-  {
-    id: 'vidcloud',
-    label: 'VidCloud',
-    baseUrl: 'https://vidcloud.pro',
-    priority: 5,
-    enabled: true,
-    supportsDirect: true,
-    supportsIframe: true,
-  },
-  {
     id: 'vidsrc',
     label: 'VidSrc Fallback',
-    baseUrl: 'https://vidsrc.cc',
-    priority: 6,
+    baseUrl: 'https://vidsrc.pm',
+    fallbackHosts: ['https://vidsrc.pm'],
+    priority: 4,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
@@ -105,12 +93,65 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     id: '2embed',
     label: '2Embed Fallback',
     baseUrl: 'https://www.2embed.cc',
-    priority: 7,
+    fallbackHosts: ['https://www.2embed.cc'],
+    priority: 5,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'videasy',
+    label: 'Videasy Fallback',
+    baseUrl: 'https://player.videasy.net',
+    fallbackHosts: ['https://player.videasy.net'],
+    priority: 6,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
   },
 ];
+
+export function buildGuaranteedFallbackIframes(
+  tmdbId: string,
+  type: 'movie' | 'tv',
+  season = 1,
+  episode = 1
+): NormalizedSourceItem[] {
+  const cleanId = encodeURIComponent(tmdbId.trim());
+  const s = Math.max(1, season);
+  const e = Math.max(1, episode);
+
+  const videasyUrl =
+    type === 'tv'
+      ? `https://player.videasy.net/tv/${cleanId}/${s}/${e}`
+      : `https://player.videasy.net/movie/${cleanId}`;
+
+  const vidlinkUrl =
+    type === 'tv'
+      ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
+      : `https://vidlink.pro/movie/${cleanId}`;
+
+  return [
+    {
+      id: `fallback-videasy-${type}-${cleanId}`,
+      label: 'Videasy',
+      provider: 'videasy',
+      quality: '1080p',
+      kind: 'iframe',
+      url: videasyUrl,
+      isFallback: true,
+    },
+    {
+      id: `fallback-vidlink-${type}-${cleanId}`,
+      label: 'VidLink',
+      provider: 'vidlink',
+      quality: '1080p',
+      kind: 'iframe',
+      url: vidlinkUrl,
+      isFallback: true,
+    },
+  ];
+}
 
 export const DEFAULT_SOURCE_ENGINE_CONFIG: SourceEngineConfig = {
   strategy: 'direct-then-iframe',
@@ -162,6 +203,9 @@ export function mergeWithDefaultProviders(
         baseUrl: typeof raw.baseUrl === 'string' && /^https?:\/\//i.test(raw.baseUrl.trim())
           ? raw.baseUrl.trim().replace(/\/+$/, '')
           : base.baseUrl,
+        fallbackHosts: Array.isArray(raw.fallbackHosts)
+          ? raw.fallbackHosts.filter((h): h is string => typeof h === 'string' && /^https?:\/\//i.test(h.trim()))
+          : base.fallbackHosts,
         priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority)
           ? raw.priority
           : ordered.length + 1,

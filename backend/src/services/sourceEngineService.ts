@@ -11,6 +11,7 @@ import {
   SourceEngineConfig,
   SourceKind,
   SourceStrategy,
+  buildGuaranteedFallbackIframes,
   findConfiguredProvider,
   mergeWithDefaultProviders,
   normalizeProviderKey,
@@ -19,16 +20,117 @@ import {
 const SOURCE_CONFIG_SETTING_KEY = 'source_engine_v2_config';
 const SOURCE_CACHE_TTL_MS = 10 * 60 * 1000;
 const HEAD_TIMEOUT_MS = 4000;
+const PROVIDER_TIMEOUT_MS = 6000;
+const OVERALL_REQUEST_BUDGET_MS = 8500;
+const HEALTH_FAILURE_THRESHOLD = 3;
+const HEALTH_SKIP_DURATION_MS = 15 * 60 * 1000;
+const COOKIE_JAR_TTL_MS = 20 * 60 * 1000;
 
 interface CacheEntry {
   expiresAt: number;
   items: NormalizedSourceItem[];
 }
 
+interface ProviderFailureState {
+  consecutiveFailures: number;
+  skipUntil: number;
+}
+
+interface HostCookieEntry {
+  cookie: string;
+  expiresAt: number;
+}
+
 const sourceCache = new Map<string, CacheEntry>();
+const providerHealthMemory = new Map<string, ProviderFailureState>();
+const hostCookieJar = new Map<string, HostCookieEntry>();
 
 export function invalidateSourceEngineCache(): void {
   sourceCache.clear();
+}
+
+function buildBrowserHeaders(targetUrl: string, extra?: Record<string, string>): Record<string, string> {
+  let origin = 'https://flopshow.app';
+  let host = '';
+  try {
+    const parsed = new URL(targetUrl);
+    origin = parsed.origin;
+    host = parsed.host;
+  } catch {
+    // keep default origin
+  }
+
+  const headers: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Referer: `${origin}/`,
+    Origin: origin,
+    ...(extra || {}),
+  };
+
+  if (host) {
+    const jarEntry = hostCookieJar.get(host);
+    if (jarEntry && jarEntry.expiresAt > Date.now() && !headers['Cookie']) {
+      headers['Cookie'] = jarEntry.cookie;
+    }
+  }
+
+  return headers;
+}
+
+function captureCookiesFromResponse(targetUrl: string, res: globalThis.Response): void {
+  try {
+    const host = new URL(targetUrl).host;
+    const rawCookies =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie()
+        : res.headers.get('set-cookie')
+          ? [res.headers.get('set-cookie') as string]
+          : [];
+    if (rawCookies.length === 0) return;
+
+    const pairs = rawCookies
+      .map((c) => c.split(';')[0]?.trim())
+      .filter((p): p is string => Boolean(p && p.includes('=')));
+    if (pairs.length > 0) {
+      hostCookieJar.set(host, {
+        cookie: pairs.join('; '),
+        expiresAt: Date.now() + COOKIE_JAR_TTL_MS,
+      });
+    }
+  } catch {
+    // ignore malformed URL or header errors
+  }
+}
+
+function shouldSkipProvider(providerId: string): boolean {
+  const entry = providerHealthMemory.get(providerId);
+  if (!entry) return false;
+  if (entry.skipUntil > Date.now()) {
+    return true;
+  }
+  // 15-minute cooldown elapsed -> allow one retry probe
+  if (entry.skipUntil > 0 && entry.skipUntil <= Date.now()) {
+    entry.skipUntil = 0;
+  }
+  return false;
+}
+
+function recordProviderSuccess(providerId: string): void {
+  providerHealthMemory.delete(providerId);
+}
+
+function recordProviderFailure(providerId: string): void {
+  const prev = providerHealthMemory.get(providerId) || { consecutiveFailures: 0, skipUntil: 0 };
+  const nextCount = prev.consecutiveFailures + 1;
+  const skipUntil =
+    nextCount >= HEALTH_FAILURE_THRESHOLD ? Date.now() + HEALTH_SKIP_DURATION_MS : 0;
+  providerHealthMemory.set(providerId, {
+    consecutiveFailures: nextCount,
+    skipUntil,
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -116,10 +218,7 @@ function isSafeHttpUrl(rawUrl: string): boolean {
 async function isUrlAlive(url: string, headers?: Record<string, string>): Promise<boolean> {
   if (!isSafeHttpUrl(url)) return false;
 
-  const reqHeaders: Record<string, string> = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-    ...(headers || {}),
-  };
+  const reqHeaders = buildBrowserHeaders(url, headers);
 
   try {
     const headRes = await fetch(url, {
@@ -128,12 +227,13 @@ async function isUrlAlive(url: string, headers?: Record<string, string>): Promis
       redirect: 'follow',
       signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
     });
+    captureCookiesFromResponse(url, headRes);
 
     if (headRes.status >= 200 && headRes.status < 400) {
       return true;
     }
 
-    // Some media CDNs reject HEAD with 405; try a 1-byte range GET inside the 4s budget
+    // Some media CDNs reject HEAD with 405/501; try a 1-byte range GET inside the 4s budget
     if (headRes.status === 405 || headRes.status === 501) {
       const rangeRes = await fetch(url, {
         method: 'GET',
@@ -141,6 +241,7 @@ async function isUrlAlive(url: string, headers?: Record<string, string>): Promis
         redirect: 'follow',
         signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
       });
+      captureCookiesFromResponse(url, rangeRes);
       try {
         await rangeRes.body?.cancel();
       } catch {
@@ -302,7 +403,7 @@ function extractRawSourceList(payload: unknown): Record<string, unknown>[] {
   }
   if (!isRecord(payload)) return [];
 
-  for (const key of ['sources', 'streams', 'results', 'data']) {
+  for (const key of ['sources', 'streams', 'results', 'data', 'links']) {
     const val = payload[key];
     if (Array.isArray(val)) {
       return val.filter(isRecord);
@@ -313,7 +414,14 @@ function extractRawSourceList(payload: unknown): Record<string, unknown>[] {
     }
   }
 
-  if (typeof payload.url === 'string') {
+  if (isRecord(payload.stream)) {
+    const streamUrl = readString(payload.stream, ['playlist', 'url', 'file', 'src']);
+    if (streamUrl) {
+      return [{ ...payload.stream, url: streamUrl }];
+    }
+  }
+
+  if (typeof payload.url === 'string' || typeof payload.file === 'string' || typeof payload.link === 'string') {
     return [payload];
   }
 
@@ -330,7 +438,7 @@ function normalizeUpstreamSources(
   const normalized: Array<NormalizedSourceItem & { priority: number; qScore: number }> = [];
 
   rawList.forEach((raw, idx) => {
-    const rawUrl = readString(raw, ['url', 'streamUrl', 'file', 'src', 'embedUrl']);
+    const rawUrl = readString(raw, ['url', 'playlist', 'streamUrl', 'file', 'link', 'src', 'embedUrl']);
     if (!rawUrl) return;
     const url = resolveUpstreamUrl(rawUrl);
     if (!isSafeHttpUrl(url)) return;
@@ -380,22 +488,153 @@ function normalizeUpstreamSources(
       kind,
       url,
       ...(headers ? { headers } : {}),
+      isFallback: false,
       priority: matchedProvider?.priority ?? 999,
       qScore: parseQualityScore(quality),
     });
   });
 
   normalized.sort((a, b) => {
-    if (engineCfg.strategy === 'direct-then-iframe') {
-      const kindRank = (k: SourceKind): number => (k === 'hls' ? 0 : k === 'mp4' ? 1 : 2);
-      const kd = kindRank(a.kind) - kindRank(b.kind);
-      if (kd !== 0) return kd;
-    }
+    const kindRank = (k: SourceKind): number => (k === 'hls' ? 0 : k === 'mp4' ? 1 : 2);
+    const kd = kindRank(a.kind) - kindRank(b.kind);
+    if (kd !== 0) return kd;
     if (a.priority !== b.priority) return a.priority - b.priority;
     return b.qScore - a.qScore;
   });
 
   return normalized.map(({ priority: _p, qScore: _q, ...item }) => item);
+}
+
+function buildDirectProviderEmbedUrl(
+  providerId: string,
+  host: string,
+  tmdbId: string,
+  type: 'movie' | 'tv',
+  season: number,
+  episode: number
+): string | null {
+  const base = host.replace(/\/+$/, '');
+  const id = encodeURIComponent(tmdbId);
+  switch (providerId) {
+    case 'vidlink':
+      return type === 'tv' ? `${base}/tv/${id}/${season}/${episode}` : `${base}/movie/${id}`;
+    case 'vidfast':
+      return type === 'tv' ? `${base}/tv/${id}/${season}/${episode}` : `${base}/movie/${id}`;
+    case 'vidsrc':
+      return type === 'tv' ? `${base}/embed/tv/${id}/${season}/${episode}` : `${base}/embed/movie/${id}`;
+    case '2embed':
+      return type === 'tv' ? `${base}/embedtv/${id}&s=${season}&e=${episode}` : `${base}/embed/${id}`;
+    case 'videasy':
+      return type === 'tv' ? `${base}/tv/${id}/${season}/${episode}` : `${base}/movie/${id}`;
+    default:
+      return null;
+  }
+}
+
+async function probeDirectProvidersWithBudget(
+  engineCfg: SourceEngineConfig,
+  tmdbId: string,
+  type: 'movie' | 'tv',
+  season: number,
+  episode: number,
+  budgetMs: number,
+  onlyProviderId?: string
+): Promise<NormalizedSourceItem[]> {
+  if (budgetMs < 800 || engineCfg.strategy === 'direct-only') {
+    return [];
+  }
+
+  const eligible = engineCfg.providers.filter((p) => {
+    if (onlyProviderId && p.id !== onlyProviderId) return false;
+    if (!p.enabled && !onlyProviderId) return false;
+    if (!p.supportsIframe) return false;
+    if (shouldSkipProvider(p.id)) return false;
+    return true;
+  });
+
+  if (eligible.length === 0) return [];
+
+  const perProviderTimeout = Math.min(PROVIDER_TIMEOUT_MS, budgetMs);
+
+  const settled = await Promise.all(
+    eligible.map(async (provider): Promise<NormalizedSourceItem | null> => {
+      const hosts = provider.fallbackHosts && provider.fallbackHosts.length > 0
+        ? provider.fallbackHosts
+        : [provider.baseUrl];
+
+      for (const host of hosts) {
+        const candidateUrl = buildDirectProviderEmbedUrl(
+          provider.id,
+          host,
+          tmdbId,
+          type,
+          season,
+          episode
+        );
+        if (!candidateUrl) continue;
+
+        try {
+          const res = await fetch(candidateUrl, {
+            method: 'GET',
+            headers: buildBrowserHeaders(candidateUrl),
+            redirect: 'follow',
+            signal: AbortSignal.timeout(perProviderTimeout),
+          });
+          captureCookiesFromResponse(candidateUrl, res);
+          const snippet = await res.text().catch(() => '');
+          const lower = snippet.toLowerCase();
+          const isCf =
+            (res.headers.get('cf-mitigated') || '').toLowerCase().includes('challenge') ||
+            lower.includes('just a moment...') ||
+            lower.includes('/cdn-cgi/challenge-platform/');
+
+          if (res.status >= 200 && res.status < 400 && !isCf) {
+            recordProviderSuccess(provider.id);
+            return {
+              id: `${provider.id}-iframe-${tmdbId}`,
+              label: provider.label,
+              provider: provider.id,
+              quality: '1080p',
+              kind: 'iframe',
+              url: candidateUrl,
+              isFallback: false,
+            };
+          }
+        } catch {
+          // try next fallback host if present
+        }
+      }
+
+      recordProviderFailure(provider.id);
+      return null;
+    })
+  );
+
+  return settled.filter((item): item is NormalizedSourceItem => item !== null);
+}
+
+function appendGuaranteedFallbacks(
+  primarySources: NormalizedSourceItem[],
+  tmdbId: string,
+  type: 'movie' | 'tv',
+  season: number,
+  episode: number
+): NormalizedSourceItem[] {
+  const fallbacks = buildGuaranteedFallbackIframes(tmdbId, type, season, episode);
+  const existingUrls = new Set(primarySources.map((s) => s.url.trim()));
+
+  // Strict ordering: direct hls/mp4 -> non-fallback iframes -> isFallback iframes
+  const kindRank = (s: NormalizedSourceItem): number => {
+    if (s.isFallback) return 3;
+    if (s.kind === 'hls') return 0;
+    if (s.kind === 'mp4') return 1;
+    return 2;
+  };
+
+  const orderedPrimary = [...primarySources].sort((a, b) => kindRank(a) - kindRank(b));
+  const tailFallbacks = fallbacks.filter((fb) => !existingUrls.has(fb.url.trim()));
+
+  return [...orderedPrimary, ...tailFallbacks];
 }
 
 export async function resolveSourcesForTitle(params: {
@@ -411,17 +650,18 @@ export async function resolveSourcesForTitle(params: {
   strategy: SourceStrategy;
   upstreamConfigured: boolean;
 }> {
+  const startedAt = Date.now();
   const engineCfg = await getSourceEngineConfig();
-  const s = params.type === 'tv' ? Math.max(1, params.season ?? 1) : 0;
-  const e = params.type === 'tv' ? Math.max(1, params.episode ?? 1) : 0;
+  const s = params.type === 'tv' ? Math.max(1, params.season ?? 1) : 1;
+  const e = params.type === 'tv' ? Math.max(1, params.episode ?? 1) : 1;
   const enabledSig = engineCfg.providers
     .map((p) => `${p.id}:${p.priority}:${p.enabled ? 1 : 0}`)
     .join(',');
-  const cacheKey = `${params.type}:${params.tmdbId}:${s}:${e}:${engineCfg.strategy}:${enabledSig}:${params.onlyProviderId || 'all'}`;
+  const cacheKey = `${params.type}:${params.tmdbId}:${params.type === 'tv' ? s : 0}:${params.type === 'tv' ? e : 0}:${engineCfg.strategy}:${enabledSig}:${params.onlyProviderId || 'all'}`;
 
   if (!params.bypassCache) {
     const hit = sourceCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
+    if (hit && hit.expiresAt > Date.now() && hit.items.length > 0) {
       return {
         sources: hit.items,
         cached: true,
@@ -431,54 +671,76 @@ export async function resolveSourcesForTitle(params: {
     }
   }
 
-  if (!isSourceEngineConfigured()) {
-    return {
-      sources: [],
-      cached: false,
-      strategy: engineCfg.strategy,
-      upstreamConfigured: false,
+  let verifiedPrimary: NormalizedSourceItem[] = [];
+
+  if (isSourceEngineConfigured()) {
+    const basePath =
+      params.type === 'tv' ? SOURCE_API_ENDPOINTS.tvStreams : SOURCE_API_ENDPOINTS.movieStreams;
+    const endpoint = new URL(`${config.sourceApiUrl}${basePath}/${encodeURIComponent(params.tmdbId)}`);
+    endpoint.searchParams.set('season', params.type === 'tv' ? String(s) : '');
+    endpoint.searchParams.set('episode', params.type === 'tv' ? String(e) : '');
+    endpoint.searchParams.set('ENABLE_PROXY', 'true');
+    if (params.onlyProviderId) {
+      endpoint.searchParams.set('provider', params.onlyProviderId);
+    }
+
+    const reqHeaders: Record<string, string> = {
+      ...buildBrowserHeaders(endpoint.toString()),
+      Accept: 'application/json',
     };
+    if (config.sourceApiKey) {
+      reqHeaders['Authorization'] = `Bearer ${config.sourceApiKey}`;
+      reqHeaders['X-API-Key'] = config.sourceApiKey;
+    }
+
+    const remainingBeforeUpstream = Math.max(1000, OVERALL_REQUEST_BUDGET_MS - (Date.now() - startedAt));
+    const upstreamTimeout = Math.min(PROVIDER_TIMEOUT_MS, remainingBeforeUpstream);
+
+    try {
+      const upstreamRes = await fetch(endpoint.toString(), {
+        method: 'GET',
+        headers: reqHeaders,
+        signal: AbortSignal.timeout(upstreamTimeout),
+      });
+
+      if (upstreamRes.ok) {
+        const payload: unknown = await upstreamRes.json();
+        const candidates = normalizeUpstreamSources(payload, engineCfg, params.onlyProviderId);
+        const remainingForHead = Math.max(500, OVERALL_REQUEST_BUDGET_MS - (Date.now() - startedAt));
+
+        if (candidates.length > 0 && remainingForHead >= 800) {
+          const aliveResults = await Promise.all(
+            candidates.map(async (item) => ((await isUrlAlive(item.url, item.headers)) ? item : null))
+          );
+          verifiedPrimary = aliveResults.filter((item): item is NormalizedSourceItem => item !== null);
+        }
+      }
+    } catch {
+      // Cold/timeout on upstream API -> fall through inside <9s budget
+    }
   }
 
-  const basePath =
-    params.type === 'tv' ? SOURCE_API_ENDPOINTS.tvStreams : SOURCE_API_ENDPOINTS.movieStreams;
-  const endpoint = new URL(`${config.sourceApiUrl}${basePath}/${encodeURIComponent(params.tmdbId)}`);
-  endpoint.searchParams.set('season', params.type === 'tv' ? String(s) : '');
-  endpoint.searchParams.set('episode', params.type === 'tv' ? String(e) : '');
-  endpoint.searchParams.set('ENABLE_PROXY', 'true');
-  if (params.onlyProviderId) {
-    endpoint.searchParams.set('provider', params.onlyProviderId);
+  // If upstream API returned 0 results or was cold/unconfigured, probe live embed providers within remaining budget
+  const remainingBudget = OVERALL_REQUEST_BUDGET_MS - (Date.now() - startedAt);
+  if (verifiedPrimary.length === 0 && remainingBudget >= 1000) {
+    verifiedPrimary = await probeDirectProvidersWithBudget(
+      engineCfg,
+      params.tmdbId,
+      params.type,
+      s,
+      e,
+      remainingBudget,
+      params.onlyProviderId
+    );
   }
 
-  const reqHeaders: Record<string, string> = { Accept: 'application/json' };
-  if (config.sourceApiKey) {
-    reqHeaders['Authorization'] = `Bearer ${config.sourceApiKey}`;
-    reqHeaders['X-API-Key'] = config.sourceApiKey;
-  }
-
-  const upstreamRes = await fetch(endpoint.toString(), {
-    method: 'GET',
-    headers: reqHeaders,
-    signal: AbortSignal.timeout(12000),
-  });
-
-  if (!upstreamRes.ok) {
-    return {
-      sources: [],
-      cached: false,
-      strategy: engineCfg.strategy,
-      upstreamConfigured: true,
-    };
-  }
-
-  const payload: unknown = await upstreamRes.json();
-  const candidates = normalizeUpstreamSources(payload, engineCfg, params.onlyProviderId);
-
-  // Drop dead URLs concurrently via HEAD check (4s timeout)
-  const aliveResults = await Promise.all(
-    candidates.map(async (item) => ((await isUrlAlive(item.url, item.headers)) ? item : null))
+  const finalSources = appendGuaranteedFallbacks(
+    verifiedPrimary,
+    params.tmdbId,
+    params.type,
+    s,
+    e
   );
-  const verified = aliveResults.filter((item): item is NormalizedSourceItem => item !== null);
 
   if (sourceCache.size > 300) {
     const oldest = sourceCache.keys().next().value;
@@ -486,14 +748,14 @@ export async function resolveSourcesForTitle(params: {
   }
   sourceCache.set(cacheKey, {
     expiresAt: Date.now() + SOURCE_CACHE_TTL_MS,
-    items: verified,
+    items: finalSources,
   });
 
   return {
-    sources: verified,
+    sources: finalSources,
     cached: false,
     strategy: engineCfg.strategy,
-    upstreamConfigured: true,
+    upstreamConfigured: isSourceEngineConfigured(),
   };
 }
 
@@ -519,30 +781,68 @@ export async function checkProvidersHealth(): Promise<{
 
   const providerChecks = await Promise.all(
     engineCfg.providers.map(async (provider): Promise<ProviderHealthEntry> => {
-      const started = Date.now();
-      try {
-        const res = await fetch(provider.baseUrl, {
-          method: 'HEAD',
-          redirect: 'follow',
-          signal: AbortSignal.timeout(3000),
-        });
-        const latencyMs = Date.now() - started;
-        return {
-          providerId: provider.id,
-          status: res.status < 400 ? 'healthy' : res.status < 500 ? 'degraded' : 'offline',
-          latencyMs,
-          checkedAt: now,
-          message: `HTTP ${res.status}`,
-        };
-      } catch (err: unknown) {
+      const mem = providerHealthMemory.get(provider.id);
+      if (mem && mem.skipUntil > Date.now()) {
         return {
           providerId: provider.id,
           status: 'offline',
           latencyMs: null,
           checkedAt: now,
-          message: err instanceof Error ? err.message : 'Unreachable',
+          message: 'Cooldown active (15m skip after repeated failures)',
         };
       }
+
+      const hosts =
+        provider.fallbackHosts && provider.fallbackHosts.length > 0
+          ? provider.fallbackHosts
+          : [provider.baseUrl];
+
+      for (const host of hosts) {
+        const started = Date.now();
+        try {
+          const res = await fetch(host, {
+            method: 'GET',
+            headers: buildBrowserHeaders(host),
+            redirect: 'follow',
+            signal: AbortSignal.timeout(4000),
+          });
+          captureCookiesFromResponse(host, res);
+          try {
+            await res.body?.cancel();
+          } catch {
+            // ignore body cancel
+          }
+          const latencyMs = Date.now() - started;
+          if (res.status < 400) {
+            return {
+              providerId: provider.id,
+              status: 'healthy',
+              latencyMs,
+              checkedAt: now,
+              message: `HTTP ${res.status}`,
+            };
+          }
+          if (res.status < 500) {
+            return {
+              providerId: provider.id,
+              status: 'degraded',
+              latencyMs,
+              checkedAt: now,
+              message: `HTTP ${res.status}`,
+            };
+          }
+        } catch {
+          // try next fallback host
+        }
+      }
+
+      return {
+        providerId: provider.id,
+        status: 'offline',
+        latencyMs: null,
+        checkedAt: now,
+        message: 'Unreachable',
+      };
     })
   );
 

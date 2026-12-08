@@ -21,6 +21,11 @@ Removed during `feat/source-engine-v2` Phase 1 teardown because the previous arc
 - `src/utils/movieBoxCrypto.ts` — Browser-side MovieBox request signer
 - `cloudflare-worker/moviebox-proxy.js` — Standalone MovieBox relay worker
 
+## Removed Stale / Dead-Domain Providers (Live Diagnosis)
+- `rivestream` (`rivestream.org` / `.live` / `.app`) — Removed after live diagnosis classified it `DEAD_DOMAIN` (all domains timed out).
+- `vidcloud` (`vidcloud.pro`) — Removed after live diagnosis classified it `DEAD_DOMAIN` (DNS/fetch failure).
+- `vidsrc.cc` — Replaced dead `.cc` host with working `https://vidsrc.pm`.
+
 ## Removed Env Vars & DB Schema Elements
 - Removed `VCDN_API_KEY`, `VCDN_WEBHOOK_SECRET`, `CINEPRO_BASE_URL`, `CINEPRO_API_KEY`, `CINEPRO_TIMEOUT_MS` from config/env examples.
 - Migration `022_drop_legacy_streaming_sources.sql`:

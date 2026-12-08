@@ -512,7 +512,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       stallTimerRef.current = null;
     }
 
-    // 5-second stall detector with no frames -> auto-advance to next server
+    // 6-second loadeddata watchdog with no frames -> auto-advance to next server
     stallTimerRef.current = window.setTimeout(() => {
       if (cancelled || hasRenderedFrameRef.current) return;
       if (video.currentTime > 0 || (video.readyState >= 2 && !video.paused)) {
@@ -525,7 +525,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         setIsPlaying(false);
         setErrorMessage('Stream stalled with no video frames. Please retry playback.');
       }
-    }, 5000);
+    }, 6000);
 
     const isHls = isHlsStreamUrl(activeUrl, source?.mimeType, activeServer?.kind || source?.format);
 
@@ -1469,9 +1469,14 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         >
           <AlertCircle size={44} color="#EF4444" style={{ margin: '0 auto 12px' }} />
           <h4 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '8px' }}>Playback Notice</h4>
-          <p style={{ fontSize: '14px', color: 'var(--text-secondary, #9CA3AF)', marginBottom: '20px', lineHeight: 1.5 }}>
+          <p style={{ fontSize: '14px', color: 'var(--text-secondary, #9CA3AF)', marginBottom: source?.tmdbId ? '8px' : '20px', lineHeight: 1.5 }}>
             {errorMessage}
           </p>
+          {source?.tmdbId && (
+            <p style={{ fontSize: '12px', color: '#6B7280', fontFamily: 'monospace', marginBottom: '18px' }}>
+              TMDB ID: {source.tmdbId}
+            </p>
+          )}
           <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
               onClick={handleRetry}

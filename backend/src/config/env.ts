@@ -84,13 +84,8 @@ export const config = {
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
-  // VCDN Media Storage & Video Streaming Provider
-  vcdnApiKey: process.env.VCDN_API_KEY?.trim() || '',
-  vcdnWebhookSecret: process.env.VCDN_WEBHOOK_SECRET?.trim() || '',
-  // CinePro / Licensed Streaming Provider Integration (OMSS Compliant)
-  cineproBaseUrl: process.env.CINEPRO_BASE_URL?.trim() || 'https://cinepro-core-lgqf.onrender.com',
-  cineproApiKey: process.env.CINEPRO_API_KEY?.trim() || '',
-  cineproTimeoutMs: process.env.CINEPRO_TIMEOUT_MS ? parseInt(process.env.CINEPRO_TIMEOUT_MS, 10) : 20000,
+  // Source Engine v2 (self-hosted TMDB-Embed-API, public no-auth endpoint)
+  sourceApiUrl: (process.env.SOURCE_API_URL || 'https://flopshow-api.onrender.com').trim().replace(/\/+$/, ''),
   // Telegram Payment Alert & 1-Click Bot Integration
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || '',
   telegramAdminChatId: process.env.TELEGRAM_ADMIN_CHAT_ID?.trim() || '',
@@ -100,15 +95,8 @@ export const config = {
     'https://flop-show-4a14.onrender.com',
 };
 
-export function isVcdnConfigured(): boolean {
-  return Boolean(config.vcdnApiKey && config.vcdnApiKey.length > 0);
-}
-
-export function isCineproConfigured(): boolean {
-  return Boolean(
-    (config.cineproApiKey && config.cineproApiKey.length > 0) ||
-    Boolean(config.cineproBaseUrl && config.cineproBaseUrl.trim().length > 0)
-  );
+export function isSourceEngineConfigured(): boolean {
+  return Boolean(config.sourceApiUrl && /^https?:\/\//i.test(config.sourceApiUrl));
 }
 
 export function isTelegramConfigured(): boolean {

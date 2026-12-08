@@ -11,6 +11,6 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src/**/*"],
+  "include": ["src/**/*", "../lib/**/*"],
   "exclude": ["src/tests/**/*", "src/scripts/old_seed.ts", "src/scripts/assertCatalogIntegrity.ts", "src/scripts/repairAndEnrichCatalog.ts"]
 }

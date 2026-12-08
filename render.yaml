@@ -10,5 +10,7 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://flop-show-4a14.onrender.com
+        value: https://flop-show-1.onrender.com
+      - key: SOURCE_API_URL
+        value: https://flopshow-api.onrender.com
 

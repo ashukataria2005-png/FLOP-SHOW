@@ -8,14 +8,6 @@ import { watchPassService } from './watchPassService.js';
 import { getAdapter } from '../db/adapter.js';
 import { adminService } from './adminService.js';
 import { parseYouTubeUrl, isValidMediaUrl } from '../utils/mediaUrl.js';
-import { cineproService } from './cineproService.js';
-import { isCineproConfigured } from '../config/env.js';
-import {
-  isLegacyOrInvalidPlaybackUrl,
-  resolveTmdbIdForStream,
-  buildEmbedServers,
-} from './streamExtractorService.js';
-
 
 export interface MediaPlayableResponse {
   mediaId?: string;
@@ -29,10 +21,6 @@ export interface MediaPlayableResponse {
   title: string;
   poster?: string;
   authorized: boolean;
-  vcdnVideoId?: string | null;
-  vcdnStatus?: string | null;
-  vcdnPlaybackUrl?: string | null;
-  mediaProvider?: string | null;
   maxResolution?: '720p' | '1080p';
   downloadAllowed?: boolean;
   quality?: string;
@@ -60,12 +48,6 @@ export const mediaService = {
       durationSeconds?: number;
       thumbnail?: string;
       isActive?: boolean;
-      vcdnVideoId?: string | null;
-      vcdnStatus?: string | null;
-      vcdnPlaybackUrl?: string | null;
-      vcdnEmbedUrl?: string | null;
-      vcdnThumbnailUrl?: string | null;
-      mediaProvider?: string | null;
     }
   ): Promise<MediaRecord> {
     const content = await contentRepository.findByIdOrSlug(contentId);
@@ -88,13 +70,9 @@ export const mediaService = {
     if (yt.isYouTube) {
       detectedSource = 'YOUTUBE';
     } else if (cleanUrl.startsWith('/uploads/') || cleanUrl.startsWith('uploads/')) {
-      // Relative upload paths from the file upload endpoint — treat as UPLOAD
       detectedSource = 'UPLOAD';
     } else if (cleanUrl.includes('cloudinary.com') || params.sourceType === 'UPLOAD') {
-      // Cloudinary hosted uploaded media — keep existing UPLOAD sourceType model
       detectedSource = 'UPLOAD';
-    } else if (cleanUrl.includes('vcdn.me') || params.vcdnVideoId) {
-      detectedSource = 'DIRECT_URL';
     } else if (detectedSource !== 'UPLOAD' && !isValidMediaUrl(cleanUrl)) {
       const err = new Error('Invalid URL. Please provide a valid http or https URL, or upload a file.');
       (err as any).statusCode = 400;
@@ -103,7 +81,6 @@ export const mediaService = {
 
     const now = new Date().toISOString();
     const mediaId = `med-${crypto.randomUUID()}`;
-    const mediaProvider = params.mediaProvider || (params.vcdnVideoId || cleanUrl.includes('vcdn.me') ? 'VCDN' : (detectedSource === 'YOUTUBE' ? 'YOUTUBE' : 'LOCAL'));
 
     await mediaRepository.create({
       id: mediaId,
@@ -116,26 +93,14 @@ export const mediaService = {
       durationSeconds: params.durationSeconds || 0,
       thumbnail: params.thumbnail || content.poster,
       isActive: params.isActive !== false ? 1 : 0,
-      vcdnVideoId: params.vcdnVideoId || null,
-      vcdnStatus: params.vcdnStatus || (params.vcdnVideoId ? 'PROCESSING' : null),
-      vcdnPlaybackUrl: params.vcdnPlaybackUrl || (cleanUrl.includes('vcdn.me') ? cleanUrl : null),
-      vcdnEmbedUrl: params.vcdnEmbedUrl || null,
-      vcdnThumbnailUrl: params.vcdnThumbnailUrl || null,
-      mediaProvider,
       now,
     });
 
-    // Synchronize to content table for backwards-compatibility
     if (params.mediaType === 'TRAILER') {
       await contentRepository.updateContent(content.id, { trailer_url: cleanUrl });
     } else if (params.mediaType === 'MAIN') {
       await contentRepository.updateContent(content.id, {
         video_url: cleanUrl,
-        vcdn_video_id: params.vcdnVideoId || content.vcdn_video_id || null,
-        vcdn_status: params.vcdnStatus || (params.vcdnVideoId ? 'PROCESSING' : content.vcdn_status) || null,
-        vcdn_playback_url: params.vcdnPlaybackUrl || (cleanUrl.includes('vcdn.me') ? cleanUrl : content.vcdn_playback_url) || null,
-        vcdn_embed_url: params.vcdnEmbedUrl || content.vcdn_embed_url || null,
-        media_provider: mediaProvider
       });
     }
 
@@ -156,12 +121,6 @@ export const mediaService = {
       durationSeconds?: number;
       thumbnail?: string;
       isActive?: boolean;
-      vcdnVideoId?: string | null;
-      vcdnStatus?: string | null;
-      vcdnPlaybackUrl?: string | null;
-      vcdnEmbedUrl?: string | null;
-      vcdnThumbnailUrl?: string | null;
-      mediaProvider?: string | null;
     }
   ): Promise<MediaRecord> {
     const db = getAdapter();
@@ -186,13 +145,9 @@ export const mediaService = {
     if (yt.isYouTube) {
       detectedSource = 'YOUTUBE';
     } else if (cleanUrl.startsWith('/uploads/') || cleanUrl.startsWith('uploads/')) {
-      // Relative upload paths from the file upload endpoint — treat as UPLOAD
       detectedSource = 'UPLOAD';
     } else if (cleanUrl.includes('cloudinary.com') || params.sourceType === 'UPLOAD') {
-      // Cloudinary hosted uploaded media — keep existing UPLOAD sourceType model
       detectedSource = 'UPLOAD';
-    } else if (cleanUrl.includes('vcdn.me') || params.vcdnVideoId) {
-      detectedSource = 'DIRECT_URL';
     } else if (detectedSource !== 'UPLOAD' && !isValidMediaUrl(cleanUrl)) {
       const err = new Error('Invalid URL. Please provide a valid http or https URL, or upload a file.');
       (err as any).statusCode = 400;
@@ -201,7 +156,6 @@ export const mediaService = {
 
     const now = new Date().toISOString();
     const mediaId = `med-${crypto.randomUUID()}`;
-    const mediaProvider = params.mediaProvider || (params.vcdnVideoId || cleanUrl.includes('vcdn.me') ? 'VCDN' : (detectedSource === 'YOUTUBE' ? 'YOUTUBE' : 'LOCAL'));
 
     await mediaRepository.create({
       id: mediaId,
@@ -214,24 +168,12 @@ export const mediaService = {
       durationSeconds: params.durationSeconds || episode.duration_seconds,
       thumbnail: params.thumbnail || episode.thumbnail,
       isActive: params.isActive !== false ? 1 : 0,
-      vcdnVideoId: params.vcdnVideoId || null,
-      vcdnStatus: params.vcdnStatus || (params.vcdnVideoId ? 'PROCESSING' : null),
-      vcdnPlaybackUrl: params.vcdnPlaybackUrl || (cleanUrl.includes('vcdn.me') ? cleanUrl : null),
-      vcdnEmbedUrl: params.vcdnEmbedUrl || null,
-      vcdnThumbnailUrl: params.vcdnThumbnailUrl || null,
-      mediaProvider,
       now,
     });
 
-    // Synchronize to episode table
     if (params.mediaType === 'MAIN') {
       await contentRepository.updateEpisode(episode.id, {
         video_url: cleanUrl,
-        vcdn_video_id: params.vcdnVideoId || episode.vcdn_video_id || null,
-        vcdn_status: params.vcdnStatus || (params.vcdnVideoId ? 'PROCESSING' : episode.vcdn_status) || null,
-        vcdn_playback_url: params.vcdnPlaybackUrl || (cleanUrl.includes('vcdn.me') ? cleanUrl : episode.vcdn_playback_url) || null,
-        vcdn_embed_url: params.vcdnEmbedUrl || episode.vcdn_embed_url || null,
-        media_provider: mediaProvider
       });
     }
 
@@ -328,62 +270,16 @@ export const mediaService = {
       mainVideoUrl = null;
     }
 
-    // Filter out temporary demo, Telegram, local download, or legacy embed URLs
-    if (mainVideoUrl && isLegacyOrInvalidPlaybackUrl(mainVideoUrl)) {
-      mainVideoUrl = null;
-    }
-
-    let resolvedSubtitles: Array<{ id?: string; label: string; language: string; url: string; format?: string }> | undefined = undefined;
-    let resolvedQuality: string | undefined = undefined;
-    let mediaProvider = mainMedia?.media_provider || content.media_provider || 'LOCAL';
-
-    // Unified vidsrc.mov TMDB embed fallback when no valid direct stream exists
     if (!mainVideoUrl) {
-      const resolvedTmdbId = await resolveTmdbIdForStream(content.id, 'movie');
-      const vidsrcServers = buildEmbedServers(resolvedTmdbId, 'movie');
-      if (vidsrcServers.length > 0) {
-        mainVideoUrl = vidsrcServers[0].embedUrl;
-        mediaProvider = 'CINEPRO';
-      }
-    }
-
-    // Legacy CinePro Resolution only if still unresolved:
-    if (!mainVideoUrl && (mediaProvider === 'CINEPRO' || isCineproConfigured())) {
-      try {
-        const streamSource = await cineproService.getMovieStream(content.id, content.title);
-        if (streamSource?.streamUrl && !isLegacyOrInvalidPlaybackUrl(streamSource.streamUrl)) {
-          mainVideoUrl = streamSource.streamUrl;
-          resolvedSubtitles = streamSource.subtitles;
-          resolvedQuality = streamSource.quality;
-          mediaProvider = 'CINEPRO';
-        }
-      } catch (err: any) {
-        console.warn('[MediaService] CinePro stream resolution attempt:', err?.message || err);
-      }
-    }
-
-    if (!mainVideoUrl) {
-      const err = new Error('Main video is not available yet. The administrator has not configured media for this title.');
+      const err = new Error('Main video is not available yet. Use the Source Engine v2 endpoint.');
       (err as any).statusCode = 404;
       (err as any).code = 'MEDIA_NOT_CONFIGURED';
       throw err;
     }
 
-    const vcdnVideoId = mainMedia?.vcdn_video_id || content.vcdn_video_id || null;
-    const vcdnStatus = mainMedia?.vcdn_status || content.vcdn_status || null;
-    const vcdnPlaybackUrl = mainMedia?.vcdn_playback_url || content.vcdn_playback_url || null;
-    if (mediaProvider !== 'CINEPRO') {
-      mediaProvider = (vcdnVideoId ? 'VCDN' : 'LOCAL');
-    }
-
-    // Prefer HLS playback URL if available from VCDN
-    if (vcdnPlaybackUrl && (!mainVideoUrl || vcdnStatus === 'READY' || mainVideoUrl.includes('vcdn.me'))) {
-      mainVideoUrl = vcdnPlaybackUrl;
-    }
-
     const yt = parseYouTubeUrl(mainVideoUrl);
     return {
-      mediaId: mainMedia?.id || (mediaProvider === 'CINEPRO' ? `cinepro-${content.id}` : undefined),
+      mediaId: mainMedia?.id,
       mediaType: 'MAIN',
       sourceType: yt.isYouTube ? 'YOUTUBE' : (mainMedia?.source_type || 'DIRECT_URL'),
       url: mainVideoUrl,
@@ -394,14 +290,8 @@ export const mediaService = {
       title: content.title,
       poster: content.backdrop || content.poster,
       authorized: true,
-      vcdnVideoId,
-      vcdnStatus,
-      vcdnPlaybackUrl,
-      mediaProvider,
       maxResolution,
       downloadAllowed,
-      quality: resolvedQuality,
-      subtitles: resolvedSubtitles
     };
   },
 
@@ -498,54 +388,10 @@ export const mediaService = {
 
     const mainMedia = await mediaRepository.getActiveMediaForEpisode(episode.id, 'MAIN');
     let videoUrl = mainMedia ? mainMedia.url : episode.video_url;
-    let resolvedSubtitles: Array<{ id?: string; label: string; language: string; url: string; format?: string }> | undefined = undefined;
-    let resolvedQuality: string | undefined = undefined;
-    let mediaProvider = mainMedia?.media_provider || episode.media_provider || 'LOCAL';
 
     // Ensure episode never accidentally uses the series trailer
     if (!mainMedia && episode.series_trailer_url && videoUrl === episode.series_trailer_url) {
       videoUrl = null;
-    }
-
-    // Filter out temporary demo, Telegram, local download, or legacy embed URLs (e.g. voe.sx on Matka King)
-    if (videoUrl && isLegacyOrInvalidPlaybackUrl(videoUrl)) {
-      videoUrl = null;
-    }
-
-    // Unified vidsrc.mov TMDB embed fallback when no valid direct stream exists
-    if (!videoUrl) {
-      const seriesContentId = episode.series_id || episode.content_id;
-      const seasonNum = episode.season_number ?? 1;
-      const episodeNum = episode.episode_number ?? 1;
-      const resolvedTmdbId = await resolveTmdbIdForStream(seriesContentId, 'tv');
-      const vidsrcServers = buildEmbedServers(resolvedTmdbId, 'tv', seasonNum, episodeNum);
-      if (vidsrcServers.length > 0) {
-        videoUrl = vidsrcServers[0].embedUrl;
-        mediaProvider = 'CINEPRO';
-      }
-    }
-
-    // Legacy CinePro Resolution for Episodes only if still unresolved:
-    if (!videoUrl && (mediaProvider === 'CINEPRO' || isCineproConfigured())) {
-      try {
-        const seriesContentId = episode.series_id || episode.content_id;
-        const seasonNum = episode.season_number ?? 1;
-        const episodeNum = episode.episode_number ?? 1;
-
-        const streamSource = await cineproService.getEpisodeStream(seriesContentId, episode.id, {
-          seriesTitle: episode.series_title,
-          seasonNumber: seasonNum,
-          episodeNumber: episodeNum
-        });
-        if (streamSource?.streamUrl && !isLegacyOrInvalidPlaybackUrl(streamSource.streamUrl)) {
-          videoUrl = streamSource.streamUrl;
-          resolvedSubtitles = streamSource.subtitles;
-          resolvedQuality = streamSource.quality;
-          mediaProvider = 'CINEPRO';
-        }
-      } catch (err: any) {
-        console.warn('[MediaService] CinePro episode stream resolution attempt:', err?.message || err);
-      }
     }
 
     if (!videoUrl) {
@@ -555,20 +401,9 @@ export const mediaService = {
       throw err;
     }
 
-    const vcdnVideoId = mainMedia?.vcdn_video_id || episode.vcdn_video_id || null;
-    const vcdnStatus = mainMedia?.vcdn_status || episode.vcdn_status || null;
-    const vcdnPlaybackUrl = mainMedia?.vcdn_playback_url || episode.vcdn_playback_url || null;
-    if (mediaProvider !== 'CINEPRO') {
-      mediaProvider = (vcdnVideoId ? 'VCDN' : 'LOCAL');
-    }
-
-    if (vcdnPlaybackUrl && (!videoUrl || vcdnStatus === 'READY' || videoUrl.includes('vcdn.me'))) {
-      videoUrl = vcdnPlaybackUrl;
-    }
-
     const yt = parseYouTubeUrl(videoUrl);
     return {
-      mediaId: mainMedia?.id || (mediaProvider === 'CINEPRO' ? `cinepro-ep-${episode.id}` : undefined),
+      mediaId: mainMedia?.id,
       mediaType: 'MAIN',
       sourceType: yt.isYouTube ? 'YOUTUBE' : (mainMedia?.source_type || 'DIRECT_URL'),
       url: videoUrl,
@@ -579,14 +414,8 @@ export const mediaService = {
       title: `${episode.series_title}: ${(episode.title || '').replace(/^Episode\s*\d+\s*[:\-]\s*/i, '').trim() || episode.title}`,
       poster: episode.thumbnail || episode.series_backdrop,
       authorized: true,
-      vcdnVideoId,
-      vcdnStatus,
-      vcdnPlaybackUrl,
-      mediaProvider,
       maxResolution,
       downloadAllowed,
-      quality: resolvedQuality,
-      subtitles: resolvedSubtitles
     };
   },
 

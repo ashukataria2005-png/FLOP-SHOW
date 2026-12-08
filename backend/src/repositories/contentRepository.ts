@@ -1,5 +1,5 @@
 import { getAdapter } from '../db/adapter.js';
-import { CANONICAL_CATALOG_MAPPINGS } from './contentProviderMappingRepository.js';
+import { CANONICAL_TMDB_MAPPINGS } from '../utils/tmdbCatalogMap.js';
 
 export interface ContentRecord {
   id: string;
@@ -32,12 +32,6 @@ export interface ContentRecord {
   created_at: string;
   updated_at: string;
   is_hero?: number;
-  vcdn_video_id?: string | null;
-  vcdn_status?: string | null;
-  vcdn_playback_url?: string | null;
-  vcdn_embed_url?: string | null;
-  vcdn_thumbnail_url?: string | null;
-  media_provider?: string | null;
   tmdb_id?: string | null;
   genres?: string[]; // array of genre names
 }
@@ -125,12 +119,6 @@ export interface EpisodeRecord {
   duration: string | null;
   duration_seconds: number;
   video_url: string;
-  vcdn_video_id?: string | null;
-  vcdn_status?: string | null;
-  vcdn_playback_url?: string | null;
-  vcdn_embed_url?: string | null;
-  vcdn_thumbnail_url?: string | null;
-  media_provider?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -250,32 +238,14 @@ export const contentRepository = {
       genresByContentId.get(gr.content_id)!.push(gr.name);
     }
 
-    // Batch fetch TMDB external IDs from content_provider_mappings
-    const tmdbByContentId = new Map<string, string>();
-    try {
-      const { rows: cpmRows } = await db.query(
-        `SELECT content_id, external_id
-         FROM content_provider_mappings
-         WHERE content_id IN (${placeholders}) AND provider IN ('CINEPRO', 'TMDB');`,
-        contentIds
-      );
-      for (const cpm of cpmRows as { content_id: string; external_id: string }[]) {
-        if (cpm.external_id && !tmdbByContentId.has(cpm.content_id)) {
-          tmdbByContentId.set(cpm.content_id, cpm.external_id);
-        }
-      }
-    } catch {
-      // Table may not exist yet during early migrations
-    }
-
     const defaultPrices = await getDefaultPrices();
     return records.map(r => {
       const slugKey = (r.slug || '').toLowerCase();
       const idKey = (r.id || '').toLowerCase();
       const tmdbId =
-        tmdbByContentId.get(r.id) ||
-        CANONICAL_CATALOG_MAPPINGS[slugKey]?.externalId ||
-        CANONICAL_CATALOG_MAPPINGS[idKey]?.externalId ||
+        r.tmdb_id ||
+        CANONICAL_TMDB_MAPPINGS[slugKey]?.externalId ||
+        CANONICAL_TMDB_MAPPINGS[idKey]?.externalId ||
         null;
 
       return resolveContentPricing({
@@ -297,24 +267,11 @@ export const contentRepository = {
     );
     if (!rows[0]) return null;
     const row = rows[0] as ContentRecord;
-    let tmdbId: string | null = null;
-    try {
-      const { rows: cpmRows } = await db.query(
-        `SELECT external_id FROM content_provider_mappings WHERE content_id = ? AND provider IN ('CINEPRO', 'TMDB') LIMIT 1;`,
-        [row.id]
-      );
-      if (cpmRows && cpmRows.length > 0 && cpmRows[0].external_id) {
-        tmdbId = String(cpmRows[0].external_id);
-      }
-    } catch {
-      // Ignore if table unavailable
-    }
-    if (!tmdbId) {
-      tmdbId =
-        CANONICAL_CATALOG_MAPPINGS[(row.slug || '').toLowerCase()]?.externalId ||
-        CANONICAL_CATALOG_MAPPINGS[(row.id || '').toLowerCase()]?.externalId ||
-        null;
-    }
+    const tmdbId =
+      row.tmdb_id ||
+      CANONICAL_TMDB_MAPPINGS[(row.slug || '').toLowerCase()]?.externalId ||
+      CANONICAL_TMDB_MAPPINGS[(row.id || '').toLowerCase()]?.externalId ||
+      null;
 
     const defaultPrices = await getDefaultPrices();
     return resolveContentPricing({
@@ -428,11 +385,9 @@ export const contentRepository = {
          id, type, title, slug, description, poster, backdrop,
          trailer_url, video_url, price, custom_price, language, release_year,
          duration, age_rating, status, featured, category_label,
-         tagline, about, rating, director, cast_json,
-         vcdn_video_id, vcdn_status, vcdn_playback_url,
-         vcdn_embed_url, vcdn_thumbnail_url, media_provider,
+         tagline, about, rating, director, cast_json, tmdb_id,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         item.id,
         item.type,
@@ -457,12 +412,7 @@ export const contentRepository = {
         item.rating || 8.0,
         item.director || null,
         item.cast_json || '[]',
-        item.vcdn_video_id || null,
-        item.vcdn_status || null,
-        item.vcdn_playback_url || null,
-        item.vcdn_embed_url || null,
-        item.vcdn_thumbnail_url || null,
-        item.media_provider || (item.vcdn_video_id ? 'VCDN' : 'LOCAL'),
+        item.tmdb_id || null,
         now,
         now,
       ]
@@ -493,9 +443,7 @@ export const contentRepository = {
       'title', 'slug', 'description', 'poster', 'backdrop',
       'trailer_url', 'video_url', 'price', 'custom_price', 'language', 'release_year',
       'duration', 'age_rating', 'status', 'featured', 'category_label',
-      'tagline', 'about', 'rating', 'director', 'cast_json',
-      'vcdn_video_id', 'vcdn_status', 'vcdn_playback_url',
-      'vcdn_embed_url', 'vcdn_thumbnail_url', 'media_provider'
+      'tagline', 'about', 'rating', 'director', 'cast_json', 'tmdb_id'
     ];
 
     const setClauses: string[] = [];
@@ -608,12 +556,6 @@ export const contentRepository = {
     duration?: string;
     durationSeconds?: number;
     videoUrl: string;
-    vcdnVideoId?: string | null;
-    vcdnStatus?: string | null;
-    vcdnPlaybackUrl?: string | null;
-    vcdnEmbedUrl?: string | null;
-    vcdnThumbnailUrl?: string | null;
-    mediaProvider?: string | null;
   }): Promise<void> {
     const db = getAdapter();
     const now = new Date().toISOString();
@@ -621,10 +563,8 @@ export const contentRepository = {
       `INSERT INTO episodes
          (id, season_id, episode_number, title, description,
           thumbnail, duration, duration_seconds, video_url,
-          vcdn_video_id, vcdn_status, vcdn_playback_url,
-          vcdn_embed_url, vcdn_thumbnail_url, media_provider,
           created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          title = EXCLUDED.title,
          description = EXCLUDED.description,
@@ -632,12 +572,6 @@ export const contentRepository = {
          duration = EXCLUDED.duration,
          duration_seconds = EXCLUDED.duration_seconds,
          video_url = EXCLUDED.video_url,
-         vcdn_video_id = COALESCE(EXCLUDED.vcdn_video_id, episodes.vcdn_video_id),
-         vcdn_status = COALESCE(EXCLUDED.vcdn_status, episodes.vcdn_status),
-         vcdn_playback_url = COALESCE(EXCLUDED.vcdn_playback_url, episodes.vcdn_playback_url),
-         vcdn_embed_url = COALESCE(EXCLUDED.vcdn_embed_url, episodes.vcdn_embed_url),
-         vcdn_thumbnail_url = COALESCE(EXCLUDED.vcdn_thumbnail_url, episodes.vcdn_thumbnail_url),
-         media_provider = COALESCE(EXCLUDED.media_provider, episodes.media_provider),
          updated_at = EXCLUDED.updated_at;`,
       [
         ep.id,
@@ -649,12 +583,6 @@ export const contentRepository = {
         ep.duration || null,
         ep.durationSeconds || 0,
         ep.videoUrl,
-        ep.vcdnVideoId || null,
-        ep.vcdnStatus || null,
-        ep.vcdnPlaybackUrl || null,
-        ep.vcdnEmbedUrl || null,
-        ep.vcdnThumbnailUrl || null,
-        ep.mediaProvider || (ep.vcdnVideoId ? 'VCDN' : 'LOCAL'),
         now,
         now,
       ]
@@ -707,8 +635,7 @@ export const contentRepository = {
   async updateEpisode(episodeId: string, updates: Partial<EpisodeRecord>): Promise<void> {
     const db = getAdapter();
     const allowedKeys: (keyof EpisodeRecord)[] = [
-      'title', 'description', 'thumbnail', 'duration', 'duration_seconds', 'video_url', 'episode_number',
-      'vcdn_video_id', 'vcdn_status', 'vcdn_playback_url', 'vcdn_embed_url', 'vcdn_thumbnail_url', 'media_provider'
+      'title', 'description', 'thumbnail', 'duration', 'duration_seconds', 'video_url', 'episode_number'
     ];
     const setClauses: string[] = [];
     const params: (string | number | null)[] = [];
@@ -728,73 +655,6 @@ export const contentRepository = {
       `UPDATE episodes SET ${setClauses.join(', ')} WHERE id = ?;`,
       params
     );
-  },
-
-  async findByVcdnVideoId(vcdnVideoId: string): Promise<ContentRecord | null> {
-    const db = getAdapter();
-    const { rows } = await db.query(`SELECT * FROM content WHERE vcdn_video_id = ? LIMIT 1;`, [vcdnVideoId]);
-    return (rows[0] as ContentRecord) || null;
-  },
-
-  async findEpisodeByVcdnVideoId(vcdnVideoId: string): Promise<EpisodeRecord | null> {
-    const db = getAdapter();
-    const { rows } = await db.query(`SELECT * FROM episodes WHERE vcdn_video_id = ? LIMIT 1;`, [vcdnVideoId]);
-    return (rows[0] as EpisodeRecord) || null;
-  },
-
-  async updateContentVcdnStatus(
-    vcdnVideoId: string,
-    status: string,
-    playbackUrl?: string,
-    embedUrl?: string,
-    thumbnailUrl?: string
-  ): Promise<void> {
-    const db = getAdapter();
-    const now = new Date().toISOString();
-    const updates: string[] = ['vcdn_status = ?', 'updated_at = ?'];
-    const params: any[] = [status, now];
-
-    if (playbackUrl) {
-      updates.push('vcdn_playback_url = ?', 'video_url = ?');
-      params.push(playbackUrl, playbackUrl);
-    }
-    if (embedUrl) {
-      updates.push('vcdn_embed_url = ?');
-      params.push(embedUrl);
-    }
-    if (thumbnailUrl) {
-      updates.push('vcdn_thumbnail_url = ?');
-      params.push(thumbnailUrl);
-    }
-    params.push(vcdnVideoId);
-
-    await db.run(
-      `UPDATE content SET ${updates.join(', ')} WHERE vcdn_video_id = ?;`,
-      params
-    );
-
-    // Also update matching episode if any
-    await db.run(
-      `UPDATE episodes SET ${updates.join(', ')} WHERE vcdn_video_id = ?;`,
-      params
-    );
-  },
-
-  async isVcdnVideoReferencedElsewhere(vcdnVideoId: string, excludeContentId?: string, excludeEpisodeId?: string): Promise<boolean> {
-    const db = getAdapter();
-    const { rows: contentRows } = await db.query(
-      `SELECT COUNT(*) as cnt FROM content WHERE vcdn_video_id = ? AND id != ?;`,
-      [vcdnVideoId, excludeContentId || '']
-    );
-    const contentCount = parseInt(contentRows[0]?.cnt || '0', 10);
-
-    const { rows: epRows } = await db.query(
-      `SELECT COUNT(*) as cnt FROM episodes WHERE vcdn_video_id = ? AND id != ?;`,
-      [vcdnVideoId, excludeEpisodeId || '']
-    );
-    const epCount = parseInt(epRows[0]?.cnt || '0', 10);
-
-    return (contentCount + epCount) > 0;
   },
 
   async syncGenres(contentId: string, genreIds: string[]): Promise<void> {

@@ -16,46 +16,16 @@ import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
-  isHlsStreamUrl,
-  canBrowserPlayHevc,
   PlayerServerOption,
-  StreamDomainConfig,
-  getSavedStreamDomainConfig,
-  saveStreamDomainConfig,
+  sourceItemToServerOption,
 } from '../utils/mediaUrl';
-import { resolveMovieBoxInBrowser, invalidateBrowserMovieBoxCache } from '../utils/movieBoxBrowser';
+import { buildGuaranteedFallbackIframes } from '../../lib/sources/providers';
 
-let cachedStreamDomainConfig: { expiresAt: number; value: StreamDomainConfig } | null = null;
-
-export function invalidateStreamDomainConfigCache(): void {
-  cachedStreamDomainConfig = null;
-  invalidateBrowserMovieBoxCache();
-}
-
-async function fetchLiveStreamDomainConfig(): Promise<StreamDomainConfig> {
-  if (cachedStreamDomainConfig && cachedStreamDomainConfig.expiresAt > Date.now()) {
-    return cachedStreamDomainConfig.value;
-  }
-  const fallback = getSavedStreamDomainConfig();
-  try {
-    const res = await api.stream.getConfig();
-    if (res && res.success) {
-      const merged = saveStreamDomainConfig({
-        movieboxWebDomains: res.movieboxWebDomains,
-        movieboxMobileDomains: res.movieboxMobileDomains,
-        movieboxStreamReferer: res.movieboxStreamReferer,
-        streamProxyUrl: res.streamProxyUrl,
-        templates: res.templates,
-      });
-      cachedStreamDomainConfig = { expiresAt: Date.now() + 30_000, value: merged };
-      return merged;
-    }
-  } catch {
-    // Fall back to local/default domain config if backend config endpoint unreachable
-  }
-  cachedStreamDomainConfig = { expiresAt: Date.now() + 15_000, value: fallback };
-  return fallback;
-}
+// Keep resolved source lists in memory for the session so switching back and forth is instant
+const sessionSourceListCache = new Map<string, { servers: PlayerServerOption[]; tmdbId?: string }>();
+let apiHostConsecutiveFailures = 0;
+let apiHostSessionIframeOnly = false;
+let apiHostFailureLogged = false;
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -1349,7 +1319,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Real Media Player controls (3-Priority Hybrid Streaming Engine)
+  // Real Media Player controls (Source Engine v2 + direct catalog media fallback)
   const startPlaying = async (content: ContentItem, episode?: Episode, skipOwnershipCheck?: boolean) => {
     setActivePlayerContent(content);
 
@@ -1357,28 +1327,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let subtitle = '';
     let sourceUrl = '';
     let episodeId = episode?.id;
-    let activeVcdnStatus: string | undefined = undefined;
     let activeMaxResolution: '720p' | '1080p' | undefined = undefined;
     let activeDownloadAllowed: boolean | undefined = undefined;
     let activeSubtitles: Array<{ id?: string; label: string; language: string; url: string; format?: string }> | undefined = undefined;
     let activeAudioTracks: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }> | undefined = undefined;
     let resolvedTmdbId: string | undefined = content.tmdbId || content.tmdb_id;
-    let activeFormat: 'hls' | 'mp4' | 'embed' | 'dash' | undefined = undefined;
+    let activeFormat: 'hls' | 'mp4' | 'iframe' | undefined = undefined;
     let extractedServers: PlayerServerOption[] = [];
     let preferredServerId = 'direct';
 
-    const resolveHybridOrEmbedStream = async (
+    const resolveSourcesFromEngine = async (
       contentId: string,
       mediaType: 'movie' | 'tv',
       tmdbIdCandidate?: string,
       season = 1,
       episodeNum = 1
     ): Promise<{
-      mode: 'hls' | 'mp4' | 'embed';
+      mode: 'hls' | 'mp4' | 'iframe';
       tmdbId?: string;
-      streamUrl?: string;
-      audioTracks?: Array<{ index: number; label: string; language: string; name?: string; groupId?: string; isDefault?: boolean; url?: string }>;
-      subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
       servers: PlayerServerOption[];
       selectedId: string;
       selectedUrl: string;
@@ -1388,156 +1354,93 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
-      const domainCfg = await fetchLiveStreamDomainConfig();
-      let resolvedTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
-      let entitlementBlocked = false;
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          if (attempt > 0) {
-            await new Promise(resolve => setTimeout(resolve, 450));
-          }
-          const hints = { title: content.title, year: content.releaseYear };
-          const extractRes =
-            mediaType === 'tv'
-              ? await api.stream.extractTv(lookupId, season, episodeNum, hints)
-              : await api.stream.extractMovie(lookupId, hints);
-
-          if (extractRes?.tmdbId) {
-            resolvedTmdb = extractRes.tmdbId;
-          }
-
-          if (
-            (extractRes?.mode === 'hls' || extractRes?.success) &&
-            extractRes?.streamUrl &&
-            extractRes.streamUrl.trim() !== ''
-          ) {
-            const hevcAllowed = canBrowserPlayHevc();
-            const streamFmt: 'hls' | 'mp4' = extractRes.format === 'mp4' ? 'mp4' : 'hls';
-            const resolvedPrimaryUrl = resolveMediaUrl(extractRes.streamUrl, API_BASE_URL);
-            const directServer: PlayerServerOption = {
-              id: 'direct',
-              shortLabel: 'HD',
-              label: extractRes.providerName || 'MovieBox',
-              provider: extractRes.providerName || 'MovieBox',
-              url: resolvedPrimaryUrl,
-              mode: 'native',
-              format: streamFmt,
-              sandbox: false,
-            };
-
-            const backupStreams: PlayerServerOption[] = Array.isArray(extractRes?.servers)
-              ? extractRes.servers
-                  .filter(s => {
-                    if (!s || !s.embedUrl || s.embedUrl === extractRes.streamUrl) return false;
-                    if (!hevcAllowed && /(\/h265\/|\/265\/|hevc)/i.test(s.embedUrl)) return false;
-                    return true;
-                  })
-                  .map((s, idx) => {
-                    const resolvedAltUrl = resolveMediaUrl(s.embedUrl, API_BASE_URL);
-                    const altFmt: 'hls' | 'mp4' =
-                      (s as any).format === 'hls' || isHlsStreamUrl(resolvedAltUrl)
-                        ? 'hls'
-                        : 'mp4';
-                    return {
-                      id: s.id || `alt-${idx}`,
-                      shortLabel: s.shortLabel || 'HD',
-                      label: s.name || 'MovieBox',
-                      provider: s.provider || 'MovieBox',
-                      url: resolvedAltUrl,
-                      mode: 'native' as const,
-                      format: altFmt,
-                      sandbox: false,
-                    };
-                  })
-              : [];
-
-            return {
-              mode: streamFmt,
-              tmdbId: resolvedTmdb || undefined,
-              streamUrl: resolvedPrimaryUrl,
-              audioTracks: extractRes.audioTracks,
-              subtitles: extractRes.subtitles,
-              servers: [directServer, ...backupStreams],
-              selectedId: 'direct',
-              selectedUrl: resolvedPrimaryUrl,
-            };
-          }
-          break;
-        } catch (err: any) {
-          if (err?.status === 403 || err?.code === 'PURCHASE_REQUIRED' || err?.code === 'SUBSCRIPTION_REQUIRED') {
-            entitlementBlocked = true;
-            break;
-          }
-          if (err?.status === 400) {
-            break;
-          }
-        }
-      }
-
-      // If backend extraction failed (e.g. MovieBox blocking datacenter IP) and
-      // user entitlement is NOT blocked, resolve ad-free directly from the browser IP
-      // using Admin-configured MovieBox domains + optional H.264 Stream Relay Proxy.
-      if (!entitlementBlocked) {
-        try {
-          const mb = await resolveMovieBoxInBrowser({
-            title: content.title,
-            releaseYear: content.releaseYear,
-            mediaType,
-            season,
-            episode: episodeNum,
-            webHosts: domainCfg.movieboxWebDomains,
-            mobileHosts: domainCfg.movieboxMobileDomains,
-            streamReferer: domainCfg.movieboxStreamReferer,
-            proxyBaseUrl: domainCfg.streamProxyUrl,
-            fallbackJsonProxyUrl: `${API_BASE_URL.replace(/\/+$/, '')}/proxy/hls`,
-            allowHevc: canBrowserPlayHevc(),
-          });
-          if (mb && mb.streamUrl) {
-            const mbServers: PlayerServerOption[] = mb.alternatives.map((alt, idx) => ({
-              id: idx === 0 ? 'direct' : `mb-${idx}`,
-              shortLabel: alt.quality || 'HD',
-              label: 'MovieBox',
-              provider: 'MovieBox',
-              url: alt.url,
-              mode: 'native' as const,
-              format: alt.format,
-              sandbox: false,
-            }));
-            const primaryServer = mbServers[0] || {
-              id: 'direct',
-              shortLabel: mb.quality || 'HD',
-              label: 'MovieBox',
-              provider: 'MovieBox',
-              url: mb.streamUrl,
-              mode: 'native' as const,
-              format: mb.format,
-              sandbox: false,
-            };
-            const allServers = mbServers.length > 0 ? mbServers : [primaryServer];
-            const resolvedFmt: 'hls' | 'mp4' = mb.alternatives[0]?.format || mb.format;
-            return {
-              mode: resolvedFmt,
-              tmdbId: resolvedTmdb || undefined,
-              streamUrl: primaryServer.url,
-              subtitles: mb.subtitles,
-              servers: allServers,
-              selectedId: primaryServer.id,
-              selectedUrl: primaryServer.url,
-            };
-          }
-        } catch {
-          // Non-fatal fallback failure; return empty result cleanly below
-        }
-      }
-
-      return {
-        mode: 'mp4',
-        tmdbId: resolvedTmdb || undefined,
-        servers: [],
-        selectedId: 'direct',
-        selectedUrl: '',
+      const buildLocalFallbackResult = (tmdb: string) => {
+        const fallbackServers = buildGuaranteedFallbackIframes(
+          tmdb,
+          mediaType,
+          season,
+          episodeNum
+        ).map(sourceItemToServerOption);
+        const first = fallbackServers[0];
+        return {
+          mode: first ? first.kind : ('iframe' as const),
+          tmdbId: tmdb || undefined,
+          servers: fallbackServers,
+          selectedId: first?.id || '',
+          selectedUrl: first?.url || '',
+        };
       };
+
+      const resolvedTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
+      const sessionKey = `${mediaType}:${lookupId}:${mediaType === 'tv' ? season : 0}:${mediaType === 'tv' ? episodeNum : 0}`;
+      const cachedSession = sessionSourceListCache.get(sessionKey);
+      if (cachedSession && cachedSession.servers.length > 0) {
+        const directChoice =
+          cachedSession.servers.find((s) => s.kind === 'hls' || s.kind === 'mp4') ||
+          cachedSession.servers[0];
+        return {
+          mode: directChoice.kind,
+          tmdbId: cachedSession.tmdbId || resolvedTmdb || undefined,
+          servers: cachedSession.servers,
+          selectedId: directChoice.id,
+          selectedUrl: directChoice.url,
+        };
+      }
+
+      if (apiHostSessionIframeOnly) {
+        return buildLocalFallbackResult(resolvedTmdb || lookupId);
+      }
+
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('SOURCE_API_TIMEOUT_9S')), 9000);
+        });
+        const res = await Promise.race([
+          api.sources.getSources({
+            tmdbId: lookupId,
+            type: mediaType,
+            ...(mediaType === 'tv' ? { season, episode: episodeNum } : {}),
+          }),
+          timeoutPromise,
+        ]);
+
+        apiHostConsecutiveFailures = 0;
+
+        const servers = Array.isArray(res.sources)
+          ? res.sources.map(sourceItemToServerOption)
+          : [];
+
+        if (servers.length > 0) {
+          sessionSourceListCache.set(sessionKey, {
+            servers,
+            tmdbId: res.tmdbId || resolvedTmdb || undefined,
+          });
+          const directChoice =
+            servers.find((s) => s.kind === 'hls' || s.kind === 'mp4') || servers[0];
+          return {
+            mode: directChoice.kind,
+            tmdbId: res.tmdbId || resolvedTmdb || undefined,
+            servers,
+            selectedId: directChoice.id,
+            selectedUrl: directChoice.url,
+          };
+        }
+
+        // Never return empty: render local fallback iframe immediately
+        return buildLocalFallbackResult(res.tmdbId || resolvedTmdb || lookupId);
+      } catch {
+        apiHostConsecutiveFailures += 1;
+        if (apiHostConsecutiveFailures >= 3 && !apiHostSessionIframeOnly) {
+          apiHostSessionIframeOnly = true;
+          if (!apiHostFailureLogged) {
+            apiHostFailureLogged = true;
+            console.warn(
+              '[SourceEngine] /api/sources failed 3 times consecutively; using local fallback iframes for the rest of the session.'
+            );
+          }
+        }
+        return buildLocalFallbackResult(resolvedTmdb || lookupId);
+      }
     };
 
     try {
@@ -1592,17 +1495,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (mediaRes?.url && mediaRes.url.trim() !== '') {
           sourceUrl = mediaRes.url;
         }
-        if ((mediaRes as any)?.subtitles) {
-          activeSubtitles = (mediaRes as any).subtitles;
+        if (mediaRes?.subtitles) {
+          activeSubtitles = mediaRes.subtitles;
         }
-        if ((mediaRes as any)?.vcdnStatus) {
-          activeVcdnStatus = (mediaRes as any).vcdnStatus;
+        if (mediaRes?.maxResolution) {
+          activeMaxResolution = mediaRes.maxResolution;
         }
-        if ((mediaRes as any)?.maxResolution) {
-          activeMaxResolution = (mediaRes as any).maxResolution;
-        }
-        if (typeof (mediaRes as any)?.downloadAllowed === 'boolean') {
-          activeDownloadAllowed = (mediaRes as any).downloadAllowed;
+        if (typeof mediaRes?.downloadAllowed === 'boolean') {
+          activeDownloadAllowed = mediaRes.downloadAllowed;
         }
       } catch (err: any) {
         if (plansEnabled && (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)))) {
@@ -1631,30 +1531,40 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: Live MovieBox / direct stream extractor
+      // Source Engine v2 resolution (always query normalized providers; prioritize direct admin URL if set)
+      const resolvedStream = await resolveSourcesFromEngine(
+        content.id,
+        'tv',
+        resolvedTmdbId,
+        ep.seasonNumber || 1,
+        ep.episodeNumber || 1
+      );
+      if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
+      if (resolvedStream.servers.length > 0) {
+        extractedServers = resolvedStream.servers;
+      }
+
       if (!sourceUrl || sourceUrl.trim() === '') {
-        const resolvedStream = await resolveHybridOrEmbedStream(
-          content.id,
-          'tv',
-          resolvedTmdbId,
-          ep.seasonNumber || 1,
-          ep.episodeNumber || 1
-        );
-        if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
-        if (resolvedStream.servers.length > 0) {
-          extractedServers = resolvedStream.servers;
-        }
-        if (resolvedStream.audioTracks && resolvedStream.audioTracks.length > 0) {
-          activeAudioTracks = resolvedStream.audioTracks;
-        }
-        if (resolvedStream.subtitles && resolvedStream.subtitles.length > 0) {
-          activeSubtitles = [...(activeSubtitles || []), ...resolvedStream.subtitles];
-        }
         if (resolvedStream.selectedUrl) {
           sourceUrl = resolvedStream.selectedUrl;
           activeFormat = resolvedStream.mode;
           preferredServerId = resolvedStream.selectedId;
         }
+      } else {
+        const directAdminFmt: 'hls' | 'mp4' = sourceUrl.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+        extractedServers = [
+          {
+            id: 'direct',
+            label: 'FLOPSHOW Direct',
+            provider: 'direct',
+            quality: activeMaxResolution || '1080p',
+            kind: directAdminFmt,
+            url: resolveMediaUrl(sourceUrl, API_BASE_URL),
+          },
+          ...extractedServers,
+        ];
+        preferredServerId = 'direct';
+        activeFormat = directAdminFmt;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
@@ -1664,7 +1574,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     } else {
       setActiveEpisode(null);
-      activeVcdnStatus = (content as any)?.vcdnStatus;
 
       // Priority 1: Admin-configured movie media
       try {
@@ -1672,17 +1581,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (mediaRes?.url && mediaRes.url.trim() !== '') {
           sourceUrl = mediaRes.url;
         }
-        if ((mediaRes as any)?.subtitles) {
-          activeSubtitles = (mediaRes as any).subtitles;
+        if (mediaRes?.subtitles) {
+          activeSubtitles = mediaRes.subtitles;
         }
-        if ((mediaRes as any)?.vcdnStatus) {
-          activeVcdnStatus = (mediaRes as any).vcdnStatus;
+        if (mediaRes?.maxResolution) {
+          activeMaxResolution = mediaRes.maxResolution;
         }
-        if ((mediaRes as any)?.maxResolution) {
-          activeMaxResolution = (mediaRes as any).maxResolution;
-        }
-        if (typeof (mediaRes as any)?.downloadAllowed === 'boolean') {
-          activeDownloadAllowed = (mediaRes as any).downloadAllowed;
+        if (typeof mediaRes?.downloadAllowed === 'boolean') {
+          activeDownloadAllowed = mediaRes.downloadAllowed;
         }
       } catch (err: any) {
         if (plansEnabled && (err?.code === 'SUBSCRIPTION_REQUIRED' || (monetizationMode === 'SUBSCRIPTION' && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)))) {
@@ -1711,30 +1617,40 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         sourceUrl = '';
       }
 
-      // Fallback when no Priority 1 Direct URL is set: Live MovieBox / direct stream extractor
+      // Source Engine v2 resolution
+      const resolvedStream = await resolveSourcesFromEngine(
+        content.id,
+        'movie',
+        resolvedTmdbId,
+        1,
+        1
+      );
+      if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
+      if (resolvedStream.servers.length > 0) {
+        extractedServers = resolvedStream.servers;
+      }
+
       if (!sourceUrl || sourceUrl.trim() === '') {
-        const resolvedStream = await resolveHybridOrEmbedStream(
-          content.id,
-          'movie',
-          resolvedTmdbId,
-          1,
-          1
-        );
-        if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
-        if (resolvedStream.servers.length > 0) {
-          extractedServers = resolvedStream.servers;
-        }
-        if (resolvedStream.audioTracks && resolvedStream.audioTracks.length > 0) {
-          activeAudioTracks = resolvedStream.audioTracks;
-        }
-        if (resolvedStream.subtitles && resolvedStream.subtitles.length > 0) {
-          activeSubtitles = [...(activeSubtitles || []), ...resolvedStream.subtitles];
-        }
         if (resolvedStream.selectedUrl) {
           sourceUrl = resolvedStream.selectedUrl;
           activeFormat = resolvedStream.mode;
           preferredServerId = resolvedStream.selectedId;
         }
+      } else {
+        const directAdminFmt: 'hls' | 'mp4' = sourceUrl.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+        extractedServers = [
+          {
+            id: 'direct',
+            label: 'FLOPSHOW Direct',
+            provider: 'direct',
+            quality: activeMaxResolution || '1080p',
+            kind: directAdminFmt,
+            url: resolveMediaUrl(sourceUrl, API_BASE_URL),
+          },
+          ...extractedServers,
+        ];
+        preferredServerId = 'direct';
+        activeFormat = directAdminFmt;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '' || isDemoStreamUrl(sourceUrl)) {
@@ -1761,7 +1677,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         contentId: content.id,
         episodeId,
         initialTimeSeconds: resumeTime,
-        vcdnStatus: activeVcdnStatus || (content as any)?.vcdnStatus,
         maxResolution: activeMaxResolution,
         downloadAllowed: activeDownloadAllowed,
         format: activeFormat,

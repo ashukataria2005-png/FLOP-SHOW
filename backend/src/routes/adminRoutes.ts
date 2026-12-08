@@ -8,8 +8,7 @@ import { requireAdmin, requireSuperAdmin, requirePermission, requireAnyPermissio
 import { uploadMediaMiddleware, isVideoFile, isImageFile } from '../middlewares/uploadMiddleware.js';
 import { metadataImportService } from '../services/metadataImportService.js';
 import { cloudinaryService, isCloudinaryConfigured, cleanupLocalFile } from '../services/cloudinaryService.js';
-import { vcdnService } from '../services/vcdnService.js';
-import { isVcdnConfigured, config } from '../config/env.js';
+import { config } from '../config/env.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { mediaRepository } from '../repositories/mediaRepository.js';
 import { userRepository } from '../repositories/userRepository.js';
@@ -19,7 +18,6 @@ import { getAdapter } from '../db/adapter.js';
 import { ingestionService } from '../services/ingestionService.js';
 import { metadataCron } from '../jobs/metadataCron.js';
 import { telegramService } from '../services/telegramService.js';
-import { invalidateMovieBoxDomainConfigCache } from '../services/movieBoxService.js';
 
 export const adminRouter = Router();
 
@@ -270,37 +268,6 @@ adminRouter.post('/upload', requirePermission('catalog'), (req: Request, res: Re
 });
 
 // ----------------------------------------------------------------------------
-// 2B. VCDN STATUS CHECK & REAL-TIME SYNC
-// ----------------------------------------------------------------------------
-adminRouter.get('/media/vcdn/status/:id', requirePermission('catalog'), async (req, res, next) => {
-  try {
-    const videoId = param(req.params.id);
-    if (!isVcdnConfigured()) {
-      return res.status(400).json({
-        error: { code: 'VCDN_NOT_CONFIGURED', message: 'VCDN_API_KEY is not configured.' },
-      });
-    }
-    const status = await vcdnService.getVideoStatus(videoId);
-
-    // If ready, sync database records in background
-    if (status.status === 'ready') {
-      const hlsUrl = status.playback?.hls || status.playbackUrl;
-      const embedUrl = status.playback?.embed || status.embedUrl;
-      const thumbUrl = status.thumbnails?.[0];
-      await mediaRepository.updateVcdnStatus(videoId, 'READY', hlsUrl, embedUrl, thumbUrl);
-      await contentRepository.updateContentVcdnStatus(videoId, 'READY', hlsUrl, embedUrl, thumbUrl);
-    } else if (status.status === 'failed') {
-      await mediaRepository.updateVcdnStatus(videoId, 'FAILED');
-      await contentRepository.updateContentVcdnStatus(videoId, 'FAILED');
-    }
-
-    res.json({ success: true, ...status });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// ----------------------------------------------------------------------------
 // 3. CONTENT MANAGEMENT & TRENDING #1
 // ----------------------------------------------------------------------------
 adminRouter.get('/content', requirePermission('catalog'), async (req, res, next) => {
@@ -351,15 +318,6 @@ adminRouter.put('/content/:id', requirePermission('catalog'), async (req, res, n
 
 adminRouter.delete('/content/:id', requirePermission('catalog'), async (req, res, next) => {
   try {
-    const content = await contentRepository.findByIdOrSlug(param(req.params.id));
-    if (content?.vcdn_video_id) {
-      const referencedElsewhere = await contentRepository.isVcdnVideoReferencedElsewhere(content.vcdn_video_id, content.id);
-      if (!referencedElsewhere) {
-        await vcdnService.deleteVideo(content.vcdn_video_id).catch(err => {
-          console.warn('[VCDN] Warning deleting content video:', err.message);
-        });
-      }
-    }
     await adminService.deleteContent(param(req.params.id));
     res.json({ success: true, message: `Content ${req.params.id} deleted successfully.` });
   } catch (err) {
@@ -565,8 +523,7 @@ adminRouter.post('/media', requirePermission('catalog'), async (req, res, next) 
   try {
     const {
       contentId, episodeId, mediaType, sourceType, url, mimeType,
-      duration, durationSeconds, thumbnail,
-      vcdnVideoId, vcdnStatus, vcdnPlaybackUrl, vcdnEmbedUrl, vcdnThumbnailUrl, mediaProvider
+      duration, durationSeconds, thumbnail
     } = req.body;
 
     if (!mediaType || (!contentId && !episodeId) || !url) {
@@ -586,12 +543,6 @@ adminRouter.post('/media', requirePermission('catalog'), async (req, res, next) 
         duration,
         durationSeconds,
         thumbnail,
-        vcdnVideoId,
-        vcdnStatus,
-        vcdnPlaybackUrl,
-        vcdnEmbedUrl,
-        vcdnThumbnailUrl,
-        mediaProvider,
       });
     } else {
       media = await mediaService.attachEpisodeMedia(episodeId, {
@@ -602,12 +553,6 @@ adminRouter.post('/media', requirePermission('catalog'), async (req, res, next) 
         duration,
         durationSeconds,
         thumbnail,
-        vcdnVideoId,
-        vcdnStatus,
-        vcdnPlaybackUrl,
-        vcdnEmbedUrl,
-        vcdnThumbnailUrl,
-        mediaProvider,
       });
     }
 
@@ -638,15 +583,6 @@ adminRouter.get('/episodes/:episodeId/media', requirePermission('catalog'), asyn
 adminRouter.delete('/media/:id', requirePermission('catalog'), async (req, res, next) => {
   try {
     const id = param(req.params.id);
-    const media = await mediaRepository.findById(id);
-    if (media?.vcdn_video_id) {
-      const referencedElsewhere = await mediaRepository.isVcdnVideoReferencedElsewhere(media.vcdn_video_id, media.id);
-      if (!referencedElsewhere) {
-        await vcdnService.deleteVideo(media.vcdn_video_id).catch(err => {
-          console.warn('[VCDN] Warning deleting media record video:', err.message);
-        });
-      }
-    }
     await mediaService.deleteMedia(id);
     res.json({ success: true, message: 'Media record deleted.' });
   } catch (err) {
@@ -776,17 +712,6 @@ adminRouter.put('/episodes/:id', requirePermission('catalog'), async (req, res, 
 adminRouter.delete('/episodes/:id', requirePermission('catalog'), async (req, res, next) => {
   try {
     const epId = param(req.params.id);
-    const db = getAdapter();
-    const { rows } = await db.query('SELECT * FROM episodes WHERE id = ?', [epId]);
-    const ep = rows[0] as any;
-    if (ep?.vcdn_video_id) {
-      const referencedElsewhere = await contentRepository.isVcdnVideoReferencedElsewhere(ep.vcdn_video_id, undefined, ep.id);
-      if (!referencedElsewhere) {
-        await vcdnService.deleteVideo(ep.vcdn_video_id).catch(err => {
-          console.warn('[VCDN] Warning deleting episode video:', err.message);
-        });
-      }
-    }
     await adminService.deleteEpisode(epId);
     res.json({ success: true, message: 'Episode deleted.' });
   } catch (err) {
@@ -814,7 +739,6 @@ adminRouter.put('/settings', requireAnyPermission(['settings', 'payments', 'mone
       return;
     }
     await adminService.updateSettings(settings);
-    invalidateMovieBoxDomainConfigCache();
     const updated = await adminService.getSettings();
     res.json({ success: true, message: 'Settings saved successfully.', settings: updated });
   } catch (err) {
@@ -1615,8 +1539,6 @@ async function uploadSingleMediaFile(file: Express.Multer.File): Promise<{
   url: string;
   playbackUrl?: string;
   embedUrl?: string;
-  vcdnVideoId?: string;
-  vcdnStatus?: string;
   filename: string;
   originalName: string;
   mimeType: string;
@@ -1626,31 +1548,6 @@ async function uploadSingleMediaFile(file: Express.Multer.File): Promise<{
 }> {
   const isVid = isVideoFile(file);
   const localFilePath = file.path;
-
-  if (isVid && isVcdnConfigured()) {
-    try {
-      const vcdnResult = await vcdnService.uploadVideo(localFilePath, file.originalname);
-      await cleanupLocalFile(localFilePath);
-      return {
-        url: vcdnResult.playbackUrl,
-        playbackUrl: vcdnResult.playbackUrl,
-        embedUrl: vcdnResult.embedUrl,
-        vcdnVideoId: vcdnResult.vcdnVideoId,
-        vcdnStatus: vcdnResult.vcdnStatus,
-        filename: file.filename,
-        originalName: file.originalname,
-        mimeType: 'application/x-mpegURL',
-        size: file.size,
-        provider: 'VCDN',
-      };
-    } catch (vcdnErr: any) {
-      console.error('[VCDN] Upload error:', vcdnErr.message);
-      if (!isCloudinaryConfigured()) {
-        await cleanupLocalFile(localFilePath);
-        throw new Error(`Failed to upload video to VCDN: ${vcdnErr.message || 'Unknown error'}`);
-      }
-    }
-  }
 
   if (isCloudinaryConfigured()) {
     const uploadResult = isVid
@@ -1677,6 +1574,5 @@ async function uploadSingleMediaFile(file: Express.Multer.File): Promise<{
     mimeType: file.mimetype || (isVid ? 'video/mp4' : 'image/jpeg'),
     size: file.size,
     provider: 'LOCAL',
-    note: isVid ? 'VCDN is not configured. Saved to local storage.' : undefined,
   };
 }

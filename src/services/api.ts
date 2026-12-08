@@ -1,6 +1,13 @@
 /// <reference types="vite/client" />
 import { ContentItem, Season, Episode } from '../types/content';
-import { resolveMediaUrl, canBrowserPlayHevc } from '../utils/mediaUrl';
+import { resolveMediaUrl } from '../utils/mediaUrl';
+import {
+  NormalizedSourceItem,
+  ProviderConfig,
+  ProviderHealthEntry,
+  SourceEngineConfig,
+  SourceStrategy,
+} from '../../lib/sources/providers';
 
 /**
  * Backend API Base URL Configuration:
@@ -782,6 +789,7 @@ export const api = {
         authorized: boolean;
         maxResolution?: '720p' | '1080p';
         downloadAllowed?: boolean;
+        subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
       }>(`/media/content/${contentId}?type=${mediaType}`);
       if (res && res.url) {
         res.url = resolveMediaUrl(res.url, API_BASE_URL);
@@ -802,6 +810,7 @@ export const api = {
         authorized: boolean;
         maxResolution?: '720p' | '1080p';
         downloadAllowed?: boolean;
+        subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
       }>(`/media/episode/${episodeId}?type=${mediaType}`);
       if (res && res.url) {
         res.url = resolveMediaUrl(res.url, API_BASE_URL);
@@ -837,244 +846,95 @@ export const api = {
   },
 
   // --------------------------------------------------------------------------
-  // CINEPRO / STREAMING ADAPTER
+  // SOURCE ENGINE V2 (/api/sources/*)
   // --------------------------------------------------------------------------
-  streaming: {
-    async getMovieStream(contentId: string) {
-      return request<{
-        success: boolean;
-        source: {
-          title: string;
-          type: 'movie' | 'series';
-          source: string;
-          streamUrl: string;
-          format: 'hls' | 'mp4' | 'embed' | 'dash';
-          quality?: string;
-          subtitles?: Array<{ label: string; language: string; url: string }>;
-          expiresAt?: string;
-          contentId: string;
-        };
-      }>(`/streaming/cinepro/movie/${contentId}`);
-    },
-
-    async getEpisodeStream(contentId: string, episodeId: string) {
-      return request<{
-        success: boolean;
-        source: {
-          title: string;
-          type: 'movie' | 'series';
-          source: string;
-          streamUrl: string;
-          format: 'hls' | 'mp4' | 'embed' | 'dash';
-          quality?: string;
-          subtitles?: Array<{ label: string; language: string; url: string }>;
-          expiresAt?: string;
-          contentId: string;
-          episodeId?: string;
-          seasonNumber?: number;
-          episodeNumber?: number;
-        };
-      }>(`/streaming/cinepro/series/${contentId}/episode/${episodeId}`);
-    },
-
-    async getStatus() {
-      return request<{
-        status: string;
-        provider: string;
-        supportedFormats: string[];
-        timestamp: string;
-      }>('/streaming/status');
-    }
-  },
-
-  // --------------------------------------------------------------------------
-  // HYBRID HLS STREAM EXTRACTOR (/api/stream/*)
-  // --------------------------------------------------------------------------
-  stream: {
-    async extractMovie(tmdbOrContentId: string, hints?: { title?: string; year?: number }) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30000);
-      try {
-        const params = new URLSearchParams();
-        if (hints?.title) params.set('title', hints.title);
-        if (hints?.year) params.set('year', String(hints.year));
-        params.set('allowHevc', canBrowserPlayHevc() ? '1' : '0');
-        const qs = params.toString() ? `?${params.toString()}` : '';
-        const res = await request<{
-          success: boolean;
-          fallback: boolean;
-          mode?: 'hls' | 'embed';
-          tmdbId: string | null;
-          mediaType: 'movie' | 'tv';
-          streamUrl?: string;
-          embedUrl?: string;
-          fallbackEmbedUrl?: string;
-          format?: 'hls' | 'mp4';
-          quality?: string;
-          providerName?: string;
-          audioTracks?: Array<{
-            index: number;
-            label: string;
-            language: string;
-            name?: string;
-            groupId?: string;
-            isDefault?: boolean;
-            url?: string;
-          }>;
-          subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
-          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; format?: 'hls' | 'mp4'; sandbox?: boolean }>;
-          reason?: string;
-        }>(`/stream/movie/${encodeURIComponent(tmdbOrContentId)}${qs}`, {
-          signal: controller.signal
-        });
-        if (res.streamUrl) {
-          res.streamUrl = resolveMediaUrl(res.streamUrl, API_BASE_URL);
-        }
-        if (Array.isArray(res.subtitles)) {
-          res.subtitles = res.subtitles.map(s => ({
-            ...s,
-            url: resolveMediaUrl(s.url, API_BASE_URL)
-          }));
-        }
-        if (Array.isArray(res.servers)) {
-          res.servers = res.servers.map(s => ({
-            ...s,
-            embedUrl: s.embedUrl ? resolveMediaUrl(s.embedUrl, API_BASE_URL) : s.embedUrl
-          }));
-        }
-        return res;
-      } finally {
-        clearTimeout(timer);
+  sources: {
+    async getSources(params: {
+      tmdbId: string;
+      type: 'movie' | 'tv';
+      season?: number;
+      episode?: number;
+    }) {
+      const qs = new URLSearchParams({
+        tmdbId: params.tmdbId,
+        type: params.type,
+      });
+      if (params.type === 'tv') {
+        qs.set('season', String(params.season ?? 1));
+        qs.set('episode', String(params.episode ?? 1));
       }
-    },
-
-    async extractTv(tmdbOrContentId: string, season: number, episode: number, hints?: { title?: string; year?: number }) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30000);
-      try {
-        const params = new URLSearchParams();
-        if (hints?.title) params.set('title', hints.title);
-        if (hints?.year) params.set('year', String(hints.year));
-        params.set('allowHevc', canBrowserPlayHevc() ? '1' : '0');
-        const qs = params.toString() ? `?${params.toString()}` : '';
-        const res = await request<{
-          success: boolean;
-          fallback: boolean;
-          mode?: 'hls' | 'embed';
-          tmdbId: string | null;
-          mediaType: 'movie' | 'tv';
-          season?: number;
-          episode?: number;
-          streamUrl?: string;
-          embedUrl?: string;
-          fallbackEmbedUrl?: string;
-          format?: 'hls' | 'mp4';
-          quality?: string;
-          providerName?: string;
-          audioTracks?: Array<{
-            index: number;
-            label: string;
-            language: string;
-            name?: string;
-            groupId?: string;
-            isDefault?: boolean;
-            url?: string;
-          }>;
-          subtitles?: Array<{ id?: string; label: string; language: string; url: string; format?: string }>;
-          servers: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; format?: 'hls' | 'mp4'; sandbox?: boolean }>;
-          reason?: string;
-        }>(`/stream/tv/${encodeURIComponent(tmdbOrContentId)}/${season}/${episode}${qs}`, {
-          signal: controller.signal
-        });
-        if (res.streamUrl) {
-          res.streamUrl = resolveMediaUrl(res.streamUrl, API_BASE_URL);
-        }
-        if (Array.isArray(res.subtitles)) {
-          res.subtitles = res.subtitles.map(s => ({
-            ...s,
-            url: resolveMediaUrl(s.url, API_BASE_URL)
-          }));
-        }
-        if (Array.isArray(res.servers)) {
-          res.servers = res.servers.map(s => ({
-            ...s,
-            embedUrl: s.embedUrl ? resolveMediaUrl(s.embedUrl, API_BASE_URL) : s.embedUrl
-          }));
-        }
-        return res;
-      } finally {
-        clearTimeout(timer);
-      }
+      const res = await request<{
+        tmdbId: string;
+        type: 'movie' | 'tv';
+        season?: number;
+        episode?: number;
+        strategy: SourceStrategy;
+        cached: boolean;
+        upstreamConfigured: boolean;
+        sources: NormalizedSourceItem[];
+      }>(`/sources?${qs.toString()}`);
+      return {
+        ...res,
+        sources: Array.isArray(res.sources)
+          ? res.sources.map((s) => ({
+              ...s,
+              url: resolveMediaUrl(s.url, API_BASE_URL),
+            }))
+          : [],
+      };
     },
 
     async getConfig() {
       return request<{
         success: boolean;
-        movieboxWebDomains: string[];
-        movieboxMobileDomains: string[];
-        movieboxStreamReferer: string;
-        streamProxyUrl: string;
-        templates: Array<{
-          id: string;
-          shortLabel: string;
-          name: string;
-          movieTemplate: string;
-          tvTemplate: string;
-          sandbox: boolean;
-          enabled: boolean;
-        }>;
-      }>('/stream/config');
+        upstreamConfigured: boolean;
+        config: SourceEngineConfig;
+      }>('/sources/config');
     },
 
-    async getEmbedConfig() {
+    async updateConfig(payload: {
+      strategy?: SourceStrategy;
+      providers?: Partial<ProviderConfig>[];
+      testTmdbId?: string;
+    }) {
       return request<{
         success: boolean;
-        templates: Array<{
-          id: string;
-          shortLabel: string;
-          name: string;
-          movieTemplate: string;
-          tvTemplate: string;
-          sandbox: boolean;
-          enabled: boolean;
-        }>;
-      }>('/stream/embed-config');
+        upstreamConfigured: boolean;
+        config: SourceEngineConfig;
+      }>('/sources/config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
     },
 
-    async probe(payload: {
-      candidates?: Array<{ id: string; url: string }>;
-      urls?: string[];
-      tmdbId?: string;
-      mediaType?: 'movie' | 'tv' | 'series';
-      season?: number;
-      episode?: number;
-    }) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3200);
-      try {
-        return await request<{
-          success: boolean;
-          tmdbId?: string | null;
-          servers?: Array<{ id: string; shortLabel?: string; name: string; provider: string; embedUrl: string; sandbox?: boolean }>;
-          selectedId: string | null;
-          selectedUrl: string | null;
-          results: Array<{
-            id: string;
-            url: string;
-            healthy: boolean;
-            status: number;
-            latencyMs: number;
-            reason?: string;
-          }>;
-        }>('/stream/probe', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-          signal: controller.signal
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    }
+    async getHealth() {
+      return request<{
+        success: boolean;
+        upstreamOnline: boolean;
+        providers: ProviderHealthEntry[];
+      }>('/sources/health');
+    },
+
+    async testProvider(providerId: string, tmdbId?: string) {
+      const qs = new URLSearchParams({ providerId });
+      if (tmdbId) qs.set('tmdbId', tmdbId);
+      const res = await request<{
+        success: boolean;
+        tmdbId: string;
+        providerId: string | null;
+        upstreamConfigured: boolean;
+        sources: NormalizedSourceItem[];
+      }>(`/sources/test?${qs.toString()}`);
+      return {
+        ...res,
+        sources: Array.isArray(res.sources)
+          ? res.sources.map((s) => ({
+              ...s,
+              url: resolveMediaUrl(s.url, API_BASE_URL),
+            }))
+          : [],
+      };
+    },
   },
 
   // --------------------------------------------------------------------------
@@ -1233,8 +1093,6 @@ export const api = {
       provider?: string;
       playbackUrl?: string;
       embedUrl?: string;
-      vcdnVideoId?: string;
-      vcdnStatus?: string;
     }> {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -1272,7 +1130,7 @@ export const api = {
           }
 
           if (xhr.status >= 200 && xhr.status < 300) {
-            // Return the raw relative path or VCDN streaming URL as returned by the server.
+            // Return the raw relative path or streaming URL as returned by the server.
             resolve({
               ...data,
               url: data.url || data.playbackUrl || ''
@@ -1295,18 +1153,6 @@ export const api = {
         formData.append('file', file, file.name);
         xhr.send(formData);
       });
-    },
-
-    async getVcdnStatus(videoId: string) {
-      return request<{
-        success: boolean;
-        vcdnVideoId: string;
-        status: string;
-        playbackUrl?: string;
-        embedUrl?: string;
-        thumbnails?: string[];
-        duration?: number;
-      }>(`/admin/media/vcdn/status/${videoId}`);
     },
 
     async createContent(contentData: any) {
@@ -1359,12 +1205,6 @@ export const api = {
       mimeType?: string;
       duration?: string;
       thumbnail?: string;
-      vcdnVideoId?: string;
-      vcdnStatus?: string;
-      vcdnPlaybackUrl?: string;
-      vcdnEmbedUrl?: string;
-      vcdnThumbnailUrl?: string;
-      mediaProvider?: string;
     }) {
       return request<{ success: boolean; media: any }>('/admin/media', {
         method: 'POST',

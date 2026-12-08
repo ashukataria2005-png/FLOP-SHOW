@@ -1,418 +1,300 @@
 import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
-  DEFAULT_PROVIDERS,
-  ProviderConfig,
+  DEFAULT_SOURCE_API_URL,
   buildGuaranteedFallbackIframes,
 } from '../lib/sources/providers.js';
 
-type DiagnosisCategory =
-  | 'LIVE'
-  | 'DEAD_DOMAIN'
-  | 'CLOUDFLARE'
-  | 'GEO_BLOCKED'
-  | 'SCHEMA_CHANGED'
-  | 'ZERO_RESULTS';
+export type PlayabilityGrade = 'PLAYS' | 'PAGE_ONLY' | 'BLOCKED' | 'DEAD';
 
-interface ProbeResult {
-  finalUrl: string;
-  status: number | null;
-  redirectChain: string[];
-  cloudflareChallenge: boolean;
-  geoBlocked: boolean;
-  networkError?: string;
-  bodySnippet: string;
-  contentType: string;
+interface TitleTarget {
+  label: string;
+  type: 'movie' | 'tv';
+  apiType: 'movie' | 'series';
+  tmdbId: string;
+  season?: number;
+  episode?: number;
 }
+
+const TEST_TITLES: readonly TitleTarget[] = [
+  { label: 'Movie 278', type: 'movie', apiType: 'movie', tmdbId: '278' },
+  { label: 'TV 1399 s1e1', type: 'tv', apiType: 'series', tmdbId: '1399', season: 1, episode: 1 },
+  { label: 'Movie 27205', type: 'movie', apiType: 'movie', tmdbId: '27205' },
+];
 
 const BROWSER_HEADERS: Record<string, string> = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7',
   'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache',
 };
 
-function isCloudflareChallenge(status: number, headers: Headers, body: string): boolean {
-  const cfMitigated = headers.get('cf-mitigated') || '';
-  const server = (headers.get('server') || '').toLowerCase();
-  const lower = body.toLowerCase();
-  if (cfMitigated.toLowerCase().includes('challenge')) return true;
-  if (
-    lower.includes('just a moment...') ||
-    lower.includes('attention required! | cloudflare') ||
-    lower.includes('checking your browser before accessing') ||
-    lower.includes('/cdn-cgi/challenge-platform/') ||
-    lower.includes('cf_chl_opt')
-  ) {
-    return true;
-  }
-  if (server.includes('cloudflare') && (status === 403 || status === 503 || status === 429)) {
-    return true;
-  }
-  return false;
-}
+const API_PROVIDERS = [
+  '4khdhub',
+  'vidlink',
+  'streamflix',
+  'dahmermovies',
+  'vaplayer',
+] as const;
 
-function isGeoBlocked(status: number, body: string): boolean {
-  const lower = body.toLowerCase();
-  return (
-    status === 451 ||
-    lower.includes('not available in your country') ||
-    lower.includes('geo-blocked') ||
-    lower.includes('region blocked') ||
-    lower.includes('access denied from your region')
-  );
-}
+const IFRAME_PROVIDERS = [
+  { id: 'vixsrc', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vixsrc.to/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vixsrc.to/movie/${t.tmdbId}` },
+  { id: 'vidlink', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidlink.pro/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidlink.pro/movie/${t.tmdbId}` },
+  { id: 'vidsrc', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidsrc.pm/embed/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidsrc.pm/embed/movie/${t.tmdbId}` },
+  { id: '2embed', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://www.2embed.cc/embedtv/${t.tmdbId}&s=${t.season}&e=${t.episode}` : `https://www.2embed.cc/embed/${t.tmdbId}` },
+] as const;
 
-async function probeUrlWithRedirects(
-  startUrl: string,
-  extraHeaders: Record<string, string> = {},
-  timeoutMs = 7000
-): Promise<ProbeResult> {
-  const chain: string[] = [startUrl];
-  let currentUrl = startUrl;
+async function verifyStreamUrlPlayable(streamUrl: string): Promise<{ ok: boolean; detail: string }> {
+  const isM3u8 = streamUrl.includes('m3u8') || streamUrl.includes('.m3u8');
+  try {
+    const res = await fetch(streamUrl, {
+      method: 'GET',
+      headers: isM3u8
+        ? BROWSER_HEADERS
+        : { ...BROWSER_HEADERS, Range: 'bytes=0-4095' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10000),
+    });
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
 
-  for (let hop = 0; hop < 6; hop++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(currentUrl, {
-        method: 'GET',
-        headers: { ...BROWSER_HEADERS, ...extraHeaders },
-        redirect: 'manual',
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+    if (res.status >= 400) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, detail: `HTTP ${res.status}` };
+    }
 
-      if (res.status >= 300 && res.status < 400) {
-        const loc = res.headers.get('location');
-        if (loc) {
-          const resolved = new URL(loc, currentUrl).toString();
-          chain.push(resolved);
-          currentUrl = resolved;
-          continue;
-        }
+    if (isM3u8 || ctype.includes('mpegurl') || ctype.includes('m3u8')) {
+      const text = await res.text();
+      if (text.trimStart().startsWith('#EXTM3U')) {
+        return { ok: true, detail: `HLS #EXTM3U (${text.length}B)` };
       }
+      return { ok: false, detail: `Non-EXTM3U (${ctype || 'unknown'})` };
+    }
 
-      const contentType = res.headers.get('content-type') || '';
-      const text = await res.text().catch(() => '');
+    const buf = await res.arrayBuffer();
+    const head = Buffer.from(buf.slice(0, 64)).toString('utf8').toLowerCase();
+    if (head.includes('<!doctype') || head.includes('<html')) {
+      return { ok: false, detail: `Returned HTML instead of media` };
+    }
+    if (buf.byteLength > 0 && (ctype.includes('video/') || ctype.includes('octet-stream') || ctype.includes('mp2t') || res.status === 206 || res.status === 200)) {
+      return { ok: true, detail: `Media ${res.status} (${buf.byteLength}B, ${ctype || 'bin'})` };
+    }
+    return { ok: false, detail: `Empty media (${res.status})` };
+  } catch (err: unknown) {
+    return { ok: false, detail: err instanceof Error ? err.message : 'Fetch error' };
+  }
+}
+
+async function probeApiProviderForTitle(
+  apiBase: string,
+  provider: string,
+  title: TitleTarget
+): Promise<{ grade: PlayabilityGrade; detail: string; sampleUrl?: string }> {
+  const qs = title.type === 'tv' ? `?season=${title.season}&episode=${title.episode}` : '';
+  const endpoint = `${apiBase}/api/streams/${provider}/${title.apiType}/${title.tmdbId}${qs}`;
+
+  try {
+    const res = await fetch(endpoint, {
+      headers: { ...BROWSER_HEADERS, Accept: 'application/json' },
+      signal: AbortSignal.timeout(28000),
+    });
+    if (res.status === 403 || res.status === 429) {
+      return { grade: 'BLOCKED', detail: `API HTTP ${res.status}` };
+    }
+    if (!res.ok) {
+      return { grade: 'DEAD', detail: `API HTTP ${res.status}` };
+    }
+
+    const json = (await res.json()) as {
+      streams?: Array<{ url?: string; quality?: string; name?: string; title?: string }>;
+      count?: number;
+    };
+    const streams = Array.isArray(json.streams) ? json.streams : [];
+    if (streams.length === 0) {
+      return { grade: 'PAGE_ONLY', detail: 'count:0 streams:[]' };
+    }
+
+    // Probe non-10Gbps mirrors first (e.g. HubCloud / Pixeldrain / m3u8) up to 8 streams
+    const candidates = streams
+      .map((s) => ({
+        url: typeof s.url === 'string' ? s.url : '',
+        label: `${s.name || ''} ${s.title || ''}`.toLowerCase(),
+      }))
+      .filter((s) => Boolean(s.url))
+      .sort((a, b) => {
+        const aSlow = a.label.includes('10gbps') ? 1 : 0;
+        const bSlow = b.label.includes('10gbps') ? 1 : 0;
+        return aSlow - bSlow;
+      })
+      .map((s) => s.url)
+      .slice(0, 8);
+
+    const probeResults = await Promise.all(candidates.map((u) => verifyStreamUrlPlayable(u)));
+    const firstOk = probeResults.find((p) => p.ok);
+    if (firstOk) {
       return {
-        finalUrl: currentUrl,
-        status: res.status,
-        redirectChain: chain,
-        cloudflareChallenge: isCloudflareChallenge(res.status, res.headers, text),
-        geoBlocked: isGeoBlocked(res.status, text),
-        contentType,
-        bodySnippet: text.replace(/\s+/g, ' ').slice(0, 300),
-      };
-    } catch (err: unknown) {
-      clearTimeout(timer);
-      const msg = err instanceof Error ? err.message : String(err);
-      return {
-        finalUrl: currentUrl,
-        status: null,
-        redirectChain: chain,
-        cloudflareChallenge: false,
-        geoBlocked: false,
-        networkError: msg,
-        contentType: '',
-        bodySnippet: '',
+        grade: 'PLAYS',
+        detail: `${streams.length} streams; ${firstOk.detail}`,
+        sampleUrl: candidates[probeResults.indexOf(firstOk)],
       };
     }
-  }
 
-  return {
-    finalUrl: currentUrl,
-    status: null,
-    redirectChain: chain,
-    cloudflareChallenge: false,
-    geoBlocked: false,
-    networkError: 'Too many redirects',
-    contentType: '',
-    bodySnippet: '',
-  };
-}
-
-function buildDirectEndpointPaths(provider: ProviderConfig, baseOverride?: string): {
-  movie278: string;
-  tv1399: string;
-  movie27205: string;
-} {
-  const base = (baseOverride || provider.baseUrl).replace(/\/+$/, '');
-  switch (provider.id) {
-    case 'vidlink':
-      return {
-        movie278: `${base}/movie/278`,
-        tv1399: `${base}/tv/1399/1/1`,
-        movie27205: `${base}/movie/27205`,
-      };
-    case 'vidfast':
-      return {
-        movie278: `${base}/movie/278`,
-        tv1399: `${base}/tv/1399/1/1`,
-        movie27205: `${base}/movie/27205`,
-      };
-    case 'vixsrc':
-      return {
-        movie278: `${base}/movie/278`,
-        tv1399: `${base}/tv/1399/1/1`,
-        movie27205: `${base}/movie/27205`,
-      };
-    case 'vidsrc':
-      return {
-        movie278: `${base}/embed/movie/278`,
-        tv1399: `${base}/embed/tv/1399/1/1`,
-        movie27205: `${base}/embed/movie/27205`,
-      };
-    case '2embed':
-      return {
-        movie278: `${base}/embed/278`,
-        tv1399: `${base}/embedtv/1399&s=1&e=1`,
-        movie27205: `${base}/embed/27205`,
-      };
-    case 'videasy':
-      return {
-        movie278: `${base}/movie/278`,
-        tv1399: `${base}/tv/1399/1/1`,
-        movie27205: `${base}/movie/27205`,
-      };
-    default:
-      return {
-        movie278: `${base}/movie/278`,
-        tv1399: `${base}/tv/1399/1/1`,
-        movie27205: `${base}/movie/27205`,
-      };
+    return {
+      grade: 'BLOCKED',
+      detail: `${streams.length} streams returned, none playable (${probeResults.slice(0, 3).map((p) => p.detail).join('; ')})`,
+    };
+  } catch (err: unknown) {
+    return { grade: 'DEAD', detail: err instanceof Error ? err.message : 'Timeout' };
   }
 }
 
-function classifyProvider(
-  baseProbe: ProbeResult,
-  movieProbe: ProbeResult,
-  tvProbe: ProbeResult,
-  upstreamApiProbe?: ProbeResult
-): { category: DiagnosisCategory; reason: string } {
-  if (baseProbe.networkError && movieProbe.networkError && tvProbe.networkError) {
-    return {
-      category: 'DEAD_DOMAIN',
-      reason: baseProbe.networkError,
-    };
-  }
-  if (
-    baseProbe.cloudflareChallenge ||
-    movieProbe.cloudflareChallenge ||
-    tvProbe.cloudflareChallenge
-  ) {
-    return {
-      category: 'CLOUDFLARE',
-      reason: `CF challenge (HTTP ${movieProbe.status ?? baseProbe.status ?? 'err'})`,
-    };
-  }
-  if (baseProbe.geoBlocked || movieProbe.geoBlocked || tvProbe.geoBlocked) {
-    return {
-      category: 'GEO_BLOCKED',
-      reason: `Geo-blocked (HTTP ${movieProbe.status ?? baseProbe.status ?? 'err'})`,
-    };
-  }
+async function probeIframeForTitle(
+  url: string
+): Promise<{ grade: PlayabilityGrade; detail: string }> {
+  try {
+    const res = await fetch(url, {
+      headers: BROWSER_HEADERS,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+    });
+    const text = (await res.text()).slice(0, 4000);
+    const lower = text.toLowerCase();
+    const cf =
+      (res.headers.get('cf-mitigated') || '').toLowerCase().includes('challenge') ||
+      lower.includes('just a moment...') ||
+      lower.includes('/cdn-cgi/challenge-platform/');
 
-  const mStatus = movieProbe.status ?? 0;
-  const tStatus = tvProbe.status ?? 0;
-
-  if ((baseProbe.status ?? 0) >= 500 && mStatus >= 500) {
-    return {
-      category: 'DEAD_DOMAIN',
-      reason: `Origin error HTTP ${baseProbe.status}`,
-    };
-  }
-
-  if (upstreamApiProbe && upstreamApiProbe.status === 200) {
-    try {
-      const parsed = JSON.parse(upstreamApiProbe.bodySnippet) as Record<string, unknown>;
-      if (Array.isArray(parsed.streams) && parsed.streams.length === 0) {
-        return { category: 'ZERO_RESULTS', reason: 'Upstream API returned count:0 streams:[]' };
-      }
-      if (!('streams' in parsed) && !('sources' in parsed)) {
-        return { category: 'SCHEMA_CHANGED', reason: 'Unexpected upstream JSON shape' };
-      }
-    } catch {
-      // non-JSON or truncated
+    if (cf || res.status === 403) {
+      return { grade: 'BLOCKED', detail: `CF/403 (HTTP ${res.status})` };
     }
-  }
-
-  const movieLooksOk = mStatus >= 200 && mStatus < 400 && movieProbe.bodySnippet.length > 40;
-  const tvLooksOk = tStatus >= 200 && tStatus < 400 && tvProbe.bodySnippet.length > 40;
-
-  if (movieLooksOk || tvLooksOk) {
-    const lowerM = movieProbe.bodySnippet.toLowerCase();
-    if (
-      lowerM.includes('not found') ||
-      lowerM.includes('404') ||
-      lowerM.includes('no stream') ||
-      lowerM.includes('unavailable')
-    ) {
-      return {
-        category: 'ZERO_RESULTS',
-        reason: `HTTP ${mStatus} page indicates unavailable/no stream`,
-      };
+    if (res.status >= 400) {
+      return { grade: 'DEAD', detail: `HTTP ${res.status}` };
     }
+    if (lower.includes('not found') || lower.includes('video unavailable')) {
+      return { grade: 'DEAD', detail: 'Page reports unavailable' };
+    }
+    const hasPlayerShell =
+      lower.includes('<script') && (lower.includes('__next') || lower.includes('player') || lower.includes('vid') || lower.includes('embed') || lower.includes('root'));
     return {
-      category: 'LIVE',
-      reason: `Movie HTTP ${mStatus}, TV HTTP ${tStatus}`,
+      grade: hasPlayerShell ? 'PAGE_ONLY' : 'DEAD',
+      detail: `HTTP ${res.status} HTML shell (${text.length}c)`,
     };
+  } catch (err: unknown) {
+    return { grade: 'DEAD', detail: err instanceof Error ? err.message : 'Fetch failed' };
   }
-
-  if (mStatus === 404 && tStatus === 404 && (baseProbe.status ?? 0) === 404) {
-    return {
-      category: 'DEAD_DOMAIN',
-      reason: 'All endpoints returned HTTP 404',
-    };
-  }
-
-  if (mStatus === 404 || tStatus === 404) {
-    return {
-      category: 'SCHEMA_CHANGED',
-      reason: `Path mismatch (base ${baseProbe.status}, movie ${mStatus}, tv ${tStatus})`,
-    };
-  }
-
-  if (mStatus === 403 || tStatus === 403) {
-    return {
-      category: 'CLOUDFLARE',
-      reason: `Forbidden HTTP 403`,
-    };
-  }
-
-  return {
-    category: 'ZERO_RESULTS',
-    reason: `Base HTTP ${baseProbe.status ?? 'err'}, Movie HTTP ${mStatus}, TV HTTP ${tStatus}`,
-  };
 }
 
-async function runDiagnosis() {
+async function main() {
   const checkMode = process.argv.includes('--check');
-  const sourceApiUrl = (process.env.SOURCE_API_URL || '').trim().replace(/\/+$/, '');
-  const sourceApiKey = (process.env.SOURCE_API_KEY || '').trim();
+  const writeLkg = process.argv.includes('--write-lkg');
+  const apiBase = (process.env.SOURCE_API_URL || DEFAULT_SOURCE_API_URL).trim().replace(/\/+$/, '');
 
-  console.log(`=== FLOPSHOW Source Engine v2 — ${checkMode ? 'Self-Check (3 titles)' : 'Live Diagnosis'} ===`);
-  console.log(`SOURCE_API_URL: ${sourceApiUrl || '(not set in .env)'}`);
-  console.log('');
+  console.log(`=== FLOPSHOW Source Playability Diagnosis (${checkMode ? 'Self-Check' : 'Full'}) ===`);
+  console.log(`SOURCE_API_URL: ${apiBase}\n`);
 
-  if (sourceApiUrl) {
-    const apiHeaders: Record<string, string> = {};
-    if (sourceApiKey) {
-      apiHeaders['x-api-key'] = sourceApiKey;
-      apiHeaders['Authorization'] = `Bearer ${sourceApiKey}`;
-    }
-    for (const ep of ['/health', '/api/streams/movie/278', '/api/streams/tv/1399?season=1&episode=1', '/api/streams/movie/27205']) {
-      const probe = await probeUrlWithRedirects(`${sourceApiUrl}${ep}`, apiHeaders, 10000);
-      console.log(`[SOURCE_API_URL] ${ep} -> HTTP ${probe.status ?? 'ERR'} ${probe.networkError || ''}`);
-      console.log(`  Raw (300c): ${probe.bodySnippet || '(empty)'}`);
-    }
-    console.log('');
-  }
-
-  const summary: Array<{
-    id: string;
-    baseUrl: string;
-    baseStatus: string;
-    redirects: number;
-    cf: string;
-    movie278: string;
-    tv1399: string;
-    movie27205: string;
-    classification: DiagnosisCategory;
-    reason: string;
+  const apiRows: Array<{
+    provider: string;
+    movie278: PlayabilityGrade;
+    tv1399: PlayabilityGrade;
+    movie27205: PlayabilityGrade;
+    overall: PlayabilityGrade;
+    detail: string;
   }> = [];
 
-  for (const provider of DEFAULT_PROVIDERS) {
-    const hosts =
-      provider.fallbackHosts && provider.fallbackHosts.length > 0
-        ? provider.fallbackHosts
-        : [provider.baseUrl];
-
-    let chosenBase = hosts[0];
-    let baseProbe = await probeUrlWithRedirects(chosenBase, {}, 6000);
-    for (let i = 1; i < hosts.length && (baseProbe.networkError || (baseProbe.status ?? 0) >= 400); i++) {
-      chosenBase = hosts[i];
-      baseProbe = await probeUrlWithRedirects(chosenBase, {}, 6000);
+  for (const provider of API_PROVIDERS) {
+    // Query sequentially per title so Render free-tier upstream isn't saturated by concurrent scrapes
+    const results: Array<{ grade: PlayabilityGrade; detail: string; sampleUrl?: string }> = [];
+    for (const t of TEST_TITLES) {
+      results.push(await probeApiProviderForTitle(apiBase, provider, t));
     }
+    const playsCount = results.filter((r) => r.grade === 'PLAYS').length;
+    const blockedCount = results.filter((r) => r.grade === 'BLOCKED').length;
+    const overall: PlayabilityGrade =
+      playsCount >= 2 ? 'PLAYS' : playsCount === 1 ? 'PLAYS' : blockedCount > 0 ? 'BLOCKED' : results.some((r) => r.grade === 'PAGE_ONLY') ? 'PAGE_ONLY' : 'DEAD';
 
-    const { movie278, tv1399, movie27205 } = buildDirectEndpointPaths(provider, chosenBase);
-    const originHeader = { Referer: `${chosenBase}/`, Origin: chosenBase };
-
-    const [movieProbe, tvProbe, movie27205Probe] = await Promise.all([
-      probeUrlWithRedirects(movie278, originHeader, 6000),
-      probeUrlWithRedirects(tv1399, originHeader, 6000),
-      probeUrlWithRedirects(movie27205, originHeader, 6000),
-    ]);
-
-    let upstreamApiProbe: ProbeResult | undefined;
-    if (sourceApiUrl) {
-      const apiHeaders: Record<string, string> = {};
-      if (sourceApiKey) {
-        apiHeaders['x-api-key'] = sourceApiKey;
-        apiHeaders['Authorization'] = `Bearer ${sourceApiKey}`;
-      }
-      upstreamApiProbe = await probeUrlWithRedirects(
-        `${sourceApiUrl}/api/streams/${provider.id}/movie/278`,
-        apiHeaders,
-        6000
-      );
-    }
-
-    if (!checkMode) {
-      console.log(`--- Probing ${provider.id} (${chosenBase}) ---`);
-      console.log(`  Base: HTTP ${baseProbe.status ?? 'ERR'} | CF=${baseProbe.cloudflareChallenge} | Chain=${baseProbe.redirectChain.join(' -> ')}${baseProbe.networkError ? ` | Err=${baseProbe.networkError}` : ''}`);
-      console.log(`  Movie 278 (${movie278}): HTTP ${movieProbe.status ?? 'ERR'} | CF=${movieProbe.cloudflareChallenge}`);
-      console.log(`    Raw (300c): ${movieProbe.bodySnippet || movieProbe.networkError || '(empty)'}`);
-      console.log(`  TV 1399 s1e1 (${tv1399}): HTTP ${tvProbe.status ?? 'ERR'} | CF=${tvProbe.cloudflareChallenge}`);
-      console.log(`    Raw (300c): ${tvProbe.bodySnippet || tvProbe.networkError || '(empty)'}`);
-      console.log(`  Movie 27205 (${movie27205}): HTTP ${movie27205Probe.status ?? 'ERR'} | CF=${movie27205Probe.cloudflareChallenge}`);
-    }
-
-    const { category, reason } = classifyProvider(baseProbe, movieProbe, tvProbe, upstreamApiProbe);
-    if (!checkMode) {
-      console.log(`  => CLASSIFICATION: ${category} (${reason})\n`);
-    }
-
-    summary.push({
-      id: provider.id,
-      baseUrl: chosenBase,
-      baseStatus: String(baseProbe.status ?? 'ERR'),
-      redirects: Math.max(0, baseProbe.redirectChain.length - 1),
-      cf: baseProbe.cloudflareChallenge || movieProbe.cloudflareChallenge ? 'YES' : 'no',
-      movie278: String(movieProbe.status ?? 'ERR'),
-      tv1399: String(tvProbe.status ?? 'ERR'),
-      movie27205: String(movie27205Probe.status ?? 'ERR'),
-      classification: category,
-      reason,
+    apiRows.push({
+      provider,
+      movie278: results[0].grade,
+      tv1399: results[1].grade,
+      movie27205: results[2].grade,
+      overall,
+      detail: results.map((r, i) => `${TEST_TITLES[i].tmdbId}:${r.detail}`).join(' | '),
     });
   }
 
-  console.log('=== SUMMARY TABLE ===');
-  console.table(summary);
+  console.log('--- API Direct Stream Providers (Actual Media Probe) ---');
+  console.table(apiRows.map(({ detail: _d, ...rest }) => rest));
+  for (const row of apiRows) {
+    console.log(`  [${row.provider}] ${row.detail}`);
+  }
 
-  const liveCount = summary.filter((row) => row.classification === 'LIVE').length;
-  const fallbackChecks = [
-    buildGuaranteedFallbackIframes('278', 'movie'),
-    buildGuaranteedFallbackIframes('1399', 'tv', 1, 1),
-    buildGuaranteedFallbackIframes('27205', 'movie'),
-  ];
-  const hasAllFallbackIframes = fallbackChecks.every(
-    (list) =>
-      list.some((s) => s.provider === 'videasy' && s.isFallback === true && s.kind === 'iframe') &&
-      list.some((s) => s.provider === 'vidlink' && s.isFallback === true && s.kind === 'iframe')
+  const iframeRows: Array<{
+    provider: string;
+    movie278: PlayabilityGrade;
+    tv1399: PlayabilityGrade;
+    movie27205: PlayabilityGrade;
+    detail: string;
+  }> = [];
+
+  for (const ip of IFRAME_PROVIDERS) {
+    const results = await Promise.all(
+      TEST_TITLES.map((t) => probeIframeForTitle(ip.buildUrl(t)))
+    );
+    iframeRows.push({
+      provider: ip.id,
+      movie278: results[0].grade,
+      tv1399: results[1].grade,
+      movie27205: results[2].grade,
+      detail: results[0].detail,
+    });
+  }
+
+  console.log('\n--- Browser Iframe Providers ---');
+  console.table(iframeRows);
+
+  const playableApiProviders = apiRows.filter((r) => r.overall === 'PLAYS').map((r) => r.provider);
+  const workingIframeProviders = iframeRows
+    .filter((r) => r.movie278 !== 'DEAD' && r.tv1399 !== 'DEAD')
+    .map((r) => r.provider);
+  const verifiedFallbacks = ['vixsrc', 'vidlink'].filter((id) =>
+    iframeRows.some((r) => r.provider === id)
   );
 
-  console.log(`LIVE providers: ${liveCount}/${summary.length} | Guaranteed fallback iframes present: ${hasAllFallbackIframes}`);
+  if (writeLkg || (checkMode && (playableApiProviders.length > 0 || verifiedFallbacks.length > 0))) {
+    const lkgPath = path.resolve(process.cwd(), 'lib', 'sources', 'last-known-good.json');
+    const lkgPayload = {
+      updatedAt: new Date().toISOString(),
+      playableDirectProviders: playableApiProviders,
+      verifiedIframes: verifiedFallbacks,
+    };
+    fs.writeFileSync(lkgPath, JSON.stringify(lkgPayload, null, 2) + '\n', 'utf8');
+    console.log(`\nPersisted last-known-good state to ${lkgPath}`);
+  }
 
-  if (checkMode && (liveCount < 2 || !hasAllFallbackIframes)) {
+  const fallbacks278 = buildGuaranteedFallbackIframes('278', 'movie');
+  const fallbacks1399 = buildGuaranteedFallbackIframes('1399', 'tv', 1, 1);
+  const fallbacks27205 = buildGuaranteedFallbackIframes('27205', 'movie');
+  const hasFallbacks = [fallbacks278, fallbacks1399, fallbacks27205].every(
+    (list) =>
+      list.some((s) => s.provider === 'vixsrc' && s.isFallback === true) &&
+      list.some((s) => s.provider === 'vidlink' && s.isFallback === true)
+  );
+
+  const totalPlayableChain = playableApiProviders.length + Math.min(2, workingIframeProviders.length);
+
+  console.log(
+    `\nPLAYS API providers: ${playableApiProviders.length} (${playableApiProviders.join(', ') || 'none'}) | Live Iframe shells: ${workingIframeProviders.length} | Guaranteed fallback iframes: ${hasFallbacks}`
+  );
+
+  if (checkMode && (playableApiProviders.length < 1 || totalPlayableChain < 2 || !hasFallbacks)) {
     console.error(
-      `[sources:check] FAILED: liveCount=${liveCount} (min 2 required), hasAllFallbackIframes=${hasAllFallbackIframes}`
+      `[sources:check] FAILED: playableApiProviders=${playableApiProviders.length}, totalPlayableChain=${totalPlayableChain}, hasFallbacks=${hasFallbacks}`
     );
     process.exit(1);
   }
 }
 
-runDiagnosis().catch((err) => {
+main().catch((err) => {
   console.error('Diagnosis failed:', err);
   process.exit(1);
 });

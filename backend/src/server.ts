@@ -18,9 +18,13 @@ import { sourcesRouter } from './routes/sourcesRoutes.js';
 import { promoRouter } from './routes/promoRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 
-import { config } from './config/env.js';
+import { config, isSourceEngineConfigured } from './config/env.js';
 
 export function createServer(): Express {
+  if (!isSourceEngineConfigured()) {
+    console.warn('[SourceEngine] SOURCE_API_URL is unset or invalid; running in iframe-only mode.');
+  }
+
   const app = express();
 
   // Configured CORS origins (supporting Netlify frontend and local dev)

@@ -19,9 +19,13 @@ import {
   PlayerServerOption,
   sourceItemToServerOption,
 } from '../utils/mediaUrl';
+import { buildGuaranteedFallbackIframes } from '../../lib/sources/providers';
 
 // Keep resolved source lists in memory for the session so switching back and forth is instant
 const sessionSourceListCache = new Map<string, { servers: PlayerServerOption[]; tmdbId?: string }>();
+let apiHostConsecutiveFailures = 0;
+let apiHostSessionIframeOnly = false;
+let apiHostFailureLogged = false;
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -1350,6 +1354,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
+      const buildLocalFallbackResult = (tmdb: string) => {
+        const fallbackServers = buildGuaranteedFallbackIframes(
+          tmdb,
+          mediaType,
+          season,
+          episodeNum
+        ).map(sourceItemToServerOption);
+        const first = fallbackServers[0];
+        return {
+          mode: first ? first.kind : ('iframe' as const),
+          tmdbId: tmdb || undefined,
+          servers: fallbackServers,
+          selectedId: first?.id || '',
+          selectedUrl: first?.url || '',
+        };
+      };
+
       const resolvedTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
       const sessionKey = `${mediaType}:${lookupId}:${mediaType === 'tv' ? season : 0}:${mediaType === 'tv' ? episodeNum : 0}`;
       const cachedSession = sessionSourceListCache.get(sessionKey);
@@ -1366,12 +1387,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         };
       }
 
+      if (apiHostSessionIframeOnly) {
+        return buildLocalFallbackResult(resolvedTmdb || lookupId);
+      }
+
       try {
-        const res = await api.sources.getSources({
-          tmdbId: lookupId,
-          type: mediaType,
-          ...(mediaType === 'tv' ? { season, episode: episodeNum } : {}),
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('SOURCE_API_TIMEOUT_9S')), 9000);
         });
+        const res = await Promise.race([
+          api.sources.getSources({
+            tmdbId: lookupId,
+            type: mediaType,
+            ...(mediaType === 'tv' ? { season, episode: episodeNum } : {}),
+          }),
+          timeoutPromise,
+        ]);
+
+        apiHostConsecutiveFailures = 0;
 
         const servers = Array.isArray(res.sources)
           ? res.sources.map(sourceItemToServerOption)
@@ -1393,21 +1426,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           };
         }
 
-        return {
-          mode: 'mp4',
-          tmdbId: res.tmdbId || resolvedTmdb || undefined,
-          servers: [],
-          selectedId: '',
-          selectedUrl: '',
-        };
+        // Never return empty: render local fallback iframe immediately
+        return buildLocalFallbackResult(res.tmdbId || resolvedTmdb || lookupId);
       } catch {
-        return {
-          mode: 'mp4',
-          tmdbId: resolvedTmdb || undefined,
-          servers: [],
-          selectedId: '',
-          selectedUrl: '',
-        };
+        apiHostConsecutiveFailures += 1;
+        if (apiHostConsecutiveFailures >= 3 && !apiHostSessionIframeOnly) {
+          apiHostSessionIframeOnly = true;
+          if (!apiHostFailureLogged) {
+            apiHostFailureLogged = true;
+            console.warn(
+              '[SourceEngine] /api/sources failed 3 times consecutively; using local fallback iframes for the rest of the session.'
+            );
+          }
+        }
+        return buildLocalFallbackResult(resolvedTmdb || lookupId);
       }
     };
 

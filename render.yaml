@@ -12,7 +12,5 @@ services:
       - key: VITE_API_BASE_URL
         value: https://flop-show-1.onrender.com
       - key: SOURCE_API_URL
-        sync: false
-      - key: SOURCE_API_KEY
-        sync: false
+        value: https://flopshow-api.onrender.com
 

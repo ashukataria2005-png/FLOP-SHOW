@@ -1090,6 +1090,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         >
           <iframe
             key={embedInfo.embedUrl}
+            ref={(el) => {
+              if (el) el.setAttribute('credentialless', '');
+            }}
             src={embedInfo.embedUrl}
             title={source.title}
             className="w-full h-full border-0"

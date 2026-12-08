@@ -107,7 +107,7 @@ sourcesRouter.get('/', optionalAuth, async (req: AuthenticatedRequest, res: Resp
 
 /**
  * GET /api/sources/config
- * Admin-authenticated configuration read (never returns SOURCE_API_KEY).
+ * Admin-authenticated configuration read.
  */
 sourcesRouter.get(
   '/config',

@@ -25,6 +25,15 @@ Removed during `feat/source-engine-v2` Phase 1 teardown because the previous arc
 - `rivestream` (`rivestream.org` / `.live` / `.app`) — Removed after live diagnosis classified it `DEAD_DOMAIN` (all domains timed out).
 - `vidcloud` (`vidcloud.pro`) — Removed after live diagnosis classified it `DEAD_DOMAIN` (DNS/fetch failure).
 - `vidsrc.cc` — Replaced dead `.cc` host with working `https://vidsrc.pm`.
+- `videasy` (`player.videasy.net`) — Dropped after real browser testing confirmed dead playback.
+- `vixsrc` (server-side provider) — Removed from server-side provider list (`403` Cloudflare on server calls) and moved to locally-built browser iframe in `lib/sources/providers.ts`.
+- `SOURCE_API_KEY` — Removed dead auth key code; `https://flopshow-api.onrender.com` is a public no-auth API.
+
+## Added in Source Engine v2
+- `lib/sources/providers.ts` & `lib/sources/last-known-good.json` — Centralized provider list, 24h persisted last-known-good fallback state, and strict `vixsrc` -> `vidlink` fallback iframe builder.
+- `backend/src/routes/sourcesRoutes.ts` & `backend/src/services/sourceEngineService.ts` — Server-side `/api/sources` resolver with 6s per-provider timeout, `<9s` request budget, 3-failure session circuit breaker, and guaranteed non-empty fallback response.
+- `scripts/diagnose-sources.ts` (`npm run sources:check`) — Real stream playability grader (`PLAYS`/`PAGE_ONLY`/`BLOCKED`/`DEAD`) across TMDB `278`, `1399`, and `27205`.
+- `src/components/player/MediaPlayer.tsx` & `ServerSwitcherBar.tsx` — `credentialless` sandboxed iframe (no `allow-popups`), `"ads"` and `"Fallback server"` chips, 6s `loadeddata` auto-advance watchdog, and TMDB ID retry panel.
 
 ## Removed Env Vars & DB Schema Elements
 - Removed `VCDN_API_KEY`, `VCDN_WEBHOOK_SECRET`, `CINEPRO_BASE_URL`, `CINEPRO_API_KEY`, `CINEPRO_TIMEOUT_MS` from config/env examples.

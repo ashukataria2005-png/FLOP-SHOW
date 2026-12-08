@@ -1,8 +1,30 @@
+import lastKnownGoodData from './last-known-good.json' with { type: 'json' };
+
 export type SourceStrategy = 'direct-only' | 'direct-then-iframe' | 'iframe-only';
 
 export type SourceKind = 'hls' | 'mp4' | 'iframe';
 
 export type ProviderHealthState = 'healthy' | 'degraded' | 'offline' | 'unknown';
+
+export interface LastKnownGoodState {
+  updatedAt: string;
+  playableDirectProviders: string[];
+  verifiedIframes: string[];
+}
+
+const LAST_KNOWN_GOOD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function getLastKnownGoodState(): LastKnownGoodState {
+  return {
+    updatedAt: typeof lastKnownGoodData?.updatedAt === 'string' ? lastKnownGoodData.updatedAt : '',
+    playableDirectProviders: Array.isArray(lastKnownGoodData?.playableDirectProviders)
+      ? lastKnownGoodData.playableDirectProviders
+      : [],
+    verifiedIframes: Array.isArray(lastKnownGoodData?.verifiedIframes)
+      ? lastKnownGoodData.verifiedIframes
+      : [],
+  };
+}
 
 export interface ProviderConfig {
   id: string;
@@ -40,41 +62,23 @@ export interface ProviderHealthEntry {
   message?: string;
 }
 
+export const DEFAULT_SOURCE_API_URL = 'https://flopshow-api.onrender.com';
+
 export const SOURCE_API_ENDPOINTS = {
   movieStreams: '/api/streams/movie',
-  tvStreams: '/api/streams/tv',
-  health: '/health',
+  tvStreams: '/api/streams/series',
+  health: '/api/health',
 } as const;
 
 export const DEFAULT_TEST_TMDB_ID = '27205';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'vidlink',
-    label: 'VidLink Direct',
-    baseUrl: 'https://vidlink.pro',
-    fallbackHosts: ['https://vidlink.pro'],
+    id: '4khdhub',
+    label: '4KHDHub Direct',
+    baseUrl: 'https://flopshow-api.onrender.com',
+    fallbackHosts: ['https://flopshow-api.onrender.com'],
     priority: 1,
-    enabled: true,
-    supportsDirect: true,
-    supportsIframe: true,
-  },
-  {
-    id: 'vidfast',
-    label: 'VidFast Direct',
-    baseUrl: 'https://vidfast.pro',
-    fallbackHosts: ['https://vidfast.pro', 'https://vidfast.vc'],
-    priority: 2,
-    enabled: true,
-    supportsDirect: true,
-    supportsIframe: true,
-  },
-  {
-    id: 'vixsrc',
-    label: 'VixSrc Direct',
-    baseUrl: 'https://vixsrc.to',
-    fallbackHosts: ['https://vixsrc.to'],
-    priority: 3,
     enabled: true,
     supportsDirect: true,
     supportsIframe: false,
@@ -84,7 +88,7 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     label: 'VidSrc Fallback',
     baseUrl: 'https://vidsrc.pm',
     fallbackHosts: ['https://vidsrc.pm'],
-    priority: 4,
+    priority: 2,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
@@ -94,19 +98,29 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     label: '2Embed Fallback',
     baseUrl: 'https://www.2embed.cc',
     fallbackHosts: ['https://www.2embed.cc'],
-    priority: 5,
+    priority: 3,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
   },
   {
-    id: 'videasy',
-    label: 'Videasy Fallback',
-    baseUrl: 'https://player.videasy.net',
-    fallbackHosts: ['https://player.videasy.net'],
-    priority: 6,
+    id: 'vidfast',
+    label: 'VidFast',
+    baseUrl: 'https://vidfast.pro',
+    fallbackHosts: ['https://vidfast.pro', 'https://vidfast.vc'],
+    priority: 4,
     enabled: true,
     supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'vidlink',
+    label: 'VidLink (ads)',
+    baseUrl: 'https://vidlink.pro',
+    fallbackHosts: ['https://vidlink.pro'],
+    priority: 5,
+    enabled: true,
+    supportsDirect: true,
     supportsIframe: true,
   },
 ];
@@ -121,27 +135,42 @@ export function buildGuaranteedFallbackIframes(
   const s = Math.max(1, season);
   const e = Math.max(1, episode);
 
-  const videasyUrl =
-    type === 'tv'
-      ? `https://player.videasy.net/tv/${cleanId}/${s}/${e}`
-      : `https://player.videasy.net/movie/${cleanId}`;
+  const lkg = getLastKnownGoodState();
+  const parsedTs = Date.parse(lkg.updatedAt);
+  const isFresh24h = Number.isFinite(parsedTs) && Date.now() - parsedTs <= LAST_KNOWN_GOOD_MAX_AGE_MS;
 
-  const vidlinkUrl =
-    type === 'tv'
-      ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
-      : `https://vidlink.pro/movie/${cleanId}`;
+  // Only emit players verified within the last 24h (with vixsrc/vidlink as persisted cold-start set)
+  const allowedIframes = new Set<string>(
+    isFresh24h && lkg.verifiedIframes.length > 0
+      ? lkg.verifiedIframes
+      : []
+  );
 
-  return [
-    {
-      id: `fallback-videasy-${type}-${cleanId}`,
-      label: 'Videasy',
-      provider: 'videasy',
+  const out: NormalizedSourceItem[] = [];
+
+  if (allowedIframes.has('vixsrc')) {
+    const vixsrcUrl =
+      type === 'tv'
+        ? `https://vixsrc.to/tv/${cleanId}/${s}/${e}`
+        : `https://vixsrc.to/movie/${cleanId}`;
+    out.push({
+      id: `fallback-vixsrc-${type}-${cleanId}`,
+      label: 'VixSrc',
+      provider: 'vixsrc',
       quality: '1080p',
       kind: 'iframe',
-      url: videasyUrl,
+      url: vixsrcUrl,
       isFallback: true,
-    },
-    {
+    });
+  }
+
+  // VidLink stays strictly last (shows in-player banner ads)
+  if (allowedIframes.has('vidlink')) {
+    const vidlinkUrl =
+      type === 'tv'
+        ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
+        : `https://vidlink.pro/movie/${cleanId}`;
+    out.push({
       id: `fallback-vidlink-${type}-${cleanId}`,
       label: 'VidLink',
       provider: 'vidlink',
@@ -149,8 +178,10 @@ export function buildGuaranteedFallbackIframes(
       kind: 'iframe',
       url: vidlinkUrl,
       isFallback: true,
-    },
-  ];
+    });
+  }
+
+  return out;
 }
 
 export const DEFAULT_SOURCE_ENGINE_CONFIG: SourceEngineConfig = {

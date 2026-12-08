@@ -85,9 +85,24 @@ export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({
               whiteSpace: 'nowrap',
               transition: 'all 0.15s ease',
             }}
-            title={`${srv.label} (${srv.quality}) — ${srv.kind.toUpperCase()}${srv.isFallback ? ' (Fallback server)' : ''}`}
+            title={`${srv.label} (${srv.quality}) — ${srv.kind.toUpperCase()}${srv.kind === 'iframe' ? ' (ads)' : ''}${srv.isFallback ? ' (Fallback server)' : ''}`}
           >
             <span>{srv.label}</span>
+            {srv.kind === 'iframe' && (
+              <span
+                style={{
+                  fontSize: '9.5px',
+                  fontWeight: 700,
+                  padding: '1px 5px',
+                  borderRadius: '4px',
+                  backgroundColor: 'rgba(239, 68, 68, 0.18)',
+                  color: '#FCA5A5',
+                  textTransform: 'lowercase',
+                }}
+              >
+                ads
+              </span>
+            )}
             {srv.isFallback && (
               <span
                 style={{

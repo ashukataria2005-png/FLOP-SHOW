@@ -84,9 +84,8 @@ export const config = {
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
-  // Source Engine v2 (self-hosted TMDB-Embed-API, server-side only)
-  sourceApiUrl: (process.env.SOURCE_API_URL || '').trim().replace(/\/+$/, ''),
-  sourceApiKey: (process.env.SOURCE_API_KEY || '').trim(),
+  // Source Engine v2 (self-hosted TMDB-Embed-API, public no-auth endpoint)
+  sourceApiUrl: (process.env.SOURCE_API_URL || 'https://flopshow-api.onrender.com').trim().replace(/\/+$/, ''),
   // Telegram Payment Alert & 1-Click Bot Integration
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || '',
   telegramAdminChatId: process.env.TELEGRAM_ADMIN_CHAT_ID?.trim() || '',

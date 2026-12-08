@@ -45,6 +45,10 @@ const sourceCache = new Map<string, CacheEntry>();
 const providerHealthMemory = new Map<string, ProviderFailureState>();
 const hostCookieJar = new Map<string, HostCookieEntry>();
 
+let upstreamConsecutiveFailures = 0;
+let upstreamSessionIframeOnly = false;
+let upstreamCooldownLogged = false;
+
 export function invalidateSourceEngineCache(): void {
   sourceCache.clear();
 }
@@ -330,15 +334,10 @@ export async function saveSourceEngineConfig(next: {
 
   // Sync overrides upstream to TMDB-Embed-API if supported (non-blocking)
   if (isSourceEngineConfigured()) {
-    const upstreamHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (config.sourceApiKey) {
-      upstreamHeaders['Authorization'] = `Bearer ${config.sourceApiKey}`;
-      upstreamHeaders['X-API-Key'] = config.sourceApiKey;
-    }
     try {
       await fetch(`${config.sourceApiUrl}/api/config`, {
         method: 'PUT',
-        headers: upstreamHeaders,
+        headers: { 'Content-Type': 'application/json' },
         body: serialized,
         signal: AbortSignal.timeout(3000),
       });
@@ -524,8 +523,6 @@ function buildDirectProviderEmbedUrl(
       return type === 'tv' ? `${base}/embed/tv/${id}/${season}/${episode}` : `${base}/embed/movie/${id}`;
     case '2embed':
       return type === 'tv' ? `${base}/embedtv/${id}&s=${season}&e=${episode}` : `${base}/embed/${id}`;
-    case 'videasy':
-      return type === 'tv' ? `${base}/tv/${id}/${season}/${episode}` : `${base}/movie/${id}`;
     default:
       return null;
   }
@@ -673,7 +670,7 @@ export async function resolveSourcesForTitle(params: {
 
   let verifiedPrimary: NormalizedSourceItem[] = [];
 
-  if (isSourceEngineConfigured()) {
+  if (isSourceEngineConfigured() && !upstreamSessionIframeOnly) {
     const basePath =
       params.type === 'tv' ? SOURCE_API_ENDPOINTS.tvStreams : SOURCE_API_ENDPOINTS.movieStreams;
     const endpoint = new URL(`${config.sourceApiUrl}${basePath}/${encodeURIComponent(params.tmdbId)}`);
@@ -688,10 +685,6 @@ export async function resolveSourcesForTitle(params: {
       ...buildBrowserHeaders(endpoint.toString()),
       Accept: 'application/json',
     };
-    if (config.sourceApiKey) {
-      reqHeaders['Authorization'] = `Bearer ${config.sourceApiKey}`;
-      reqHeaders['X-API-Key'] = config.sourceApiKey;
-    }
 
     const remainingBeforeUpstream = Math.max(1000, OVERALL_REQUEST_BUDGET_MS - (Date.now() - startedAt));
     const upstreamTimeout = Math.min(PROVIDER_TIMEOUT_MS, remainingBeforeUpstream);
@@ -704,25 +697,44 @@ export async function resolveSourcesForTitle(params: {
       });
 
       if (upstreamRes.ok) {
+        upstreamConsecutiveFailures = 0;
         const payload: unknown = await upstreamRes.json();
         const candidates = normalizeUpstreamSources(payload, engineCfg, params.onlyProviderId);
         const remainingForHead = Math.max(500, OVERALL_REQUEST_BUDGET_MS - (Date.now() - startedAt));
 
         if (candidates.length > 0 && remainingForHead >= 800) {
+          // Prioritize HubCloud / Pixeldrain / HLS direct links before slow 10Gbps mirrors
+          const prioritized = [...candidates].sort((a, b) => {
+            const aSlow = a.label.toLowerCase().includes('10gbps') ? 1 : 0;
+            const bSlow = b.label.toLowerCase().includes('10gbps') ? 1 : 0;
+            return aSlow - bSlow;
+          });
           const aliveResults = await Promise.all(
-            candidates.map(async (item) => ((await isUrlAlive(item.url, item.headers)) ? item : null))
+            prioritized.slice(0, 8).map(async (item) => ((await isUrlAlive(item.url, item.headers)) ? item : null))
           );
           verifiedPrimary = aliveResults.filter((item): item is NormalizedSourceItem => item !== null);
         }
+      } else {
+        upstreamConsecutiveFailures += 1;
       }
     } catch {
-      // Cold/timeout on upstream API -> fall through inside <9s budget
+      upstreamConsecutiveFailures += 1;
+    }
+
+    if (upstreamConsecutiveFailures >= HEALTH_FAILURE_THRESHOLD && !upstreamSessionIframeOnly) {
+      upstreamSessionIframeOnly = true;
+      if (!upstreamCooldownLogged) {
+        upstreamCooldownLogged = true;
+        console.warn(
+          '[SourceEngine] Upstream API failed 3 times in a row; switching to iframe-local mode for the rest of the session.'
+        );
+      }
     }
   }
 
-  // If upstream API returned 0 results or was cold/unconfigured, probe live embed providers within remaining budget
+  // If upstream API returned 0 results or was cold/unconfigured/tripped, probe live embed providers within remaining budget
   const remainingBudget = OVERALL_REQUEST_BUDGET_MS - (Date.now() - startedAt);
-  if (verifiedPrimary.length === 0 && remainingBudget >= 1000) {
+  if (verifiedPrimary.length === 0 && remainingBudget >= 1000 && !upstreamSessionIframeOnly) {
     verifiedPrimary = await probeDirectProvidersWithBudget(
       engineCfg,
       params.tmdbId,

@@ -873,6 +873,9 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
                 >
                   {testModal.selectedSource.kind === 'iframe' ? (
                     <iframe
+                      ref={(el) => {
+                        if (el) el.setAttribute('credentialless', '');
+                      }}
                       src={testModal.selectedSource.url}
                       title={`${testModal.provider.label} Test`}
                       sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"

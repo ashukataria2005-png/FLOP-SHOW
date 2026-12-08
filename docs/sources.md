@@ -28,13 +28,14 @@ Source Engine v2 replaces all legacy direct scrapers, VCDN uploaders, and ad-lad
    - **Name**: `flopshow-source-api` (or any unique service name)
    - **Runtime**: `Docker` (uses the repository's `Dockerfile` and `Dockerfile` `EXPOSE` port)
    - **Instance Type**: Starter or Free (pair Free with the keep-alive cron below)
-   - **Health Check Path**: `/health`
+   - **Health Check Path**: `/api/health`
 4. Add environment variables on the **TMDB-Embed-API** Render service:
    - `ENABLE_PROXY=true` (ensures streams are returned pre-proxied with required upstream headers intact)
    - `PORT=3000` (match your container's expected port if not hardcoded in Dockerfile)
-   - `API_KEY=<strong-random-secret>` (optional, if your TMDB-Embed-API build enforces auth; must match `SOURCE_API_KEY` on FLOPSHOW backend)
    - `TMDB_API_KEY=<your-tmdb-v3-api-key>` (if required by your TMDB-Embed-API container)
-5. Deploy and copy the resulting Render URL, e.g. `https://flopshow-source-api.onrender.com`.
+5. Deploy and copy the resulting Render URL, e.g. `https://flopshow-api.onrender.com`.
+
+> **Public API Note**: `https://flopshow-api.onrender.com` exposes public unauthenticated `/api/streams/*` and `/api/health` endpoints. Dead `SOURCE_API_KEY` env/header code has been removed.
 
 ---
 
@@ -44,13 +45,12 @@ Set these environment variables on your **FLOPSHOW Backend** service in Render (
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `SOURCE_API_URL` | Yes | Base URL of your Render TMDB-Embed-API Docker service (no trailing slash), e.g. `https://flopshow-source-api.onrender.com` |
-| `SOURCE_API_KEY` | Optional | Shared secret sent server-side to `${SOURCE_API_URL}` (`x-api-key` and `Authorization: Bearer ...`). Never exposed to frontend. |
+| `SOURCE_API_URL` | Optional (Defaults to `https://flopshow-api.onrender.com`) | Base URL of your Render TMDB-Embed-API Docker service (no trailing slash). Hardcoded default in `backend/src/config/env.ts` so Render works out-of-the-box. |
 | `TMDB_API_KEY` | Recommended | Used by FLOPSHOW backend catalog/metadata services. |
 | `DATABASE_URL` | Prod Yes | PostgreSQL connection URL (migration `022_drop_legacy_streaming_sources` drops old `content_provider_mappings` and `vcdn_*` columns automatically on boot). |
 | `VITE_API_BASE_URL` | Frontend | Static site env var pointing to FLOPSHOW backend URL (configured in `render.yaml`). |
 
-> Note: Source Engine v2 always passes `ENABLE_PROXY=true` when requesting `/api/streams/{type}/{tmdbId}` from `SOURCE_API_URL`.
+> Note: Source Engine v2 always passes `ENABLE_PROXY=true` when requesting `/api/streams/movie/{tmdbId}` or `/api/streams/series/{tmdbId}` from `SOURCE_API_URL`.
 
 ---
 
@@ -63,15 +63,15 @@ Render Free web services sleep after 15 minutes of inactivity, causing 30–60s 
 Create a Render **Cron Job** with schedule `*/10 * * * *` and command:
 
 ```bash
-curl -fsS https://flopshow-source-api.onrender.com/health && curl -fsS https://flop-show-1.onrender.com/api/health
+curl -fsS https://flopshow-api.onrender.com/api/health && curl -fsS https://flop-show-4a14.onrender.com/api/health
 ```
 
 ### Option B — External Free Pinger (e.g., cron-job.org / UptimeRobot)
 
 Configure two HTTP `GET` monitors every **10 minutes** (timeout `10s`):
 
-1. `https://flopshow-source-api.onrender.com/health`
-2. `https://<your-flopshow-backend>.onrender.com/api/health`
+1. `https://flopshow-api.onrender.com/api/health`
+2. `https://flop-show-4a14.onrender.com/api/health`
 
 ---
 
@@ -107,39 +107,60 @@ If you ever need to revert Source Engine v2 back to `main`:
    - Migration `022_drop_legacy_streaming_sources` preserves all user accounts, purchases, subscriptions, `watch_history`, and `watch_progress`.
    - Before rolling back code that queries dropped `vcdn_*` or `content_provider_mappings` schema, restore your pre-deployment PostgreSQL/SQLite snapshot taken prior to deploying `feat/source-engine-v2`.
 4. **Environment Variable Restore**:
-   - Restore legacy `VCDN_*` variables in Render Dashboard if reverting to pre-v2 code, and optionally remove `SOURCE_API_URL` / `SOURCE_API_KEY`.
+   - Restore legacy `VCDN_*` variables in Render Dashboard if reverting to pre-v2 code, and optionally remove `SOURCE_API_URL`.
 
 ---
 
 ## 7. Live Provider Self-Test (`npm run sources:check`)
 
-Run the live check script at any time to verify provider reachability across TMDB `278` (movie), `1399` (`tv` S1E1), and `27205` (movie) plus guaranteed fallback iframes (`videasy`, `vidlink`):
+Run the live check script at any time to verify actual stream playability across TMDB `278` (movie), `1399` (`tv` S1E1), and `27205` (movie), and persist fresh `lib/sources/last-known-good.json` entries:
 
 ```bash
 npm run sources:check
 ```
 
-The command exits non-zero if fewer than 2 providers are `LIVE` or if the guaranteed `isFallback: true` iframes are missing.
+The command grades real media payloads (`PLAYS` / `PAGE_ONLY` / `BLOCKED` / `DEAD`) and exits non-zero if `4khdhub` / direct API providers fail or guaranteed fallback iframes (`vixsrc`, `vidlink`) are missing.
 
 ---
 
-## 8. Live Diagnosis Table & Repairs Applied
+## 8. Playability Table & Final Chain Order
 
-Initial live diagnosis run (`scripts/diagnose-sources.ts`) against real provider hosts:
+### Live Playability Table (`scripts/diagnose-sources.ts`)
 
-| Provider | Initial Base URL | Base HTTP | Redirects | Cloudflare | Movie 278 | TV 1399 s1e1 | Classification | Action Taken |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `vidlink` | `https://vidlink.pro` | `200` | `0` | No | `200` | `200` | `LIVE` | Kept + added as guaranteed fallback iframe |
-| `vidfast` | `https://vidfast.pro` | `200` | `1` (`vidfast.vc`) | No | `200` | `200` | `LIVE` | Kept with `fallbackHosts: ['https://vidfast.pro', 'https://vidfast.vc']` |
-| `vixsrc` | `https://vixsrc.to` | `403` | `0` | Yes (`Just a moment...`) | `403` | `ERR` | `CLOUDFLARE` | Added browser headers (`User-Agent`, `Accept`, `Accept-Language`, `Referer`, `Origin`) + warm cookie jar + 15m failure cooldown |
-| `rivestream` | `https://rivestream.org` | `ERR` | `0` | No | `ERR` | `ERR` | `DEAD_DOMAIN` | Removed (`.org`, `.live`, `.app` all timed out) |
-| `vidcloud` | `https://vidcloud.pro` | `ERR` | `0` | No | `ERR` | `ERR` | `DEAD_DOMAIN` | Removed (unreachable) |
-| `vidsrc` | `https://vidsrc.cc` | `ERR` | `0` | No | `ERR` | `ERR` | `DEAD_DOMAIN` | Replaced dead `.cc` host with verified `https://vidsrc.pm` (`200` on Movie 278, TV 1399 s1e1, Movie 27205) |
-| `2embed` | `https://www.2embed.cc` | `200` | `0` | No | `200` | `200` | `LIVE` | Kept |
-| `videasy` | `https://player.videasy.net` | `ERR` (local) | `1` | No | `ERR` (local) | `ERR` (local) | `DEAD_DOMAIN` (local) | Added as last-resort `isFallback: true` iframe (`https://player.videasy.net/movie/{tmdbId}` / `/tv/{tmdbId}/{s}/{e}`) |
+| Provider | Type | Movie 278 | TV 1399 s1e1 | Movie 27205 | Overall | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `4khdhub` | API Direct | `PLAYS` | `BLOCKED` | `PLAYS` | `PLAYS` | Returns playable `206 video/x-matroska` streams (`HubCloud` / `Pixeldrain`) |
+| `vidlink` (API) | API Direct | `BLOCKED` | `BLOCKED` | `BLOCKED` | `BLOCKED` | Returned HTTP `500`/`429` on upstream proxy |
+| `streamflix` | API Direct | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `count: 0, streams: []` |
+| `dahmermovies` | API Direct | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `count: 0, streams: []` |
+| `vaplayer` | API Direct | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `count: 0, streams: []` |
+| `vixsrc` | Browser Iframe | `DEAD` (Node) | `DEAD` (Node) | `BLOCKED` (CF) | Browser `PLAYS` | Cloudflare blocks server calls; removed from server list and built locally as browser iframe |
+| `vidlink` (Iframe) | Browser Iframe | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | Browser `PLAYS` (ads) | Plays in browser with banner ads -> strictly last position |
+| `vidsrc` (`vidsrc.pm`) | Browser Iframe | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | HTTP 200 HTML shell |
+| `2embed` | Browser Iframe | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | HTTP 200 HTML shell |
+| `videasy` | Dropped | — | — | — | `DEAD` | Browser testing showed dead playback; dropped completely |
 
-### Post-Repair Verification (`npm run sources:check`)
-- **4/6 providers `LIVE`** (`vidlink`, `vidfast`, `vidsrc.pm`, `2embed`), **`1` `CLOUDFLARE`** (`vixsrc`), **`1` `DEAD_DOMAIN` locally** (`videasy` reachable from non-blocked regions, kept strictly as `isFallback: true` per spec).
-- **`/api/sources` guarantees**: hard 6s per-provider timeout, `<9s` total response budget, 15-minute cooldown circuit breaker after 3 consecutive provider failures, strict sort order (`hls`/`mp4` -> API/live `iframe` -> `isFallback: true` iframes), and never returns `[]`.
-- **Player updates**: `"Fallback server"` chip in `ServerSwitcherBar`, 6-second `loadeddata` auto-advance watchdog, TMDB ID displayed on the final retry panel, and session in-memory source list cache in `AppContext`.
+### Final Playback Chain Order
+1. **Direct `hls`/`mp4`** from server-side `PLAYS` providers (`4khdhub` via `${SOURCE_API_URL}`) — zero ads.
+2. **`vixsrc` local iframe** (`https://vixsrc.to/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — built locally in `lib/sources/providers.ts` (`isFallback: true`, `credentialless`, `sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"`).
+3. **`vidlink` local iframe** (`https://vidlink.pro/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — strictly **last position** (`isFallback: true`, tagged with `"ads"` + `"Fallback server"` chips in `ServerSwitcherBar`).
+
+`buildGuaranteedFallbackIframes` reads `lib/sources/last-known-good.json` and only emits players verified within the last 24 hours.
+
+---
+
+## 9. Bandwidth & Proxy Cost Guide (Render Free Tier)
+
+- **Render Free Tier Bandwidth Cap**: **100 GB / month** outbound per web service.
+- **When `ENABLE_PROXY=true` is enabled** on `flopshow-api.onrender.com`, every video segment (`/m3u8-proxy` and `/ts-proxy`) flows through the Render service:
+  - **Estimated Bandwidth per 1,000 Movie Views**:
+    - At 720p (~1.5 GB/movie): **~1,500 GB per 1,000 views**
+    - At 1080p (~2.5–3.5 GB/movie): **~2,500 – 3,500 GB per 1,000 views**
+    - At 100 GB/month free tier, ~30–40 full 1080p proxied views will exhaust the monthly quota.
+- **When to turn the proxy off**:
+  - Set `ENABLE_PROXY=false` (or switch to iframe-first / `direct-only` with unproxied CDN URLs) once traffic approaches **70–80% of Render's 100 GB monthly limit**, or after placing a dedicated edge worker/CDN proxy in front.
+- **How to put Cloudflare in front to rate-limit**:
+  1. In Cloudflare DNS, add a proxied **CNAME** record (orange cloud ON), e.g., `api.yourdomain.com -> flopshow-api.onrender.com`, and point `SOURCE_API_URL` to `https://api.yourdomain.com`.
+  2. Under **Security -> WAF -> Rate limiting rules**, create a rule matching `/api/streams/*`, `/m3u8-proxy*`, and `/ts-proxy*` (e.g., threshold `60 requests / 10 seconds` per IP, action: `Block` or `Managed Challenge`) to prevent scraping/hotlinking.
+  3. Under **Caching -> Cache Rules**, cache `/api/streams/*` JSON responses for **5–10 minutes** at the edge to cut upstream provider scrapes and Render CPU load.
 

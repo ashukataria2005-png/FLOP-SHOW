@@ -11,10 +11,10 @@ import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { ServerSwitcherBar } from './core/ServerSwitcherBar';
 import {
-  PERMISSIVE_IFRAME_SANDBOX,
   STRICT_IFRAME_SANDBOX,
-  getProviderSandboxProfile,
+  buildVidlinkBackupUrl,
 } from '../../../lib/sources/providers';
+import { recordTtffMeasurement } from '../../utils/ttff';
 import {
   usePopupBlocker,
   enterLandscapeFullscreen,
@@ -68,6 +68,7 @@ export interface MediaPlayerSource {
   tmdbId?: string;
   seasonNumber?: number;
   episodeNumber?: number;
+  playStartPerfMs?: number;
   servers?: PlayerServerOption[];
   activeServerId?: string;
   fallbackEmbedUrl?: string;
@@ -96,6 +97,7 @@ export interface MediaPlayerProps {
   onPrevEpisode?: () => void;
   hasNextEpisode?: boolean;
   hasPrevEpisode?: boolean;
+  isPrefetchHidden?: boolean;
 }
 
 export const MediaPlayer: React.FC<MediaPlayerProps> = ({
@@ -103,10 +105,15 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   onClose,
   onNextEpisode,
   hasNextEpisode,
+  isPrefetchHidden = false,
 }) => {
   const { saveWatchProgress, showToast } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const embedIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const iframeLoadedRef = useRef<boolean>(false);
+  const backupSwappedRef = useRef<boolean>(false);
+  const ttffRecordedRef = useRef<boolean>(false);
   const hlsRef = useRef<HlsType | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hasRenderedFrameRef = useRef<boolean>(false);
@@ -263,6 +270,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   // window.screen.orientation.lock('landscape').catch(() => {})
   // Close hote hi ya '✕' dabane par portrait me restore ho jaye.
   useEffect(() => {
+    if (isPrefetchHidden) return;
     let unmounted = false;
     enterLandscapeFullscreen(containerRef.current).then((entered) => {
       if (!unmounted && entered) {
@@ -275,7 +283,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       unmounted = true;
       exitLandscapeFullscreen();
     };
-  }, []);
+  }, [isPrefetchHidden]);
 
   // Sync fullscreen state & auto-rotation unlock
   useEffect(() => {
@@ -366,6 +374,67 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     sourceRef.current = source;
     hasSeekedRef.current = false;
   }, [source?.url, source?.contentId, source?.episodeId]);
+
+  // Reset TTFF & silent backup state when play-click or source target changes
+  useEffect(() => {
+    ttffRecordedRef.current = false;
+  }, [source?.playStartPerfMs, isPrefetchHidden]);
+
+  useEffect(() => {
+    iframeLoadedRef.current = false;
+    backupSwappedRef.current = false;
+  }, [activeUrl]);
+
+  const emitTtffOnce = useCallback(
+    (modeLabel: string) => {
+      if (isPrefetchHidden || ttffRecordedRef.current || !source) return;
+      ttffRecordedRef.current = true;
+      const startMs = source.playStartPerfMs ?? performance.now();
+      const elapsed = Math.max(1, Math.round(performance.now() - startMs));
+      recordTtffMeasurement({
+        tmdbId: source.tmdbId || source.contentId || 'unknown',
+        title: source.title,
+        ms: elapsed,
+        mode: modeLabel,
+      });
+    },
+    [isPrefetchHidden, source]
+  );
+
+  // If iframe is already loaded from prefetch when user clicks Play, log TTFF immediately
+  useEffect(() => {
+    if (!isPrefetchHidden && isEmbed && iframeLoadedRef.current) {
+      emitTtffOnce('vidsrc-prefetched');
+    }
+  }, [isPrefetchHidden, isEmbed, emitTtffOnce]);
+
+  // Silent 15s auto-fallback to vidlink.pro (no sandbox) if primary vidsrc iframe fails to load
+  useEffect(() => {
+    if (isPrefetchHidden || !isEmbed || !source) return;
+    if (iframeLoadedRef.current || backupSwappedRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      if (iframeLoadedRef.current || backupSwappedRef.current) return;
+      const el = embedIframeRef.current;
+      const targetId = source.tmdbId || source.contentId || '';
+      if (!el || !targetId) return;
+
+      backupSwappedRef.current = true;
+      const mediaType: 'movie' | 'tv' = source.episodeId || source.seasonNumber ? 'tv' : 'movie';
+      const backupUrl = buildVidlinkBackupUrl(
+        targetId,
+        mediaType,
+        source.seasonNumber || 1,
+        source.episodeNumber || 1
+      );
+      el.removeAttribute('sandbox');
+      el.removeAttribute('credentialless');
+      el.src = backupUrl;
+      showToast('backup server', 'info');
+    }, 15000);
+
+    return () => window.clearTimeout(timer);
+  }, [isPrefetchHidden, isEmbed, source, showToast]);
 
   // Reset player state whenever the active URL changes
   useEffect(() => {
@@ -1001,7 +1070,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       onClick={handleContainerTap}
       style={{
         position: 'fixed',
-        zIndex: 2500,
+        zIndex: isPrefetchHidden ? -1 : 2500,
+        opacity: isPrefetchHidden ? 0 : 1,
+        pointerEvents: isPrefetchHidden ? 'none' : 'auto',
         backgroundColor: '#000000',
         display: 'flex',
         alignItems: 'center',
@@ -1093,42 +1164,39 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             backgroundColor: '#000000'
           }}
         >
-          {(() => {
-            const profile =
-              activeServer?.sandboxProfile ||
-              getProviderSandboxProfile(activeServer?.provider || '');
-            const isStrict = profile === 'strict';
-            return (
-              <iframe
-                key={embedInfo.embedUrl}
-                ref={(el) => {
-                  if (!el) return;
-                  if (isStrict) {
-                    el.setAttribute('credentialless', '');
-                  } else {
-                    el.removeAttribute('credentialless');
-                  }
-                }}
-                src={embedInfo.embedUrl}
-                title={source.title}
-                className="w-full h-full border-0"
-                sandbox={isStrict ? STRICT_IFRAME_SANDBOX : PERMISSIVE_IFRAME_SANDBOX}
-                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                allowFullScreen
-                referrerPolicy="origin"
-                loading="lazy"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  border: 0,
-                  overflow: 'hidden',
-                  transform: `scale(${zoomScale})`,
-                  transformOrigin: 'center center',
-                  transition: 'transform 0.2s ease',
-                }}
-              />
-            );
-          })()}
+          <iframe
+            key="vidsrc-embed-frame"
+            ref={(el) => {
+              embedIframeRef.current = el;
+              if (!el) return;
+              if (!backupSwappedRef.current) {
+                el.setAttribute('credentialless', '');
+              } else {
+                el.removeAttribute('credentialless');
+              }
+            }}
+            src={embedInfo.embedUrl}
+            title={source.title}
+            className="w-full h-full border-0"
+            sandbox={backupSwappedRef.current ? undefined : STRICT_IFRAME_SANDBOX}
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowFullScreen
+            referrerPolicy="origin"
+            loading="eager"
+            onLoad={() => {
+              iframeLoadedRef.current = true;
+              emitTtffOnce(backupSwappedRef.current ? 'vidlink-backup' : 'vidsrc');
+            }}
+            style={{
+              width: '100%',
+              height: '100%',
+              border: 0,
+              overflow: 'hidden',
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
+            }}
+          />
         </div>
       ) : (
         /* ------------------------------------------------------------------ */
@@ -1171,6 +1239,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 window.clearTimeout(stallTimerRef.current);
                 stallTimerRef.current = null;
               }
+              emitTtffOnce('direct');
             }}
             onLoadedMetadata={() => {
               if (!videoRef.current) return;

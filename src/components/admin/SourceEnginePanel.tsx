@@ -29,6 +29,7 @@ import {
 } from '../../../lib/sources/providers';
 import { api } from '../../services/api';
 import { isHlsStreamUrl } from '../../utils/mediaUrl';
+import { TtffMeasurement, clearTtffHistory, getTtffHistory } from '../../utils/ttff';
 
 const LOCAL_OVERRIDE_STORAGE_KEY = 'flopshow_source_engine_overrides';
 
@@ -89,6 +90,7 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
   const [checkingHealth, setCheckingHealth] = useState<boolean>(false);
   const [healthMap, setHealthMap] = useState<Record<string, ProviderHealthEntry>>({});
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [ttffHistory, setTtffHistory] = useState<TtffMeasurement[]>(() => getTtffHistory());
 
   const [testModal, setTestModal] = useState<TestModalState | null>(null);
   const modalVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -424,6 +426,91 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
             <span>Save Source Config</span>
           </button>
         </div>
+      </div>
+
+      {/* Upstream status & Strategy controls */}
+      <div
+        style={{
+          marginBottom: '14px',
+          padding: '12px 14px',
+          borderRadius: '12px',
+          backgroundColor: 'rgba(245, 197, 24, 0.06)',
+          border: '1px solid rgba(245, 197, 24, 0.2)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: '8px',
+          }}
+        >
+          <span style={{ fontSize: '12px', fontWeight: 700, color: '#F5C518', textTransform: 'uppercase' }}>
+            Last 5 Measured TTFF (Time-to-First-Frame)
+          </span>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button
+              type="button"
+              onClick={() => setTtffHistory(getTtffHistory())}
+              style={{
+                padding: '4px 8px',
+                borderRadius: '6px',
+                backgroundColor: 'rgba(255,255,255,0.08)',
+                border: 'none',
+                color: '#E5E7EB',
+                fontSize: '11px',
+                cursor: 'pointer',
+              }}
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearTtffHistory();
+                setTtffHistory([]);
+              }}
+              style={{
+                padding: '4px 8px',
+                borderRadius: '6px',
+                backgroundColor: 'rgba(239,68,68,0.14)',
+                border: 'none',
+                color: '#FCA5A5',
+                fontSize: '11px',
+                cursor: 'pointer',
+              }}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+        {ttffHistory.length === 0 ? (
+          <div style={{ fontSize: '12px', color: '#9CA3AF' }}>
+            No TTFF measurements recorded yet in this browser. Play a title to record TTFF.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {ttffHistory.map((entry, idx) => (
+              <div
+                key={`${entry.timestamp}-${idx}`}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(0,0,0,0.35)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  fontSize: '11.5px',
+                  color: '#E5E7EB',
+                }}
+              >
+                <strong style={{ color: entry.ms <= 3000 ? '#34D399' : '#FBBF24' }}>
+                  {entry.ms}ms
+                </strong>{' '}
+                · {entry.title} ({entry.mode})
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Upstream status & Strategy controls */}

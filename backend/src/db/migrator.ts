@@ -110,6 +110,27 @@ function executeSqliteStatementSafely(db: DatabaseSync, rawStmt: string): void {
     }
   }
 
+  // 1B. Detect and safely handle ALTER TABLE ... DROP COLUMN IF EXISTS
+  const dropColMatch = stmt.match(
+    /^ALTER\s+TABLE\s+([`"'\w]+)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?([`"'\w]+)\s*;?$/i
+  );
+
+  if (dropColMatch) {
+    const rawTable = dropColMatch[1].replace(/[`"']/g, '');
+    const rawCol = dropColMatch[2].replace(/[`"']/g, '');
+    try {
+      const cols = db.prepare(`PRAGMA table_info("${rawTable}")`).all() as { name: string }[];
+      const exists = cols.some(c => c.name.toLowerCase() === rawCol.toLowerCase());
+      if (!exists) {
+        return;
+      }
+      db.exec(`ALTER TABLE "${rawTable}" DROP COLUMN "${rawCol}";`);
+    } catch {
+      // Column or table already absent; ignore cleanly
+    }
+    return;
+  }
+
   // 2. Preprocess Postgres-specific syntax to SQLite equivalents if present
   const sanitized = stmt
     .replace(/NOW\(\)::TEXT/gi, "datetime('now')")
@@ -889,7 +910,84 @@ async function runPostgresMigrations(): Promise<MigrationResult> {
       }
     }
 
-    return { applied: appliedNow, total: 17 };
+    // Apply incremental 022_drop_legacy_streaming_sources for PostgreSQL if not already applied
+    const dropLegacySourcesVersion = '022_drop_legacy_streaming_sources';
+    if (!appliedSet.has(dropLegacySourcesVersion)) {
+      console.log('[PostgreSQL] Applying migration: 022_drop_legacy_streaming_sources...');
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          ALTER TABLE content ADD COLUMN IF NOT EXISTS tmdb_id TEXT DEFAULT NULL;
+
+          DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM information_schema.tables
+              WHERE table_schema = 'public' AND table_name = 'content_provider_mappings'
+            ) THEN
+              UPDATE content
+              SET tmdb_id = (
+                SELECT external_id FROM content_provider_mappings
+                WHERE content_provider_mappings.content_id = content.id
+                LIMIT 1
+              )
+              WHERE tmdb_id IS NULL;
+            END IF;
+          END $$;
+
+          DROP INDEX IF EXISTS idx_media_vcdn_id;
+          DROP INDEX IF EXISTS idx_content_vcdn_id;
+          DROP INDEX IF EXISTS idx_episodes_vcdn_id;
+          DROP INDEX IF EXISTS idx_cpm_content;
+          DROP INDEX IF EXISTS idx_cpm_provider_ext;
+
+          ALTER TABLE media DROP COLUMN IF EXISTS vcdn_video_id;
+          ALTER TABLE media DROP COLUMN IF EXISTS vcdn_status;
+          ALTER TABLE media DROP COLUMN IF EXISTS vcdn_playback_url;
+          ALTER TABLE media DROP COLUMN IF EXISTS vcdn_embed_url;
+          ALTER TABLE media DROP COLUMN IF EXISTS vcdn_thumbnail_url;
+          ALTER TABLE media DROP COLUMN IF EXISTS media_provider;
+
+          ALTER TABLE content DROP COLUMN IF EXISTS vcdn_video_id;
+          ALTER TABLE content DROP COLUMN IF EXISTS vcdn_status;
+          ALTER TABLE content DROP COLUMN IF EXISTS vcdn_playback_url;
+          ALTER TABLE content DROP COLUMN IF EXISTS vcdn_embed_url;
+          ALTER TABLE content DROP COLUMN IF EXISTS vcdn_thumbnail_url;
+          ALTER TABLE content DROP COLUMN IF EXISTS media_provider;
+
+          ALTER TABLE episodes DROP COLUMN IF EXISTS vcdn_video_id;
+          ALTER TABLE episodes DROP COLUMN IF EXISTS vcdn_status;
+          ALTER TABLE episodes DROP COLUMN IF EXISTS vcdn_playback_url;
+          ALTER TABLE episodes DROP COLUMN IF EXISTS vcdn_embed_url;
+          ALTER TABLE episodes DROP COLUMN IF EXISTS vcdn_thumbnail_url;
+          ALTER TABLE episodes DROP COLUMN IF EXISTS media_provider;
+
+          DROP TABLE IF EXISTS content_provider_mappings;
+
+          DELETE FROM app_settings
+          WHERE key IN (
+            'moviebox_web_domains',
+            'moviebox_mobile_domains',
+            'moviebox_stream_referer',
+            'stream_proxy_url',
+            'vidlink_api_domain',
+            'embed_server_templates'
+          );
+
+          INSERT INTO schema_migrations (version, name, applied_at)
+          VALUES ('${dropLegacySourcesVersion}', '022_drop_legacy_streaming_sources.sql', NOW()::TEXT)
+          ON CONFLICT (version) DO NOTHING;
+        `);
+        await client.query('COMMIT');
+        appliedNow.push('022_drop_legacy_streaming_sources.sql');
+        console.log('✓ [PostgreSQL] Migration 022_drop_legacy_streaming_sources applied.');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { applied: appliedNow, total: 18 };
   } finally {
     client.release();
     await pool.end();

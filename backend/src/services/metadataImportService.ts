@@ -1,6 +1,5 @@
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository, ContentRecord } from '../repositories/contentRepository.js';
-import { contentProviderMappingRepository } from '../repositories/contentProviderMappingRepository.js';
 import { config } from '../config/env.js';
 
 export interface SearchCandidate {
@@ -797,24 +796,19 @@ export const metadataImportService = {
       about: payload.about || payload.description || null,
       rating: payload.rating ? Number(payload.rating) : 8.0,
       director: payload.director || null,
-      cast_json: JSON.stringify(payload.cast || [])
+      cast_json: JSON.stringify(payload.cast || []),
+      tmdb_id: (() => {
+        const rawTmdb =
+          payload.tmdbId !== undefined && payload.tmdbId !== null
+            ? String(payload.tmdbId).trim()
+            : (payload.providerId && /^tmdb-(\d+)$/i.test(payload.providerId)
+                ? payload.providerId.replace(/^tmdb-/i, '')
+                : (payload.providerId && /^\d+$/.test(payload.providerId) ? payload.providerId : ''));
+        return rawTmdb && /^\d+$/.test(rawTmdb) ? rawTmdb : null;
+      })()
     };
 
     await contentRepository.createContent(record, genreIds);
-
-    // Save TMDB ID mapping if available from import payload
-    const rawTmdb =
-      payload.tmdbId !== undefined && payload.tmdbId !== null
-        ? String(payload.tmdbId).trim()
-        : (payload.providerId && /^tmdb-(\d+)$/i.test(payload.providerId)
-            ? payload.providerId.replace(/^tmdb-/i, '')
-            : (payload.providerId && /^\d+$/.test(payload.providerId) ? payload.providerId : ''));
-
-    if (rawTmdb && /^\d+$/.test(rawTmdb)) {
-      await contentProviderMappingRepository
-        .setMapping(contentId, rawTmdb, type === 'SERIES' ? 'tv' : 'movie', 'CINEPRO')
-        .catch(() => {});
-    }
 
     // If SERIES and seasons/episodes supplied, import seasons and episodes structure
     let seasonsCount = 0;

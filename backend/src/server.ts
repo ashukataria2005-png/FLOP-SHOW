@@ -11,12 +11,10 @@ import { libraryRouter } from './routes/libraryRoutes.js';
 import { adminRouter } from './routes/adminRoutes.js';
 import { mediaRouter } from './routes/mediaRoutes.js';
 import { paymentRouter, telegramWebhookHandler } from './routes/paymentRoutes.js';
-import { webhookRouter } from './routes/webhookRoutes.js';
 import { monetizationRouter } from './routes/monetizationRoutes.js';
 import { subscriptionRouter } from './routes/subscriptionRoutes.js';
 import { watchPassRouter } from './routes/watchPassRoutes.js';
-import { streamingRouter } from './routes/streamingRoutes.js';
-import { streamRouter, proxyRouter } from './routes/streamRoutes.js';
+import { sourcesRouter } from './routes/sourcesRoutes.js';
 import { promoRouter } from './routes/promoRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 
@@ -24,15 +22,6 @@ import { config } from './config/env.js';
 
 export function createServer(): Express {
   const app = express();
-
-  // Permissive CORS preflight for HLS media proxy before global origin filter
-  app.options('/api/proxy/hls', (_req: Request, res: Response) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', '*');
-    res.setHeader('Access-Control-Max-Age', '86400');
-    res.sendStatus(204);
-  });
 
   // Configured CORS origins (supporting Netlify frontend and local dev)
   const allowedOrigins = new Set<string>(config.allowedOrigins);
@@ -278,13 +267,10 @@ export function createServer(): Express {
 
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentRouter);
-  app.use('/api/webhooks', webhookRouter);
   app.use('/api/monetization', monetizationRouter);
   app.use('/api/subscriptions', subscriptionRouter);
   app.use('/api/watch-passes', watchPassRouter);
-  app.use('/api/streaming', streamingRouter);
-  app.use('/api/stream', streamRouter);
-  app.use('/api/proxy', proxyRouter);
+  app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
 
   // 404 Not Found Handler for unknown API routes

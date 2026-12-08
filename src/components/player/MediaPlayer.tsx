@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import Hls from 'hls.js';
+import type HlsType from 'hls.js';
 import { formatSeconds } from '../../utils/formatters';
 import {
   parseYouTubeUrl,
@@ -9,7 +9,7 @@ import {
 } from '../../utils/mediaUrl';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
-import { AdPreroll, AdConfig } from './AdPreroll';
+import { ServerSwitcherBar } from './core/ServerSwitcherBar';
 import {
   usePopupBlocker,
   enterLandscapeFullscreen,
@@ -59,7 +59,7 @@ export interface MediaPlayerSource {
   maxResolution?: '720p' | '1080p';
   downloadAllowed?: boolean;
   mimeType?: string;
-  format?: 'hls' | 'mp4' | 'embed' | 'dash';
+  format?: 'hls' | 'mp4' | 'iframe';
   tmdbId?: string;
   seasonNumber?: number;
   episodeNumber?: number;
@@ -102,8 +102,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const { saveWatchProgress, showToast } = useApp();
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const hlsRef = useRef<HlsType | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const hasRenderedFrameRef = useRef<boolean>(false);
+  const stallTimerRef = useRef<number | null>(null);
   const controlsTimeoutRef = useRef<number | null>(null);
   const progressIntervalRef = useRef<number | null>(null);
 
@@ -121,6 +123,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [showAudioMenu, setShowAudioMenu] = useState(false);
   const [audioTracks, setAudioTracks] = useState<PlayerAudioTrack[]>([]);
   const [activeAudioTrack, setActiveAudioTrack] = useState<number>(0);
+  const activeAudioLabel =
+    audioTracks.find((t) => t.id === activeAudioTrack)?.label ||
+    audioTracks[0]?.label ||
+    'Default';
   const [orientationMode, setOrientationMode] = useState<PlayerOrientationMode>(() => detectCurrentOrientation());
   const [cssRotated, setCssRotated] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -139,32 +145,35 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     const primaryUrl = (source.url || '').trim();
     if (primaryUrl) {
       if (providedServers.length > 0) return providedServers;
-      const primaryYt = parseYouTubeUrl(primaryUrl);
-      const primaryEmbed = parseEmbedUrl(primaryUrl);
+      const primaryEmbed = parseEmbedUrl(primaryUrl, source.format);
+      const inferredKind: 'hls' | 'mp4' | 'iframe' =
+        source.format || (primaryEmbed.isEmbed ? 'iframe' : isHlsStreamUrl(primaryUrl, source.mimeType) ? 'hls' : 'mp4');
       return [
         {
           id: 'direct',
-          label: 'Direct',
-          provider: isHlsStreamUrl(primaryUrl, source.mimeType, source.format) ? 'HLS' : 'Direct',
+          label: inferredKind === 'iframe' ? 'Fallback Embed' : 'Direct',
+          provider: inferredKind === 'hls' ? 'hls' : inferredKind === 'mp4' ? 'mp4' : 'iframe',
+          quality: '1080p',
+          kind: inferredKind,
           url: primaryUrl,
-          mode: !primaryYt.isYouTube && primaryEmbed.isEmbed ? 'embed' : 'native',
-          format: source.format,
-          sandbox: primaryEmbed.isEmbed,
         },
       ];
     }
     return providedServers;
   }, [source]);
 
-  const [activeServerId, setActiveServerId] = useState<string>(
-    () => source?.activeServerId || serverOptions[0]?.id || 'direct'
-  );
+  const initialDefaultServerId = useMemo(() => {
+    const directFirst = serverOptions.find((s) => s.kind === 'hls' || s.kind === 'mp4');
+    return source?.activeServerId || directFirst?.id || serverOptions[0]?.id || 'direct';
+  }, [serverOptions, source?.activeServerId]);
+
+  const [activeServerId, setActiveServerId] = useState<string>(initialDefaultServerId);
   const failedServerIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     failedServerIdsRef.current.clear();
-    setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
-  }, [source?.url, source?.contentId, source?.episodeId]);
+    setActiveServerId(initialDefaultServerId);
+  }, [source?.url, source?.contentId, source?.episodeId, initialDefaultServerId]);
 
   const activeServer = useMemo(
     () => serverOptions.find(s => s.id === activeServerId) || serverOptions[0],
@@ -186,10 +195,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       setErrorMessage(null);
       setIsInitialLoading(true);
       setActiveServerId(nextCandidate.id);
+      showToast('Server badal raha hai…', 'info');
       return true;
     }
     return false;
-  }, [activeServerId, serverOptions, activeUrl]);
+  }, [activeServerId, serverOptions, activeUrl, showToast]);
 
   // Derived loading state for backwards compatibility
   const isLoading = isInitialLoading || isBuffering;
@@ -219,15 +229,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, [source?.subtitle, source?.title, source?.episodeId]);
 
-  // Advertisement Pre-roll System Disabled (strictly ad-free playback)
-  const [adConfig, setAdConfig] = useState<AdConfig | null>(null);
-  const [adFinished, setAdFinished] = useState<boolean>(true);
-  const [adChecking, setAdChecking] = useState<boolean>(false);
-
-  // Determine if source is YouTube or External Embed (Universal URL Classification)
+  // Determine if source is YouTube or Iframe Embed
   const youtubeInfo = parseYouTubeUrl(activeUrl);
   const isYouTube = youtubeInfo.isYouTube;
-  const embedInfo = parseEmbedUrl(activeUrl);
+  const embedInfo = parseEmbedUrl(activeUrl, activeServer?.kind || source?.format);
   const isEmbed = !isYouTube && embedInfo.isEmbed;
   const zoomScale = zoomMode === 'zoom' ? 1.18 : (isEmbed && zoomMode === 'fill' ? 1.08 : 1);
 
@@ -349,13 +354,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       window.removeEventListener('orientationchange', updateAppVh);
     };
   }, []);
-
-  // Pre-roll ads disabled: always proceed straight to main content
-  useEffect(() => {
-    setAdConfig(null);
-    setAdFinished(true);
-    setAdChecking(false);
-  }, [source?.contentId, source?.episodeId, source?.mediaType]);
 
   const hasSeekedRef = useRef(false);
   const sourceRef = useRef(source);
@@ -500,171 +498,163 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, [recordProgress]);
 
-  // Poll VCDN transcoding status if video is PROCESSING
+  // Initialize video stream: Dynamic hls.js import for HLS or native HTML5 <video>
   useEffect(() => {
-    if (!source || source.vcdnStatus !== 'PROCESSING' || !source.contentId) return;
-
-    let active = true;
-    const interval = setInterval(async () => {
-      try {
-        const mediaRes = source.episodeId
-          ? await api.media.getEpisodeMedia(source.episodeId, 'MAIN')
-          : await api.media.getContentMedia(source.contentId!, 'MAIN');
-
-        if (!active) return;
-        const newStatus = (mediaRes as any)?.vcdnStatus;
-        if (newStatus === 'READY' && mediaRes?.url) {
-          if (videoRef.current) {
-            if (hlsRef.current) {
-              hlsRef.current.loadSource(mediaRes.url);
-              hlsRef.current.startLoad();
-            } else {
-              videoRef.current.src = mediaRes.url;
-              videoRef.current.load();
-            }
-            videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
-          }
-          setIsInitialLoading(false);
-          setIsBuffering(false);
-          clearInterval(interval);
-        }
-      } catch {
-        // Continue polling
-      }
-    }, 6000);
-
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, [source?.contentId, source?.episodeId, source?.vcdnStatus]);
-
-  // Initialize video stream: Adaptive HLS via hls.js or native HTML5 video
-  useEffect(() => {
-    if (!activeUrl || isYouTube || isEmbed || adChecking || (!adFinished && adConfig?.enabled)) return;
+    if (!activeUrl || isYouTube || isEmbed) return;
 
     const video = videoRef.current;
     if (!video) return;
 
-    const isHls = isHlsStreamUrl(activeUrl, source?.mimeType, activeServer?.format || source?.format);
+    let cancelled = false;
+    hasRenderedFrameRef.current = false;
+    if (stallTimerRef.current) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
 
-    // Clean up any existing Hls instance
+    // 5-second stall detector with no frames -> auto-advance to next server
+    stallTimerRef.current = window.setTimeout(() => {
+      if (cancelled || hasRenderedFrameRef.current) return;
+      if (video.currentTime > 0 || (video.readyState >= 2 && !video.paused)) {
+        hasRenderedFrameRef.current = true;
+        return;
+      }
+      if (!tryAdvanceNextServer()) {
+        setIsInitialLoading(false);
+        setIsBuffering(false);
+        setIsPlaying(false);
+        setErrorMessage('Stream stalled with no video frames. Please retry playback.');
+      }
+    }, 5000);
+
+    const isHls = isHlsStreamUrl(activeUrl, source?.mimeType, activeServer?.kind || source?.format);
+
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
 
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 90
-      });
+    const setupStream = async () => {
+      if (isHls) {
+        try {
+          const { default: Hls } = await import('hls.js');
+          if (cancelled) return;
 
-      hlsRef.current = hls;
-      hls.loadSource(activeUrl);
-      hls.attachMedia(video);
+          if (Hls.isSupported()) {
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: true,
+              backBufferLength: 90,
+            });
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
-        // Enforce 720p resolution cap for 24H & 3D Watch Passes
-        if (source?.maxResolution === '720p' && data.levels && data.levels.length > 0) {
-          let maxCapIndex = -1;
-          data.levels.forEach((lvl, idx) => {
-            if (lvl.height && lvl.height <= 720) {
-              if (maxCapIndex === -1 || (lvl.height > (data.levels[maxCapIndex].height || 0))) {
-                maxCapIndex = idx;
+            hlsRef.current = hls;
+            hls.loadSource(activeUrl);
+            hls.attachMedia(video);
+
+            hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+              if (cancelled) return;
+              if (source?.maxResolution === '720p' && data.levels && data.levels.length > 0) {
+                let maxCapIndex = -1;
+                data.levels.forEach((lvl, idx) => {
+                  if (lvl.height && lvl.height <= 720) {
+                    if (maxCapIndex === -1 || lvl.height > (data.levels[maxCapIndex].height || 0)) {
+                      maxCapIndex = idx;
+                    }
+                  }
+                });
+                if (maxCapIndex !== -1) {
+                  hls.autoLevelCapping = maxCapIndex;
+                }
               }
-            }
-          });
-          if (maxCapIndex !== -1) {
-            hls.autoLevelCapping = maxCapIndex;
-          }
-        }
-        setIsInitialLoading(false);
-        setIsBuffering(false);
-        setErrorMessage(null);
+              setIsInitialLoading(false);
+              setIsBuffering(false);
+              setErrorMessage(null);
 
-        const parsedAudio = mapHlsAudioTracks(hls.audioTracks);
-        if (parsedAudio.length > 0) {
-          setAudioTracks(parsedAudio);
-          setActiveAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
-        }
-
-        seekToInitialTime(video);
-        video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-      });
-
-      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
-        const updated = mapHlsAudioTracks(data?.audioTracks || hls.audioTracks);
-        if (updated.length > 0) {
-          setAudioTracks(updated);
-          if (typeof hls.audioTrack === 'number' && hls.audioTrack >= 0) {
-            setActiveAudioTrack(hls.audioTrack);
-          }
-        }
-      });
-
-      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
-        if (typeof data?.id === 'number') {
-          setActiveAudioTrack(data.id);
-        }
-      });
-
-      hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
-        if (data.details.totalduration) {
-          setDuration(data.details.totalduration);
-        }
-      });
-
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              console.warn('[HLS] Network error encountered, attempting recovery...');
-              hls.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              console.warn('[HLS] Media error encountered, attempting recovery...');
-              hls.recoverMediaError();
-              break;
-            default:
-              console.error('[HLS] Fatal unrecoverable error:', data);
-              hls.destroy();
-              hlsRef.current = null;
-              if (!tryAdvanceNextServer()) {
-                setIsInitialLoading(false);
-                setIsBuffering(false);
-                setIsPlaying(false);
-                setErrorMessage('Stream failed to load. Please retry playback.');
+              const parsedAudio = mapHlsAudioTracks(hls.audioTracks);
+              if (parsedAudio.length > 0) {
+                setAudioTracks(parsedAudio);
+                setActiveAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
               }
-              break;
-          }
-        }
-      });
 
-      return () => {
-        if (hlsRef.current) {
-          hlsRef.current.destroy();
-          hlsRef.current = null;
+              seekToInitialTime(video);
+              video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+            });
+
+            hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+              const updated = mapHlsAudioTracks(data?.audioTracks || hls.audioTracks);
+              if (updated.length > 0) {
+                setAudioTracks(updated);
+                if (typeof hls.audioTrack === 'number' && hls.audioTrack >= 0) {
+                  setActiveAudioTrack(hls.audioTrack);
+                }
+              }
+            });
+
+            hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+              if (typeof data?.id === 'number') {
+                setActiveAudioTrack(data.id);
+              }
+            });
+
+            hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
+              if (data.details.totalduration) {
+                setDuration(data.details.totalduration);
+              }
+            });
+
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (!data.fatal || cancelled) return;
+              switch (data.type) {
+                case Hls.ErrorTypes.NETWORK_ERROR:
+                  hls.startLoad();
+                  break;
+                case Hls.ErrorTypes.MEDIA_ERROR:
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  hls.destroy();
+                  hlsRef.current = null;
+                  if (!tryAdvanceNextServer()) {
+                    setIsInitialLoading(false);
+                    setIsBuffering(false);
+                    setIsPlaying(false);
+                    setErrorMessage('Stream failed to load. Please retry playback.');
+                  }
+                  break;
+              }
+            });
+            return;
+          }
+        } catch {
+          if (cancelled) return;
         }
-      };
-    } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Safari native HLS support
+      }
+
+      if (cancelled) return;
       video.src = activeUrl;
       video.load();
       video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-    } else {
-      // Standard MP4 / WebM / direct URL video file
-      video.src = activeUrl;
-      video.load();
-      video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-    }
-  }, [activeUrl, isYouTube, isEmbed, adChecking, adFinished, adConfig?.enabled, source?.initialTimeSeconds]);
+    };
 
-  // Record embed playback start immediately in Continue Watching (since cross-origin iframes hide currentTime)
+    void setupStream();
+
+    return () => {
+      cancelled = true;
+      if (stallTimerRef.current) {
+        window.clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = null;
+      }
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [activeUrl, activeServer?.kind, isYouTube, isEmbed, source?.format, source?.initialTimeSeconds, source?.maxResolution, source?.mimeType, seekToInitialTime, tryAdvanceNextServer]);
+
+  // Record embed playback start immediately in Continue Watching
   useEffect(() => {
     if (!source || !source.contentId || source.mediaType === 'TRAILER') return;
-    if (!isEmbed || isYouTube || adChecking || (!adFinished && adConfig?.enabled)) return;
+    if (!isEmbed || isYouTube) return;
 
     saveWatchProgress({
       contentId: source.contentId,
@@ -684,7 +674,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       currentTimeSeconds: 0,
       durationSeconds: 0,
     }).catch(() => {});
-  }, [isEmbed, isYouTube, adChecking, adFinished, adConfig?.enabled, source?.contentId, source?.episodeId]);
+  }, [isEmbed, isYouTube, source?.contentId, source?.episodeId, source?.mediaType, source?.poster, source?.title, saveWatchProgress]);
 
   // Cleanup HLS instance on component unmount
   useEffect(() => {
@@ -696,86 +686,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, []);
 
-  // Stable callback when preroll ad completes or is skipped
-  const handleAdComplete = useCallback(() => {
-    setAdFinished(true);
-  }, []);
-
-  const activeAudioLabel = useMemo(() => {
-    if (audioTracks.length === 0) return 'Original';
-    const found = audioTracks.find(t => t.id === activeAudioTrack) || audioTracks[0];
-    return found?.label || 'Original';
-  }, [audioTracks, activeAudioTrack]);
-
-  // ─── END UNCONDITIONAL HOOKS ─────────────────────────────────────────────────
-
   if (!source) return null;
-
-  // While ad check is still in-flight, show a neutral loading overlay.
-  // This prevents the video from mounting and playing for ~1s before AdPreroll appears.
-  if (adChecking) {
-    return (
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 2500,
-          backgroundColor: '#000000',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexDirection: 'column',
-          gap: '16px'
-        }}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', pointerEvents: 'none' }}>
-          <div
-            style={{
-              width: '48px',
-              height: '48px',
-              border: '4px solid rgba(245, 197, 24, 0.2)',
-              borderTopColor: 'var(--brand-gold, #F5C518)',
-              borderRadius: '50%',
-              animation: 'spin 0.8s linear infinite'
-            }}
-          />
-          <span style={{ fontSize: '14px', fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>Preparing playback...</span>
-        </div>
-        <button
-          onClick={onClose}
-          style={{
-            marginTop: '24px',
-            padding: '10px 22px',
-            borderRadius: '8px',
-            backgroundColor: 'rgba(255,255,255,0.08)',
-            border: 'none',
-            color: '#FFFFFF',
-            fontWeight: 600,
-            fontSize: '14px',
-            cursor: 'pointer'
-          }}
-        >
-          Cancel
-        </button>
-      </div>
-    );
-  }
-
-  // Render Pre-roll Advertisement if active and not yet finished
-  if (!adFinished && adConfig && adConfig.enabled) {
-    return (
-      <AdPreroll
-        adConfig={adConfig}
-        onComplete={handleAdComplete}
-        onClose={onClose}
-      />
-    );
-  }
 
   const handleRetry = () => {
     failedServerIdsRef.current.clear();
+    hasRenderedFrameRef.current = false;
     setErrorMessage(null);
-    setActiveServerId(source?.activeServerId || serverOptions[0]?.id || 'direct');
+    setActiveServerId(initialDefaultServerId);
     setIsInitialLoading(!isYouTube && !isEmbed);
     setIsBuffering(false);
     if (hlsRef.current && activeUrl) {
@@ -1155,7 +1072,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         </div>
       ) : isEmbed ? (
         /* ------------------------------------------------------------------ */
-        /* 2. EMBED IFRAME PLAYER (VidSrc / VidLink / VidFast)                */
+        /* 2. SANDBOXED EMBED IFRAME FALLBACK                                 */
         /* ------------------------------------------------------------------ */
         <div
           style={{
@@ -1176,14 +1093,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             src={embedInfo.embedUrl}
             title={source.title}
             className="w-full h-full border-0"
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
             referrerPolicy="origin"
-            sandbox={
-              activeServer?.sandbox === false
-                ? undefined
-                : 'allow-scripts allow-same-origin allow-forms allow-presentation'
-            }
+            loading="lazy"
             style={{
               width: '100%',
               height: '100%',
@@ -1197,86 +1111,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         </div>
       ) : (
         /* ------------------------------------------------------------------ */
-        /* 3. HTML5 VIDEO (MP4, WebM, Local Uploaded, Direct URL) */
+        /* 3. HTML5 VIDEO (HLS.js dynamic / Direct MP4)                       */
         /* ------------------------------------------------------------------ */
         <>
-          {source.vcdnStatus === 'PROCESSING' && (
-            <div
-              style={{
-                position: 'absolute',
-                top: '72px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 35,
-                backgroundColor: 'rgba(15, 23, 42, 0.92)',
-                border: '1px solid rgba(245, 197, 24, 0.5)',
-                backdropFilter: 'blur(12px)',
-                borderRadius: '12px',
-                padding: '12px 20px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                maxWidth: '90%',
-                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)'
-              }}
-            >
-              <div
-                style={{
-                  width: '20px',
-                  height: '20px',
-                  border: '2px solid rgba(245, 197, 24, 0.3)',
-                  borderTopColor: 'var(--brand-gold, #F5C518)',
-                  borderRadius: '50%',
-                  animation: 'spin 0.8s linear infinite',
-                  flexShrink: 0
-                }}
-              />
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--brand-gold, #F5C518)' }}>
-                  ⚡ VCDN Adaptive Streaming: Transcoding in Progress
-                </div>
-                <div style={{ fontSize: '12px', color: '#D1D5DB' }}>
-                  This video is currently being transcoded to multi-bitrate HLS. Playback will start automatically when ready.
-                </div>
-              </div>
-            </div>
-          )}
-          {source.vcdnStatus === 'FAILED' && (
-            <div
-              style={{
-                position: 'absolute',
-                top: '72px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 35,
-                backgroundColor: 'rgba(15, 23, 42, 0.92)',
-                border: '1px solid rgba(239, 68, 68, 0.5)',
-                backdropFilter: 'blur(12px)',
-                borderRadius: '12px',
-                padding: '12px 20px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                maxWidth: '90%',
-                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)'
-              }}
-            >
-              <AlertCircle size={20} color="#EF4444" style={{ flexShrink: 0 }} />
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: '#EF4444' }}>
-                  VCDN Transcoding Notice
-                </div>
-                <div style={{ fontSize: '12px', color: '#D1D5DB' }}>
-                  Adaptive stream processing encountered an issue. Playback will fall back to direct media stream if available.
-                </div>
-              </div>
-            </div>
-          )}
           <video
             ref={videoRef}
             poster={source.poster}
             preload="auto"
-            crossOrigin={activeUrl.includes('/api/proxy/') ? 'anonymous' : undefined}
             playsInline
             // @ts-ignore
             webkit-playsinline="true"
@@ -1293,7 +1134,23 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               transition: 'transform 0.2s ease',
               zIndex: 1
             }}
-            onTimeUpdate={handleTimeUpdate}
+            onTimeUpdate={() => {
+              if (videoRef.current && videoRef.current.currentTime > 0) {
+                hasRenderedFrameRef.current = true;
+                if (stallTimerRef.current) {
+                  window.clearTimeout(stallTimerRef.current);
+                  stallTimerRef.current = null;
+                }
+              }
+              handleTimeUpdate();
+            }}
+            onLoadedData={() => {
+              hasRenderedFrameRef.current = true;
+              if (stallTimerRef.current) {
+                window.clearTimeout(stallTimerRef.current);
+                stallTimerRef.current = null;
+              }
+            }}
             onLoadedMetadata={() => {
               if (!videoRef.current) return;
               const vid = videoRef.current;
@@ -1337,6 +1194,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               }
             }}
             onPlaying={() => {
+              hasRenderedFrameRef.current = true;
+              if (stallTimerRef.current) {
+                window.clearTimeout(stallTimerRef.current);
+                stallTimerRef.current = null;
+              }
               setIsInitialLoading(false);
               setIsBuffering(false);
               setIsPlaying(true);
@@ -1646,7 +1508,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {/* -------------------------------------------------------------------- */}
-      {/* MINIMALIST TOP-RIGHT ORIENTATION, ZOOM TOGGLE & CLOSE BUTTON         */}
+      {/* TOP BAR: SERVER SELECTOR ABOVE PLAYER + ORIENTATION/ZOOM/CLOSE       */}
       {/* -------------------------------------------------------------------- */}
       <div
         className="player-controls-top"
@@ -1657,15 +1519,30 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           right: 0,
           padding: isMobile ? '12px 14px' : '18px 24px',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'flex-end',
-          gap: '8px',
+          alignItems: 'flex-start',
+          justifyContent: 'space-between',
+          gap: '10px',
           zIndex: 40,
-          opacity: (showControls || isEmbed || isYouTube) ? 1 : 0,
+          opacity: (showControls || isEmbed || isYouTube || Boolean(errorMessage)) ? 1 : 0,
           transition: 'opacity 0.3s ease',
           pointerEvents: 'none'
         }}
       >
+        <div style={{ pointerEvents: (showControls || isEmbed || isYouTube || Boolean(errorMessage)) ? 'auto' : 'none' }}>
+          <ServerSwitcherBar
+            servers={serverOptions}
+            activeServerId={activeServerId}
+            onSelectServer={(srv) => {
+              hasRenderedFrameRef.current = false;
+              setErrorMessage(null);
+              setIsInitialLoading(srv.kind !== 'iframe');
+              setActiveServerId(srv.id);
+            }}
+            compact={isMobile}
+          />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
         <button
           type="button"
           onClick={(e) => {
@@ -1767,6 +1644,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         >
           <X size={20} strokeWidth={2.4} />
         </button>
+        </div>
       </div>
 
       {/* -------------------------------------------------------------------- */}

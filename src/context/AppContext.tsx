@@ -17,19 +17,8 @@ import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
-  sourceItemToServerOption,
 } from '../utils/mediaUrl';
-import { buildGuaranteedFallbackIframes } from '../../lib/sources/providers';
-
-// Keep resolved source lists in memory for 10 minutes so repeat visits & switching are instant
-const SESSION_SOURCE_CACHE_TTL_MS = 10 * 60 * 1000;
-const sessionSourceListCache = new Map<
-  string,
-  { servers: PlayerServerOption[]; tmdbId?: string; expiresAt: number }
->();
-let apiHostConsecutiveFailures = 0;
-let apiHostSessionIframeOnly = false;
-let apiHostFailureLogged = false;
+import { buildVidsrcEmbedUrl } from '../../lib/sources/providers';
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -430,11 +419,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Toast state
   const [toasts, setToasts] = useState<Toast[]>([]);
-
-  // Fire-and-forget wakeup ping on app boot so Render Source API is warm before user opens a title
-  useEffect(() => {
-    void api.sources.getHealth().catch(() => {});
-  }, []);
 
   // Monetization Mode & Subscription states
   const [plansEnabled, setPlansEnabledState] = useState<boolean>(() => {
@@ -1363,135 +1347,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
-      const buildLocalFallbackResult = (tmdb: string) => {
-        const fallbackServers = buildGuaranteedFallbackIframes(
-          tmdb,
-          mediaType,
-          season,
-          episodeNum
-        ).map(sourceItemToServerOption);
-        const first = fallbackServers[0];
-        return {
-          mode: first ? first.kind : ('iframe' as const),
-          tmdbId: tmdb || undefined,
-          servers: fallbackServers,
-          selectedId: first?.id || '',
-          selectedUrl: first?.url || '',
-        };
+      const url = buildVidsrcEmbedUrl(lookupId, mediaType, season, episodeNum);
+      return {
+        mode: 'iframe',
+        tmdbId: lookupId,
+        servers: [
+          {
+            id: `vidsrc-${mediaType}-${lookupId}`,
+            label: 'vidsrc',
+            provider: 'vidsrc',
+            quality: '1080p',
+            kind: 'iframe',
+            url,
+            sandboxProfile: 'strict',
+          },
+        ],
+        selectedId: `vidsrc-${mediaType}-${lookupId}`,
+        selectedUrl: url,
       };
-
-      const resolvedTmdb = tmdbIdCandidate ? String(tmdbIdCandidate).trim() : '';
-      const sessionKey = `${mediaType}:${lookupId}:${mediaType === 'tv' ? season : 0}:${mediaType === 'tv' ? episodeNum : 0}`;
-      const cachedSession = sessionSourceListCache.get(sessionKey);
-      if (cachedSession && cachedSession.expiresAt > Date.now() && cachedSession.servers.length > 0) {
-        const directChoice =
-          cachedSession.servers.find((s) => s.kind === 'hls' || s.kind === 'mp4') ||
-          cachedSession.servers[0];
-        return {
-          mode: directChoice.kind,
-          tmdbId: cachedSession.tmdbId || resolvedTmdb || undefined,
-          servers: cachedSession.servers,
-          selectedId: directChoice.id,
-          selectedUrl: directChoice.url,
-        };
-      }
-
-      if (apiHostSessionIframeOnly) {
-        return buildLocalFallbackResult(resolvedTmdb || lookupId);
-      }
-
-      // Trigger full background resolution to silently append remaining servers without interrupting playback
-      const triggerBackgroundFullFetch = (targetContentId: string, targetEpisodeId?: string) => {
-        void (async () => {
-          try {
-            const fullRes = await api.sources.getSources({
-              tmdbId: lookupId,
-              type: mediaType,
-              ...(mediaType === 'tv' ? { season, episode: episodeNum } : {}),
-            });
-            const fullServers = Array.isArray(fullRes.sources)
-              ? fullRes.sources.map(sourceItemToServerOption)
-              : [];
-            if (fullServers.length === 0) return;
-
-            sessionSourceListCache.set(sessionKey, {
-              servers: fullServers,
-              tmdbId: fullRes.tmdbId || resolvedTmdb || undefined,
-              expiresAt: Date.now() + SESSION_SOURCE_CACHE_TTL_MS,
-            });
-
-            // Silently append newly discovered servers into ServerSwitcherBar without re-mounting player
-            setActiveMediaSource((prev) => {
-              if (!prev) return prev;
-              if (prev.contentId !== targetContentId) return prev;
-              if (targetEpisodeId && prev.episodeId !== targetEpisodeId) return prev;
-              const existing = prev.servers || [];
-              const existingUrls = new Set(existing.map((s) => s.url.trim()));
-              const additions = fullServers.filter((s) => !existingUrls.has(s.url.trim()));
-              if (additions.length === 0) return prev;
-              return {
-                ...prev,
-                servers: [...existing, ...additions],
-              };
-            });
-          } catch {
-            // Non-fatal background refresh failure
-          }
-        })();
-      };
-
-      try {
-        // FIX 1 & 2: fast=1 with 3s first-frame budget; fall back to local list immediately if cold/slow
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error('SOURCE_API_TIMEOUT_3S')), 3000);
-        });
-        const res = await Promise.race([
-          api.sources.getSources({
-            tmdbId: lookupId,
-            type: mediaType,
-            ...(mediaType === 'tv' ? { season, episode: episodeNum } : {}),
-            fast: true,
-          }),
-          timeoutPromise,
-        ]);
-
-        apiHostConsecutiveFailures = 0;
-
-        const servers = Array.isArray(res.sources)
-          ? res.sources.map(sourceItemToServerOption)
-          : [];
-
-        triggerBackgroundFullFetch(contentId, ep?.id);
-
-        if (servers.length > 0) {
-          const directChoice =
-            servers.find((s) => s.kind === 'hls' || s.kind === 'mp4') || servers[0];
-          return {
-            mode: directChoice.kind,
-            tmdbId: res.tmdbId || resolvedTmdb || undefined,
-            servers,
-            selectedId: directChoice.id,
-            selectedUrl: directChoice.url,
-          };
-        }
-
-        // Never return empty: render local fallback iframe immediately
-        return buildLocalFallbackResult(res.tmdbId || resolvedTmdb || lookupId);
-      } catch {
-        apiHostConsecutiveFailures += 1;
-        if (apiHostConsecutiveFailures >= 3 && !apiHostSessionIframeOnly) {
-          apiHostSessionIframeOnly = true;
-          if (!apiHostFailureLogged) {
-            apiHostFailureLogged = true;
-            console.warn(
-              '[SourceEngine] /api/sources failed 3 times consecutively; using local fallback iframes for the rest of the session.'
-            );
-          }
-        } else if (!apiHostSessionIframeOnly) {
-          triggerBackgroundFullFetch(contentId, ep?.id);
-        }
-        return buildLocalFallbackResult(resolvedTmdb || lookupId);
-      }
     };
 
     try {

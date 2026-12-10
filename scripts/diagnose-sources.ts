@@ -30,19 +30,14 @@ const BROWSER_HEADERS: Record<string, string> = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
-const API_PROVIDERS = [
-  '4khdhub',
-  'vidlink',
-  'streamflix',
-  'dahmermovies',
-  'vaplayer',
-] as const;
+const API_PROVIDERS: readonly string[] = [];
 
 const IFRAME_PROVIDERS = [
+  { id: 'vidprime', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidprime.top/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidprime.top/movie/${t.tmdbId}` },
+  { id: 'vidnest', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidnest.pro/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidnest.pro/movie/${t.tmdbId}` },
   { id: 'vixsrc', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vixsrc.to/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vixsrc.to/movie/${t.tmdbId}` },
+  { id: 'vidfast', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidfast.in/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidfast.in/movie/${t.tmdbId}` },
   { id: 'vidlink', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidlink.pro/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidlink.pro/movie/${t.tmdbId}` },
-  { id: 'vidsrc', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://vidsrc.pm/embed/tv/${t.tmdbId}/${t.season}/${t.episode}` : `https://vidsrc.pm/embed/movie/${t.tmdbId}` },
-  { id: '2embed', buildUrl: (t: TitleTarget) => t.type === 'tv' ? `https://www.2embed.cc/embedtv/${t.tmdbId}&s=${t.season}&e=${t.episode}` : `https://www.2embed.cc/embed/${t.tmdbId}` },
 ] as const;
 
 async function verifyStreamUrlPlayable(streamUrl: string): Promise<{ ok: boolean; detail: string }> {
@@ -256,7 +251,7 @@ async function main() {
   const workingIframeProviders = iframeRows
     .filter((r) => r.movie278 !== 'DEAD' && r.tv1399 !== 'DEAD')
     .map((r) => r.provider);
-  const verifiedFallbacks = ['vidsrc', 'vixsrc', '2embed', 'vidlink'].filter((id) =>
+  const verifiedFallbacks = ['vidprime', 'vidnest', 'vixsrc', 'vidfast', 'vidlink'].filter((id) =>
     iframeRows.some((r) => r.provider === id)
   );
 

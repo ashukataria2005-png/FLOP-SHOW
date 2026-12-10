@@ -200,6 +200,7 @@ export function isLegacyOrInvalidPlaybackUrl(rawUrl?: string | null): boolean {
     lower.includes('t.me/') ||
     lower.includes('telegram.me/') ||
     lower.includes('telegram.org') ||
+    lower.includes('moviesapi') ||
     lower.includes('blob:') ||
     lower.includes('localhost:') ||
     lower.includes('127.0.0.1:')

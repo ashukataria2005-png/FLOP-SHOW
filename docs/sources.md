@@ -119,33 +119,19 @@ Run the live check script at any time to verify actual stream playability across
 npm run sources:check
 ```
 
-The command grades real media payloads (`PLAYS` / `PAGE_ONLY` / `BLOCKED` / `DEAD`) and exits non-zero if `4khdhub` / direct API providers fail or guaranteed fallback iframes (`vixsrc`, `vidlink`) are missing.
+The command grades real media payloads (`PLAYS` / `PAGE_ONLY` / `BLOCKED` / `DEAD`) across the verified 5-provider chain (`vidprime`, `vidnest`, `vixsrc`, `vidfast`, `vidlink`).
 
 ---
 
-## 8. Playability Table & Final Chain Order
+## 8. Final Playback Chain Order
 
-### Live Playability Table (`scripts/diagnose-sources.ts`)
+1. **`vidprime`** (`https://vidprime.top/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — prefetched behind poster overlay.
+2. **`vidnest`** (`https://vidnest.pro/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — supports `postMessage` & `startAt`.
+3. **`vixsrc`** (`https://vixsrc.to/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`)
+4. **`vidfast`** (`https://vidfast.in/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`)
+5. **`vidlink`** (`https://vidlink.pro/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — last resort.
 
-| Provider | Type | Movie 278 | TV 1399 s1e1 | Movie 27205 | Overall | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| `4khdhub` | API Direct | `PLAYS` | `BLOCKED` | `PLAYS` | `PLAYS` | Returns playable `206 video/x-matroska` streams (`HubCloud` / `Pixeldrain`) |
-| `vidlink` (API) | API Direct | `BLOCKED` | `BLOCKED` | `BLOCKED` | `BLOCKED` | Returned HTTP `500`/`429` on upstream proxy |
-| `streamflix` | API Direct | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `count: 0, streams: []` |
-| `dahmermovies` | API Direct | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `count: 0, streams: []` |
-| `vaplayer` | API Direct | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `count: 0, streams: []` |
-| `vixsrc` | Browser Iframe | `DEAD` (Node) | `DEAD` (Node) | `BLOCKED` (CF) | Browser `PLAYS` | Cloudflare blocks server calls; removed from server list and built locally as browser iframe |
-| `vidlink` (Iframe) | Browser Iframe | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | Browser `PLAYS` (ads) | Plays in browser with banner ads -> strictly last position |
-| `vidsrc` (`vidsrc.pm`) | Browser Iframe | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | HTTP 200 HTML shell |
-| `2embed` | Browser Iframe | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | `PAGE_ONLY` | HTTP 200 HTML shell |
-| `videasy` | Dropped | — | — | — | `DEAD` | Browser testing showed dead playback; dropped completely |
-
-### Final Playback Chain Order
-1. **Direct `hls`/`mp4`** from server-side `PLAYS` providers (`4khdhub` via `${SOURCE_API_URL}`) — zero ads.
-2. **`vixsrc` local iframe** (`https://vixsrc.to/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — built locally in `lib/sources/providers.ts` (`isFallback: true`, `credentialless`, `sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"`).
-3. **`vidlink` local iframe** (`https://vidlink.pro/movie/{tmdbId}` / `/tv/{tmdbId}/{season}/{episode}`) — strictly **last position** (`isFallback: true`, tagged with `"ads"` + `"Fallback server"` chips in `ServerSwitcherBar`).
-
-`buildGuaranteedFallbackIframes` reads `lib/sources/last-known-good.json` and only emits players verified within the last 24 hours.
+All 5 providers render directly without `sandbox` or `credentialless` attributes, with immediate `onError`/blank advance and a 15s no-media stall auto-advance.
 
 ---
 

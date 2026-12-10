@@ -277,6 +277,40 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const activeProvider = activeProviderChain[providerIndex] || activeProviderChain[0];
   const prefetchUrl = activeProviderChain[0]?.url || '';
+  const finalResolvedIframeSrc = inlineEmbedUrl || prefetchUrl || '';
+
+  useEffect(() => {
+    const routeParam =
+      typeof window !== 'undefined' ? window.location.pathname : currentItem.id;
+    const dbMatchLabel = currentItem?.id ? `matched(${currentItem.id})` : 'none';
+    const rawTmdb = currentItem.tmdbId || currentItem.tmdb_id || 'NULL';
+    const mediaTypeLabel = currentItem.type === 'series' ? 'tv' : 'movie';
+    console.log(`[id-trace] route param: ${routeParam}`);
+    console.log(`[id-trace] DB lookup: ${dbMatchLabel}`);
+    console.log(`[id-trace] content.id: ${currentItem.id}`);
+    console.log(`[id-trace] content.tmdb_id: ${rawTmdb}`);
+    console.log(`[id-trace] content.media_type: ${mediaTypeLabel}`);
+    console.log(`[id-trace] final iframe src: ${finalResolvedIframeSrc}`);
+  }, [currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
+
+  const advanceToNextProvider = useCallback(() => {
+    const nextIdx = providerIndex + 1;
+    if (nextIdx < activeProviderChain.length) {
+      const nextProvider = activeProviderChain[nextIdx];
+      console.warn(
+        `[id-trace] advancing provider (${providerIndex} -> ${nextIdx}: ${nextProvider.provider})`
+      );
+      setProviderIndex(nextIdx);
+      setInlineEmbedUrl(nextProvider.url);
+      iframeLoadedRef.current = false;
+      iframeErroredRef.current = false;
+      if (inlineIframeRef.current) {
+        inlineIframeRef.current.src = nextProvider.url;
+      }
+    } else {
+      setAllProvidersFailed(true);
+    }
+  }, [providerIndex, activeProviderChain]);
 
   // Reset inline player state when navigating to a different title
   useEffect(() => {
@@ -334,7 +368,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [isInlineRevealed, providerIndex, allProvidersFailed, activeProviderChain]);
 
   const revealInlineEmbed = (episode?: Episode, resetIndex = false) => {
-    if (!resolvedTmdbId) return false;
+    if (!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) {
+      console.warn(`[id-trace] guard blocked playback: non-numeric resolvedTmdbId="${resolvedTmdbId}"`);
+      return false;
+    }
     const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const targetEp = episode || defaultSeriesEpisode;
     const saved = getProgress(currentItem.id, targetEp?.id);
@@ -347,14 +384,24 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       targetEp?.episodeNumber || 1,
       { themeHex: accentHex, startAt: resumeSec }
     );
-    const idxToUse = resetIndex ? 0 : providerIndex;
-    const chosen = chain[idxToUse] || chain[0];
+    const startIdx = resetIndex ? 0 : providerIndex;
+    let chosenIdx = startIdx;
+    let chosen = chain[chosenIdx] || chain[0];
+    while (chosen) {
+      const urlMismatch =
+        (mediaType === 'movie' && chosen.url.includes('/tv/')) ||
+        (mediaType === 'tv' && chosen.url.includes('/movie/'));
+      if (!urlMismatch && chosen.url) break;
+      console.warn(`[id-trace] guard skipping mismatched provider ${chosen.provider}: ${chosen.url}`);
+      chosenIdx += 1;
+      chosen = chain[chosenIdx];
+    }
     if (!chosen) return false;
 
     playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
     ttffRecordedRef.current = false;
     setAllProvidersFailed(false);
-    if (resetIndex) setProviderIndex(0);
+    if (resetIndex || chosenIdx !== providerIndex) setProviderIndex(chosenIdx);
     setInlineEpisode(targetEp);
     setInlineEmbedUrl(chosen.url);
     setIsInlineRevealed(true);
@@ -517,6 +564,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             }}
             onError={() => {
               iframeErroredRef.current = true;
+              advanceToNextProvider();
             }}
             style={{
               position: 'absolute',

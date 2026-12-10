@@ -143,7 +143,17 @@ export function buildProviderEmbedUrl(
   episode = 1,
   options?: { themeHex?: string; startAt?: number }
 ): string {
-  const cleanId = encodeURIComponent(tmdbId.trim());
+  const rawTrimmed = String(tmdbId ?? '').trim();
+  if (!/^\d+$/.test(rawTrimmed)) {
+    console.warn(`[id-trace] guard rejected non-numeric tmdbId="${rawTrimmed}" for provider=${providerId}`);
+    return '';
+  }
+  if (type !== 'movie' && type !== 'tv') {
+    console.warn(`[id-trace] guard rejected invalid media_type="${type}" for provider=${providerId}`);
+    return '';
+  }
+
+  const cleanId = encodeURIComponent(rawTrimmed);
   const s = Math.max(1, season);
   const e = Math.max(1, episode);
   const theme = (options?.themeHex || DEFAULT_ACCENT_HEX).replace(/^#/, '');
@@ -152,6 +162,7 @@ export function buildProviderEmbedUrl(
       ? Math.floor(options.startAt)
       : 0;
 
+  let builtUrl = '';
   switch (providerId) {
     case 'vidprime': {
       const base =
@@ -163,7 +174,8 @@ export function buildProviderEmbedUrl(
         qs.set('episodes', '1');
         qs.set('autonext', '1');
       }
-      return `${base}?${qs.toString()}`;
+      builtUrl = `${base}?${qs.toString()}`;
+      break;
     }
     case 'vidnest': {
       const base =
@@ -178,25 +190,41 @@ export function buildProviderEmbedUrl(
       if (startAt > 0) {
         qs.set('startAt', String(startAt));
       }
-      return `${base}?${qs.toString()}`;
+      builtUrl = `${base}?${qs.toString()}`;
+      break;
     }
     case 'vixsrc': {
       const base =
         type === 'tv'
           ? `https://vixsrc.to/tv/${cleanId}/${s}/${e}`
           : `https://vixsrc.to/movie/${cleanId}`;
-      return `${base}?autoplay=true`;
+      builtUrl = `${base}?autoplay=true`;
+      break;
     }
     case 'vidfast':
-      return type === 'tv'
-        ? `https://vidfast.in/tv/${cleanId}/${s}/${e}`
-        : `https://vidfast.in/movie/${cleanId}`;
+      builtUrl =
+        type === 'tv'
+          ? `https://vidfast.in/tv/${cleanId}/${s}/${e}`
+          : `https://vidfast.in/movie/${cleanId}`;
+      break;
     case 'vidlink':
     default:
-      return type === 'tv'
-        ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
-        : `https://vidlink.pro/movie/${cleanId}`;
+      builtUrl =
+        type === 'tv'
+          ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
+          : `https://vidlink.pro/movie/${cleanId}`;
+      break;
   }
+
+  if (
+    (type === 'movie' && builtUrl.includes('/tv/')) ||
+    (type === 'tv' && builtUrl.includes('/movie/'))
+  ) {
+    console.error(`[id-trace] guard mismatch: type=${type} produced incompatible URL "${builtUrl}"`);
+    return '';
+  }
+
+  return builtUrl;
 }
 
 export function buildProviderChain(
@@ -206,16 +234,20 @@ export function buildProviderChain(
   episode = 1,
   options?: { themeHex?: string; startAt?: number }
 ): NormalizedSourceItem[] {
-  const cleanId = encodeURIComponent(tmdbId.trim());
+  const rawTrimmed = String(tmdbId ?? '').trim();
+  if (!/^\d+$/.test(rawTrimmed)) {
+    return [];
+  }
+  const cleanId = encodeURIComponent(rawTrimmed);
   return DEFAULT_PROVIDERS.map((p, idx) => ({
     id: `${p.id}-${type}-${cleanId}`,
     label: p.label,
     provider: p.id,
     quality: '1080p',
     kind: 'iframe' as const,
-    url: buildProviderEmbedUrl(p.id, tmdbId, type, season, episode, options),
+    url: buildProviderEmbedUrl(p.id, rawTrimmed, type, season, episode, options),
     isFallback: idx > 0,
-  }));
+  })).filter((entry) => Boolean(entry.url));
 }
 
 export function buildGuaranteedFallbackIframes(

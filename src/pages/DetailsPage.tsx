@@ -542,13 +542,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           backgroundColor: '#0A0A10'
         }}
       >
-        {/* Permanent inline prefetch iframe sized strictly to the hero box (no sandbox, no credentialless) */}
+        {/* Permanent inline prefetch iframe sized strictly to the hero box (sandbox blocks popups/ads) */}
         {(inlineEmbedUrl || prefetchUrl) && (
           <iframe
-            key="vidprime-inline-frame"
+            key="vidsrc-inline-frame"
             ref={inlineIframeRef}
             src={inlineEmbedUrl || prefetchUrl}
             title={currentItem.title}
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
             referrerPolicy="origin"

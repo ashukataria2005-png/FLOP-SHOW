@@ -6,7 +6,7 @@ export type SourceKind = 'hls' | 'mp4' | 'iframe';
 
 export type ProviderHealthState = 'healthy' | 'degraded' | 'offline' | 'unknown';
 
-export type ProviderId = 'vidprime' | 'vidnest' | 'vixsrc' | 'vidfast' | 'vidlink';
+export type ProviderId = 'vidsrc' | 'vidprime' | 'vidnest' | 'vixsrc' | 'vidfast' | 'vidlink';
 
 export type VidnestCommand =
   | 'play'
@@ -84,10 +84,10 @@ export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'vidprime',
-    label: 'vidprime',
-    baseUrl: 'https://vidprime.top',
-    fallbackHosts: ['https://vidprime.top'],
+    id: 'vidsrc',
+    label: 'vidsrc',
+    baseUrl: 'https://vidsrc.mov',
+    fallbackHosts: ['https://vidsrc.mov'],
     priority: 1,
     enabled: true,
     supportsDirect: false,
@@ -124,6 +124,13 @@ export function buildProviderEmbedUrl(
 
   let builtUrl = '';
   switch (providerId) {
+    case 'vidsrc': {
+      builtUrl =
+        type === 'tv'
+          ? `https://vidsrc.mov/embed/tv/${cleanId}/${s}/${e}`
+          : `https://vidsrc.mov/embed/movie/${cleanId}`;
+      break;
+    }
     case 'vidprime': {
       const base =
         type === 'tv'

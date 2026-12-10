@@ -11,11 +11,6 @@ import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { ServerSwitcherBar } from './core/ServerSwitcherBar';
 import {
-  PERMISSIVE_IFRAME_SANDBOX,
-  STRICT_IFRAME_SANDBOX,
-  getProviderSandboxProfile,
-} from '../../../lib/sources/providers';
-import {
   usePopupBlocker,
   enterLandscapeFullscreen,
   exitLandscapeFullscreen,
@@ -1071,8 +1066,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             }}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
-            referrerPolicy="no-referrer"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
+            referrerPolicy="origin"
           />
         </div>
       ) : isEmbed ? (
@@ -1093,42 +1087,25 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             backgroundColor: '#000000'
           }}
         >
-          {(() => {
-            const profile =
-              activeServer?.sandboxProfile ||
-              getProviderSandboxProfile(activeServer?.provider || '');
-            const isStrict = profile === 'strict';
-            return (
-              <iframe
-                key={embedInfo.embedUrl}
-                ref={(el) => {
-                  if (!el) return;
-                  if (isStrict) {
-                    el.setAttribute('credentialless', '');
-                  } else {
-                    el.removeAttribute('credentialless');
-                  }
-                }}
-                src={embedInfo.embedUrl}
-                title={source.title}
-                className="w-full h-full border-0"
-                sandbox={isStrict ? STRICT_IFRAME_SANDBOX : PERMISSIVE_IFRAME_SANDBOX}
-                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                allowFullScreen
-                referrerPolicy="origin"
-                loading="lazy"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  border: 0,
-                  overflow: 'hidden',
-                  transform: `scale(${zoomScale})`,
-                  transformOrigin: 'center center',
-                  transition: 'transform 0.2s ease',
-                }}
-              />
-            );
-          })()}
+          <iframe
+            key="vidprime-embed-frame"
+            src={embedInfo.embedUrl}
+            title={source.title}
+            className="w-full h-full border-0"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowFullScreen
+            referrerPolicy="origin"
+            loading="eager"
+            style={{
+              width: '100%',
+              height: '100%',
+              border: 0,
+              overflow: 'hidden',
+              transform: `scale(${zoomScale})`,
+              transformOrigin: 'center center',
+              transition: 'transform 0.2s ease',
+            }}
+          />
         </div>
       ) : (
         /* ------------------------------------------------------------------ */

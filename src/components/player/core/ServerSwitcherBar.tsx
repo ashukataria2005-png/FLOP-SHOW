@@ -12,7 +12,12 @@ interface ServerSwitcherBarProps {
 /**
  * Single collapsed "vidsrc" label (server list removed for speed & zero-popup playback).
  */
-export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({ compact = false }) => {
+export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({
+  servers,
+  activeServerId,
+  compact = false,
+}) => {
+  const active = servers.find((s) => s.id === activeServerId) || servers[0];
   return (
     <div
       style={{
@@ -30,10 +35,10 @@ export const ServerSwitcherBar: React.FC<ServerSwitcherBarProps> = ({ compact = 
         letterSpacing: '0.03em',
         pointerEvents: 'none',
       }}
-      aria-label="Active source: vidsrc"
+      aria-label={`Active source: ${active?.label || 'vidprime'}`}
     >
       <Server size={12} style={{ color: '#F5C518' }} />
-      <span>vidsrc</span>
+      <span>{active?.label || 'vidprime'}</span>
     </div>
   );
 };

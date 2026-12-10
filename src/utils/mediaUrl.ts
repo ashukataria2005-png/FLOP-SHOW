@@ -1,4 +1,4 @@
-import { NormalizedSourceItem, SandboxProfile, SourceKind } from '../../lib/sources/providers';
+import { NormalizedSourceItem, SourceKind } from '../../lib/sources/providers';
 
 export interface ParsedYouTube {
   isYouTube: boolean;
@@ -15,7 +15,6 @@ export interface PlayerServerOption {
   url: string;
   headers?: Record<string, string>;
   isFallback?: boolean;
-  sandboxProfile?: SandboxProfile;
 }
 
 export function sourceItemToServerOption(item: NormalizedSourceItem): PlayerServerOption {
@@ -28,7 +27,6 @@ export function sourceItemToServerOption(item: NormalizedSourceItem): PlayerServ
     url: item.url,
     ...(item.headers ? { headers: item.headers } : {}),
     ...(item.isFallback ? { isFallback: true } : {}),
-    ...(item.sandboxProfile ? { sandboxProfile: item.sandboxProfile } : {}),
   };
 }
 

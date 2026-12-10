@@ -1,8 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { ContentItem, Episode } from '../types/content';
 import { useApp } from '../context/AppContext';
 import { EpisodeCard } from '../components/cards/EpisodeCard';
 import { api } from '../services/api';
+import {
+  STRICT_IFRAME_SANDBOX,
+  buildVidlinkBackupUrl,
+  buildVidsrcEmbedUrl,
+} from '../../lib/sources/providers';
+import { recordTtffMeasurement } from '../utils/ttff';
 import {
   ArrowLeft,
   Play,
@@ -14,7 +20,9 @@ import {
   Zap,
   Download,
   Loader2,
-  Volume2
+  Volume2,
+  Maximize2,
+  Server
 } from 'lucide-react';
 
 interface DetailsPageProps {
@@ -108,6 +116,33 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     initialSeasonNumber || getInitialSeasonNumber(item.seasons)
   );
 
+  // Inline prefetch + reveal state (stays inside .details-hero-container; never position:fixed)
+  const heroBoxRef = useRef<HTMLDivElement | null>(null);
+  const inlineIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const iframeLoadedRef = useRef<boolean>(false);
+  const iframeErroredRef = useRef<boolean>(false);
+  const backupSwappedRef = useRef<boolean>(false);
+  const ttffRecordedRef = useRef<boolean>(false);
+  const playStartPerfRef = useRef<number | null>(null);
+
+  const [isInlineRevealed, setIsInlineRevealed] = useState<boolean>(false);
+  const [inlineEpisode, setInlineEpisode] = useState<Episode | undefined>(undefined);
+  const [inlineEmbedUrl, setInlineEmbedUrl] = useState<string>('');
+
+  // Ensure html/body never retain overflow:hidden on detail pages
+  useEffect(() => {
+    if (typeof document !== 'undefined' && !document.fullscreenElement) {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+    }
+    return () => {
+      if (typeof document !== 'undefined' && !document.fullscreenElement) {
+        document.body.style.overflow = '';
+        document.documentElement.style.overflow = '';
+      }
+    };
+  }, []);
+
   useEffect(() => {
     setDetails(item);
     api.content.getDetails(item.id)
@@ -198,20 +233,150 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const canWatch = !plansEnabled || isFreeItem || owned || hasPass || hasActiveSubscription;
   const checkingAccess = Boolean(isAuthenticated && !canWatch && (entitlementLoading || passStatusLoading));
 
+  const resolvedTmdbId = useMemo(() => {
+    const raw = currentItem.tmdbId || currentItem.tmdb_id;
+    if (raw && /^\d+$/.test(String(raw).trim())) return String(raw).trim();
+    if (/^\d+$/.test(String(currentItem.id).trim())) return String(currentItem.id).trim();
+    return '';
+  }, [currentItem.tmdbId, currentItem.tmdb_id, currentItem.id]);
+
+  const defaultSeriesEpisode = useMemo(() => {
+    if (currentItem.type !== 'series' || !currentItem.seasons?.length) return undefined;
+    const allEps = currentItem.seasons
+      .flatMap(s => s.episodes ?? [])
+      .sort((a, b) => {
+        if ((a.seasonNumber ?? 0) !== (b.seasonNumber ?? 0)) {
+          return (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0);
+        }
+        return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
+      });
+    return allEps[0];
+  }, [currentItem.type, currentItem.seasons]);
+
+  const prefetchUrl = useMemo(() => {
+    if (!resolvedTmdbId) return '';
+    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
+    const ep = inlineEpisode || defaultSeriesEpisode;
+    return buildVidsrcEmbedUrl(
+      resolvedTmdbId,
+      mediaType,
+      ep?.seasonNumber || 1,
+      ep?.episodeNumber || 1
+    );
+  }, [resolvedTmdbId, currentItem.type, inlineEpisode, defaultSeriesEpisode]);
+
+  // Reset inline player state when navigating to a different title
+  useEffect(() => {
+    setIsInlineRevealed(false);
+    setInlineEpisode(undefined);
+    setInlineEmbedUrl('');
+    iframeLoadedRef.current = false;
+    iframeErroredRef.current = false;
+    backupSwappedRef.current = false;
+    ttffRecordedRef.current = false;
+    playStartPerfRef.current = null;
+  }, [item.id]);
+
+  const emitInlineTtff = useCallback(
+    (modeLabel: string) => {
+      if (ttffRecordedRef.current || playStartPerfRef.current === null) return;
+      ttffRecordedRef.current = true;
+      const elapsed = Math.max(1, Math.round(performance.now() - playStartPerfRef.current));
+      recordTtffMeasurement({
+        tmdbId: resolvedTmdbId || currentItem.id,
+        title: currentItem.title,
+        ms: elapsed,
+        mode: modeLabel,
+      });
+    },
+    [resolvedTmdbId, currentItem.id, currentItem.title]
+  );
+
+  // Silent 15s backup swap to vidlink.pro (no sandbox) if vidsrc fails to load after Watch Now
+  useEffect(() => {
+    if (!isInlineRevealed || iframeLoadedRef.current || backupSwappedRef.current || !resolvedTmdbId) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (iframeLoadedRef.current || backupSwappedRef.current) return;
+      const el = inlineIframeRef.current;
+      if (!el) return;
+      backupSwappedRef.current = true;
+      const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
+      const ep = inlineEpisode || defaultSeriesEpisode;
+      const backupUrl = buildVidlinkBackupUrl(
+        resolvedTmdbId,
+        mediaType,
+        ep?.seasonNumber || 1,
+        ep?.episodeNumber || 1
+      );
+      el.removeAttribute('sandbox');
+      el.removeAttribute('credentialless');
+      el.src = backupUrl;
+      showToast('backup server', 'info');
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [isInlineRevealed, resolvedTmdbId, currentItem.type, inlineEpisode, defaultSeriesEpisode, showToast]);
+
+  const revealInlineEmbed = (episode?: Episode) => {
+    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
+    const targetEp = episode || defaultSeriesEpisode;
+    const targetUrl = resolvedTmdbId
+      ? buildVidsrcEmbedUrl(
+          resolvedTmdbId,
+          mediaType,
+          targetEp?.seasonNumber || 1,
+          targetEp?.episodeNumber || 1
+        )
+      : '';
+
+    if (!targetUrl) return false;
+
+    playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+    ttffRecordedRef.current = false;
+    backupSwappedRef.current = false;
+    setInlineEpisode(targetEp);
+    setInlineEmbedUrl(targetUrl);
+    setIsInlineRevealed(true);
+
+    const el = inlineIframeRef.current;
+    if (el) {
+      el.setAttribute('sandbox', STRICT_IFRAME_SANDBOX);
+      el.setAttribute('credentialless', '');
+      const currentAttrSrc = el.getAttribute('src') || '';
+      if (!currentAttrSrc || iframeErroredRef.current || currentAttrSrc !== targetUrl) {
+        iframeLoadedRef.current = false;
+        iframeErroredRef.current = false;
+        el.src = targetUrl;
+      } else if (iframeLoadedRef.current) {
+        emitInlineTtff('vidsrc-prefetched');
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    return true;
+  };
+
   const handlePrimaryAction = async () => {
     if (launchingPlay || checkingAccess) return;
     if (canWatch) {
+      const targetEp = currentItem.type === 'series' ? defaultSeriesEpisode : undefined;
+      const directUrl = (targetEp?.videoUrl || currentItem.videoUrl || '').trim();
+      const hasDirect =
+        Boolean(directUrl) &&
+        directUrl !== currentItem.trailerUrl &&
+        /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
+
+      if (!hasDirect && revealInlineEmbed(targetEp)) {
+        return;
+      }
+
       setLaunchingPlay(true);
       try {
-        if (currentItem.type === 'series' && currentItem.seasons?.length) {
-          const firstEp = currentItem.seasons
-            .flatMap(s => s.episodes ?? [])
-            .sort((a, b) => {
-              if ((a.seasonNumber ?? 0) !== (b.seasonNumber ?? 0))
-                return (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0);
-              return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
-            })[0];
-          await startPlaying(currentItem, firstEp);
+        if (currentItem.type === 'series' && targetEp) {
+          await startPlaying(currentItem, targetEp);
         } else {
           await startPlaying(currentItem);
         }
@@ -227,6 +392,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const handlePlayEpisode = async (episode: Episode) => {
     if (launchingPlay) return;
     if (canWatch) {
+      const directUrl = (episode.videoUrl || '').trim();
+      const hasDirect =
+        Boolean(directUrl) && /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
+
+      if (!hasDirect && revealInlineEmbed(episode)) {
+        return;
+      }
+
       setLaunchingPlay(true);
       try {
         await startPlaying(currentItem, episode);
@@ -252,7 +425,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [currentItem.genres]);
 
   return (
-    <div style={{ position: 'relative', width: '100%', minHeight: '100vh', backgroundColor: 'var(--bg-black, #07070A)' }}>
+    <div style={{ position: 'relative', width: '100%', minHeight: '100vh', overflowY: 'auto', backgroundColor: 'var(--bg-black, #07070A)' }}>
       {/* Floating Back Navigation Button on top left */}
       <div
         style={{
@@ -289,9 +462,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         </button>
       </div>
 
-      {/* TASK 2: CLEAN DETAILS MODAL HERO / TRAILER POSTER (NO TEXT OVERLAY) */}
-      {/* Top container renders ONLY the clean high-res backdrop image or video trailer cleanly */}
+      {/* TASK 2: CLEAN DETAILS HERO / INLINE PREFETCH PLAYER BOX */}
       <div
+        ref={heroBoxRef}
         className="details-hero-container"
         style={{
           position: 'relative',
@@ -301,34 +474,135 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           backgroundColor: '#0A0A10'
         }}
       >
-        <img
-          src={currentItem.backdropUrl || currentItem.posterUrl}
-          alt={currentItem.title}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: 'center 20%',
-            zIndex: 0
-          }}
-          onError={e => {
-            (e.currentTarget as HTMLImageElement).src =
-              'https://images.unsplash.com/photo-1485846234645-a62644f84728?auto=format&fit=crop&w=1400&q=80';
-          }}
-        />
+        {/* Permanent inline prefetch iframe sized strictly to the hero box (never position:fixed) */}
+        {(inlineEmbedUrl || prefetchUrl) && (
+          <iframe
+            key="vidsrc-inline-frame"
+            ref={(el) => {
+              inlineIframeRef.current = el;
+              if (!el) return;
+              if (!backupSwappedRef.current) {
+                el.setAttribute('credentialless', '');
+              } else {
+                el.removeAttribute('credentialless');
+              }
+            }}
+            src={inlineEmbedUrl || prefetchUrl}
+            title={currentItem.title}
+            sandbox={backupSwappedRef.current ? undefined : STRICT_IFRAME_SANDBOX}
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowFullScreen
+            referrerPolicy="origin"
+            loading="eager"
+            onLoad={() => {
+              iframeLoadedRef.current = true;
+              iframeErroredRef.current = false;
+              emitInlineTtff(backupSwappedRef.current ? 'vidlink-backup' : 'vidsrc');
+            }}
+            onError={() => {
+              iframeErroredRef.current = true;
+            }}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              border: 0,
+              zIndex: 1,
+              backgroundColor: '#000000',
+            }}
+          />
+        )}
 
-        {/* Clean bottom gradient vignette fading into body background black */}
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'linear-gradient(to top, #07070A 0%, rgba(7, 7, 10, 0.5) 35%, transparent 70%)',
-            zIndex: 1,
-            pointerEvents: 'none'
-          }}
-        />
+        {/* Poster overlay removed from DOM entirely once revealed */}
+        {!isInlineRevealed && (
+          <div
+            data-testid="poster-overlay"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 2,
+              pointerEvents: 'auto',
+            }}
+          >
+            <img
+              src={currentItem.backdropUrl || currentItem.posterUrl}
+              alt={currentItem.title}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                objectPosition: 'center 20%',
+              }}
+              onError={e => {
+                (e.currentTarget as HTMLImageElement).src =
+                  'https://images.unsplash.com/photo-1485846234645-a62644f84728?auto=format&fit=crop&w=1400&q=80';
+              }}
+            />
+
+            {/* Clean bottom gradient vignette fading into body background black */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'linear-gradient(to top, #07070A 0%, rgba(7, 7, 10, 0.5) 35%, transparent 70%)',
+                pointerEvents: 'none',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Revealed player top-right controls (single collapsed vidsrc pill + fullscreen) */}
+        {isInlineRevealed && (
+          <div
+            style={{
+              position: 'absolute',
+              top: '16px',
+              right: '20px',
+              zIndex: 5,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '5px 10px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(12, 12, 18, 0.78)',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                color: '#D1D5DB',
+                fontSize: '11px',
+                fontWeight: 700,
+              }}
+            >
+              <Server size={12} style={{ color: '#F5C518' }} />
+              <span>vidsrc</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void heroBoxRef.current?.requestFullscreen?.().catch(() => {});
+              }}
+              aria-label="Fullscreen"
+              style={{
+                padding: '6px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(12, 12, 18, 0.78)',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                color: '#FFFFFF',
+                cursor: 'pointer',
+              }}
+            >
+              <Maximize2 size={14} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* CONTENT BODY BELOW HERO: Title, Metadata, Language Slider, Actions, Synopsis, and 3-Tab Section */}

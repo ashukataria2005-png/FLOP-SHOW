@@ -18,7 +18,7 @@ import {
   isLegacyOrInvalidPlaybackUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
-import { buildVidsrcEmbedUrl } from '../../lib/sources/providers';
+import { buildProviderChain } from '../../lib/sources/providers';
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -1347,23 +1347,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
-      const url = buildVidsrcEmbedUrl(lookupId, mediaType, season, episodeNum);
+      const servers = buildProviderChain(lookupId, mediaType, season, episodeNum).map((item) => ({
+        id: item.id,
+        label: item.label,
+        provider: item.provider,
+        quality: item.quality,
+        kind: item.kind,
+        url: item.url,
+        ...(item.isFallback ? { isFallback: true } : {}),
+      }));
       return {
         mode: 'iframe',
         tmdbId: lookupId,
-        servers: [
-          {
-            id: `vidsrc-${mediaType}-${lookupId}`,
-            label: 'vidsrc',
-            provider: 'vidsrc',
-            quality: '1080p',
-            kind: 'iframe',
-            url,
-            sandboxProfile: 'strict',
-          },
-        ],
-        selectedId: `vidsrc-${mediaType}-${lookupId}`,
-        selectedUrl: url,
+        servers,
+        selectedId: servers[0]?.id || '',
+        selectedUrl: servers[0]?.url || '',
       };
     };
 

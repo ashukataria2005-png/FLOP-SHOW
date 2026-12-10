@@ -4,15 +4,17 @@ export type SourceStrategy = 'direct-only' | 'direct-then-iframe' | 'iframe-only
 
 export type SourceKind = 'hls' | 'mp4' | 'iframe';
 
-export type SandboxProfile = 'strict' | 'permissive';
-
 export type ProviderHealthState = 'healthy' | 'degraded' | 'offline' | 'unknown';
 
-export const STRICT_IFRAME_SANDBOX =
-  'allow-scripts allow-same-origin allow-presentation allow-forms';
+export type ProviderId = 'vidprime' | 'vidnest' | 'vixsrc' | 'vidfast' | 'vidlink';
 
-export const PERMISSIVE_IFRAME_SANDBOX =
-  'allow-scripts allow-same-origin allow-presentation allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation';
+export type VidnestCommand =
+  | 'play'
+  | 'pause'
+  | 'seek'
+  | 'setVolume'
+  | 'mute'
+  | 'enterFullscreen';
 
 export interface LastKnownGoodState {
   updatedAt: string;
@@ -41,7 +43,6 @@ export interface ProviderConfig {
   enabled: boolean;
   supportsDirect: boolean;
   supportsIframe: boolean;
-  sandboxProfile?: SandboxProfile;
 }
 
 export interface NormalizedSourceItem {
@@ -53,7 +54,6 @@ export interface NormalizedSourceItem {
   url: string;
   headers?: Record<string, string>;
   isFallback?: boolean;
-  sandboxProfile?: SandboxProfile;
 }
 
 export interface SourceEngineConfig {
@@ -70,62 +70,152 @@ export interface ProviderHealthEntry {
   message?: string;
 }
 
-export const DEFAULT_SOURCE_API_URL = 'https://flopshow-api.onrender.com';
-
-export const FASTEST_VIDSRC_BASE_URL = 'https://vidsrc.pm';
-
-export function buildVidsrcEmbedUrl(
-  tmdbId: string,
-  type: 'movie' | 'tv',
-  season = 1,
-  episode = 1
-): string {
-  const cleanId = encodeURIComponent(tmdbId.trim());
-  const s = Math.max(1, season);
-  const e = Math.max(1, episode);
-  return type === 'tv'
-    ? `${FASTEST_VIDSRC_BASE_URL}/embed/tv/${cleanId}/${s}/${e}`
-    : `${FASTEST_VIDSRC_BASE_URL}/embed/movie/${cleanId}`;
-}
-
-export function buildVidlinkBackupUrl(
-  tmdbId: string,
-  type: 'movie' | 'tv',
-  season = 1,
-  episode = 1
-): string {
-  const cleanId = encodeURIComponent(tmdbId.trim());
-  const s = Math.max(1, season);
-  const e = Math.max(1, episode);
-  return type === 'tv'
-    ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
-    : `https://vidlink.pro/movie/${cleanId}`;
-}
-
 export const SOURCE_API_ENDPOINTS = {
   movieStreams: '/api/streams/movie',
   tvStreams: '/api/streams/series',
   health: '/api/health',
 } as const;
 
+export const DEFAULT_SOURCE_API_URL = 'https://flopshow-api.onrender.com';
+
 export const DEFAULT_TEST_TMDB_ID = '27205';
+
+export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'vidsrc',
-    label: 'vidsrc',
-    baseUrl: FASTEST_VIDSRC_BASE_URL,
-    fallbackHosts: [FASTEST_VIDSRC_BASE_URL],
+    id: 'vidprime',
+    label: 'vidprime',
+    baseUrl: 'https://vidprime.top',
+    fallbackHosts: ['https://vidprime.top'],
     priority: 1,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
-    sandboxProfile: 'strict',
+  },
+  {
+    id: 'vidnest',
+    label: 'vidnest',
+    baseUrl: 'https://vidnest.pro',
+    fallbackHosts: ['https://vidnest.pro'],
+    priority: 2,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'vixsrc',
+    label: 'vixsrc',
+    baseUrl: 'https://vixsrc.to',
+    fallbackHosts: ['https://vixsrc.to'],
+    priority: 3,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'vidfast',
+    label: 'vidfast',
+    baseUrl: 'https://vidfast.in',
+    fallbackHosts: ['https://vidfast.in'],
+    priority: 4,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'vidlink',
+    label: 'vidlink',
+    baseUrl: 'https://vidlink.pro',
+    fallbackHosts: ['https://vidlink.pro'],
+    priority: 5,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
   },
 ];
 
-export function getProviderSandboxProfile(_providerId: string): SandboxProfile {
-  return 'strict';
+export function buildProviderEmbedUrl(
+  providerId: ProviderId | string,
+  tmdbId: string,
+  type: 'movie' | 'tv',
+  season = 1,
+  episode = 1,
+  options?: { themeHex?: string; startAt?: number }
+): string {
+  const cleanId = encodeURIComponent(tmdbId.trim());
+  const s = Math.max(1, season);
+  const e = Math.max(1, episode);
+  const theme = (options?.themeHex || DEFAULT_ACCENT_HEX).replace(/^#/, '');
+  const startAt =
+    typeof options?.startAt === 'number' && Number.isFinite(options.startAt) && options.startAt > 5
+      ? Math.floor(options.startAt)
+      : 0;
+
+  switch (providerId) {
+    case 'vidprime': {
+      const base =
+        type === 'tv'
+          ? `https://vidprime.top/tv/${cleanId}/${s}/${e}`
+          : `https://vidprime.top/movie/${cleanId}`;
+      const qs = new URLSearchParams({ autoplay: '1', theme });
+      if (type === 'tv') {
+        qs.set('episodes', '1');
+        qs.set('autonext', '1');
+      }
+      return `${base}?${qs.toString()}`;
+    }
+    case 'vidnest': {
+      const base =
+        type === 'tv'
+          ? `https://vidnest.pro/tv/${cleanId}/${s}/${e}`
+          : `https://vidnest.pro/movie/${cleanId}`;
+      const qs = new URLSearchParams({ autoplay: '1', theme });
+      if (type === 'tv') {
+        qs.set('episodes', '1');
+        qs.set('autonext', '1');
+      }
+      if (startAt > 0) {
+        qs.set('startAt', String(startAt));
+      }
+      return `${base}?${qs.toString()}`;
+    }
+    case 'vixsrc': {
+      const base =
+        type === 'tv'
+          ? `https://vixsrc.to/tv/${cleanId}/${s}/${e}`
+          : `https://vixsrc.to/movie/${cleanId}`;
+      return `${base}?autoplay=true`;
+    }
+    case 'vidfast':
+      return type === 'tv'
+        ? `https://vidfast.in/tv/${cleanId}/${s}/${e}`
+        : `https://vidfast.in/movie/${cleanId}`;
+    case 'vidlink':
+    default:
+      return type === 'tv'
+        ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
+        : `https://vidlink.pro/movie/${cleanId}`;
+  }
+}
+
+export function buildProviderChain(
+  tmdbId: string,
+  type: 'movie' | 'tv',
+  season = 1,
+  episode = 1,
+  options?: { themeHex?: string; startAt?: number }
+): NormalizedSourceItem[] {
+  const cleanId = encodeURIComponent(tmdbId.trim());
+  return DEFAULT_PROVIDERS.map((p, idx) => ({
+    id: `${p.id}-${type}-${cleanId}`,
+    label: p.label,
+    provider: p.id,
+    quality: '1080p',
+    kind: 'iframe' as const,
+    url: buildProviderEmbedUrl(p.id, tmdbId, type, season, episode, options),
+    isFallback: idx > 0,
+  }));
 }
 
 export function buildGuaranteedFallbackIframes(
@@ -134,23 +224,34 @@ export function buildGuaranteedFallbackIframes(
   season = 1,
   episode = 1
 ): NormalizedSourceItem[] {
-  const cleanId = encodeURIComponent(tmdbId.trim());
-  return [
-    {
-      id: `vidsrc-${type}-${cleanId}`,
-      label: 'vidsrc',
-      provider: 'vidsrc',
-      quality: '1080p',
-      kind: 'iframe',
-      url: buildVidsrcEmbedUrl(tmdbId, type, season, episode),
-      isFallback: false,
-      sandboxProfile: 'strict',
-    },
-  ];
+  return buildProviderChain(tmdbId, type, season, episode);
+}
+
+export interface VidnestFrameLike {
+  contentWindow?: {
+    postMessage(message: unknown, targetOrigin: string): void;
+  } | null;
+}
+
+export function sendVidnestCommand(
+  iframeEl: VidnestFrameLike | null,
+  command: VidnestCommand,
+  value?: number
+): void {
+  if (!iframeEl?.contentWindow) return;
+  const payload =
+    value !== undefined
+      ? { type: command, command, value }
+      : { type: command, command };
+  try {
+    iframeEl.contentWindow.postMessage(payload, 'https://vidnest.pro');
+  } catch {
+    // ignore cross-origin postMessage errors
+  }
 }
 
 export const DEFAULT_SOURCE_ENGINE_CONFIG: SourceEngineConfig = {
-  strategy: 'direct-then-iframe',
+  strategy: 'iframe-only',
   providers: DEFAULT_PROVIDERS.map((p) => ({ ...p })),
   testTmdbId: DEFAULT_TEST_TMDB_ID,
 };
@@ -189,39 +290,27 @@ export function mergeWithDefaultProviders(
 
   for (const raw of overrideProviders) {
     const id = typeof raw.id === 'string' ? raw.id.trim().toLowerCase() : '';
-    if (!id || seen.has(id)) continue;
+    if (!id || seen.has(id) || !byId.has(id)) continue;
     seen.add(id);
-    const base = byId.get(id);
-    if (base) {
-      ordered.push({
-        id: base.id,
-        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : base.label,
-        baseUrl: typeof raw.baseUrl === 'string' && /^https?:\/\//i.test(raw.baseUrl.trim())
+    const base = byId.get(id)!;
+    ordered.push({
+      id: base.id,
+      label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : base.label,
+      baseUrl:
+        typeof raw.baseUrl === 'string' && /^https?:\/\//i.test(raw.baseUrl.trim())
           ? raw.baseUrl.trim().replace(/\/+$/, '')
           : base.baseUrl,
-        fallbackHosts: Array.isArray(raw.fallbackHosts)
-          ? raw.fallbackHosts.filter((h): h is string => typeof h === 'string' && /^https?:\/\//i.test(h.trim()))
-          : base.fallbackHosts,
-        priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority)
+      fallbackHosts: Array.isArray(raw.fallbackHosts)
+        ? raw.fallbackHosts.filter((h): h is string => typeof h === 'string' && /^https?:\/\//i.test(h.trim()))
+        : base.fallbackHosts,
+      priority:
+        typeof raw.priority === 'number' && Number.isFinite(raw.priority)
           ? raw.priority
           : ordered.length + 1,
-        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
-        supportsDirect: typeof raw.supportsDirect === 'boolean' ? raw.supportsDirect : base.supportsDirect,
-        supportsIframe: typeof raw.supportsIframe === 'boolean' ? raw.supportsIframe : base.supportsIframe,
-      });
-    } else if (typeof raw.baseUrl === 'string' && /^https?:\/\//i.test(raw.baseUrl.trim())) {
-      ordered.push({
-        id,
-        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : id,
-        baseUrl: raw.baseUrl.trim().replace(/\/+$/, ''),
-        priority: typeof raw.priority === 'number' && Number.isFinite(raw.priority)
-          ? raw.priority
-          : ordered.length + 1,
-        enabled: raw.enabled !== false,
-        supportsDirect: raw.supportsDirect !== false,
-        supportsIframe: raw.supportsIframe !== false,
-      });
-    }
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+      supportsDirect: typeof raw.supportsDirect === 'boolean' ? raw.supportsDirect : base.supportsDirect,
+      supportsIframe: typeof raw.supportsIframe === 'boolean' ? raw.supportsIframe : base.supportsIframe,
+    });
   }
 
   for (const def of DEFAULT_PROVIDERS) {

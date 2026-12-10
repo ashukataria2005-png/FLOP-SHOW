@@ -4,9 +4,9 @@ import { useApp } from '../context/AppContext';
 import { EpisodeCard } from '../components/cards/EpisodeCard';
 import { api } from '../services/api';
 import {
-  STRICT_IFRAME_SANDBOX,
-  buildVidlinkBackupUrl,
-  buildVidsrcEmbedUrl,
+  DEFAULT_ACCENT_HEX,
+  buildProviderChain,
+  sendVidnestCommand,
 } from '../../lib/sources/providers';
 import { recordTtffMeasurement } from '../utils/ttff';
 import {
@@ -22,7 +22,9 @@ import {
   Loader2,
   Volume2,
   Maximize2,
-  Server
+  Server,
+  AlertCircle,
+  RotateCcw
 } from 'lucide-react';
 
 interface DetailsPageProps {
@@ -58,7 +60,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     plansEnabled,
     openWatchPassModal,
     isAuthenticated,
-    showToast
+    showToast,
+    theme
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
@@ -121,13 +124,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const inlineIframeRef = useRef<HTMLIFrameElement | null>(null);
   const iframeLoadedRef = useRef<boolean>(false);
   const iframeErroredRef = useRef<boolean>(false);
-  const backupSwappedRef = useRef<boolean>(false);
   const ttffRecordedRef = useRef<boolean>(false);
   const playStartPerfRef = useRef<number | null>(null);
 
   const [isInlineRevealed, setIsInlineRevealed] = useState<boolean>(false);
   const [inlineEpisode, setInlineEpisode] = useState<Episode | undefined>(undefined);
   const [inlineEmbedUrl, setInlineEmbedUrl] = useState<string>('');
+  const [providerIndex, setProviderIndex] = useState<number>(0);
+  const [allProvidersFailed, setAllProvidersFailed] = useState<boolean>(false);
 
   // Ensure html/body never retain overflow:hidden on detail pages
   useEffect(() => {
@@ -253,26 +257,36 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     return allEps[0];
   }, [currentItem.type, currentItem.seasons]);
 
-  const prefetchUrl = useMemo(() => {
-    if (!resolvedTmdbId) return '';
+  const accentHex = theme === 'netflix-red' ? 'E50914' : DEFAULT_ACCENT_HEX;
+
+  const activeProviderChain = useMemo(() => {
+    if (!resolvedTmdbId) return [];
     const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const ep = inlineEpisode || defaultSeriesEpisode;
-    return buildVidsrcEmbedUrl(
+    const saved = getProgress(currentItem.id, ep?.id);
+    const resumeSec =
+      saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
+    return buildProviderChain(
       resolvedTmdbId,
       mediaType,
       ep?.seasonNumber || 1,
-      ep?.episodeNumber || 1
+      ep?.episodeNumber || 1,
+      { themeHex: accentHex, startAt: resumeSec }
     );
-  }, [resolvedTmdbId, currentItem.type, inlineEpisode, defaultSeriesEpisode]);
+  }, [resolvedTmdbId, currentItem.type, currentItem.id, inlineEpisode, defaultSeriesEpisode, accentHex, getProgress]);
+
+  const activeProvider = activeProviderChain[providerIndex] || activeProviderChain[0];
+  const prefetchUrl = activeProviderChain[0]?.url || '';
 
   // Reset inline player state when navigating to a different title
   useEffect(() => {
     setIsInlineRevealed(false);
     setInlineEpisode(undefined);
     setInlineEmbedUrl('');
+    setProviderIndex(0);
+    setAllProvidersFailed(false);
     iframeLoadedRef.current = false;
     iframeErroredRef.current = false;
-    backupSwappedRef.current = false;
     ttffRecordedRef.current = false;
     playStartPerfRef.current = null;
   }, [item.id]);
@@ -292,64 +306,71 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     [resolvedTmdbId, currentItem.id, currentItem.title]
   );
 
-  // Silent 15s backup swap to vidlink.pro (no sandbox) if vidsrc fails to load after Watch Now
+  // Silent 15s auto-advance through the 5 providers (vidprime -> vidnest -> vixsrc -> vidfast -> vidlink)
   useEffect(() => {
-    if (!isInlineRevealed || iframeLoadedRef.current || backupSwappedRef.current || !resolvedTmdbId) {
+    if (!isInlineRevealed || allProvidersFailed || activeProviderChain.length === 0) {
+      return;
+    }
+    if (iframeLoadedRef.current && !iframeErroredRef.current) {
       return;
     }
     const timer = window.setTimeout(() => {
-      if (iframeLoadedRef.current || backupSwappedRef.current) return;
-      const el = inlineIframeRef.current;
-      if (!el) return;
-      backupSwappedRef.current = true;
-      const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
-      const ep = inlineEpisode || defaultSeriesEpisode;
-      const backupUrl = buildVidlinkBackupUrl(
-        resolvedTmdbId,
-        mediaType,
-        ep?.seasonNumber || 1,
-        ep?.episodeNumber || 1
-      );
-      el.removeAttribute('sandbox');
-      el.removeAttribute('credentialless');
-      el.src = backupUrl;
-      showToast('backup server', 'info');
+      if (iframeLoadedRef.current && !iframeErroredRef.current) return;
+      const nextIdx = providerIndex + 1;
+      if (nextIdx < activeProviderChain.length) {
+        const nextProvider = activeProviderChain[nextIdx];
+        iframeLoadedRef.current = false;
+        iframeErroredRef.current = false;
+        setProviderIndex(nextIdx);
+        setInlineEmbedUrl(nextProvider.url);
+        if (inlineIframeRef.current) {
+          inlineIframeRef.current.src = nextProvider.url;
+        }
+      } else {
+        setAllProvidersFailed(true);
+      }
     }, 15000);
     return () => window.clearTimeout(timer);
-  }, [isInlineRevealed, resolvedTmdbId, currentItem.type, inlineEpisode, defaultSeriesEpisode, showToast]);
+  }, [isInlineRevealed, providerIndex, allProvidersFailed, activeProviderChain]);
 
-  const revealInlineEmbed = (episode?: Episode) => {
+  const revealInlineEmbed = (episode?: Episode, resetIndex = false) => {
+    if (!resolvedTmdbId) return false;
     const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const targetEp = episode || defaultSeriesEpisode;
-    const targetUrl = resolvedTmdbId
-      ? buildVidsrcEmbedUrl(
-          resolvedTmdbId,
-          mediaType,
-          targetEp?.seasonNumber || 1,
-          targetEp?.episodeNumber || 1
-        )
-      : '';
-
-    if (!targetUrl) return false;
+    const saved = getProgress(currentItem.id, targetEp?.id);
+    const resumeSec =
+      saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
+    const chain = buildProviderChain(
+      resolvedTmdbId,
+      mediaType,
+      targetEp?.seasonNumber || 1,
+      targetEp?.episodeNumber || 1,
+      { themeHex: accentHex, startAt: resumeSec }
+    );
+    const idxToUse = resetIndex ? 0 : providerIndex;
+    const chosen = chain[idxToUse] || chain[0];
+    if (!chosen) return false;
 
     playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
     ttffRecordedRef.current = false;
-    backupSwappedRef.current = false;
+    setAllProvidersFailed(false);
+    if (resetIndex) setProviderIndex(0);
     setInlineEpisode(targetEp);
-    setInlineEmbedUrl(targetUrl);
+    setInlineEmbedUrl(chosen.url);
     setIsInlineRevealed(true);
 
     const el = inlineIframeRef.current;
     if (el) {
-      el.setAttribute('sandbox', STRICT_IFRAME_SANDBOX);
-      el.setAttribute('credentialless', '');
       const currentAttrSrc = el.getAttribute('src') || '';
-      if (!currentAttrSrc || iframeErroredRef.current || currentAttrSrc !== targetUrl) {
+      if (!currentAttrSrc || iframeErroredRef.current || currentAttrSrc !== chosen.url) {
         iframeLoadedRef.current = false;
         iframeErroredRef.current = false;
-        el.src = targetUrl;
+        el.src = chosen.url;
       } else if (iframeLoadedRef.current) {
-        emitInlineTtff('vidsrc-prefetched');
+        emitInlineTtff(`${chosen.provider}-prefetched`);
+        if (chosen.provider === 'vidnest') {
+          sendVidnestCommand(el, 'play');
+        }
       }
     }
 
@@ -474,22 +495,13 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           backgroundColor: '#0A0A10'
         }}
       >
-        {/* Permanent inline prefetch iframe sized strictly to the hero box (never position:fixed) */}
+        {/* Permanent inline prefetch iframe sized strictly to the hero box (no sandbox, no credentialless) */}
         {(inlineEmbedUrl || prefetchUrl) && (
           <iframe
-            key="vidsrc-inline-frame"
-            ref={(el) => {
-              inlineIframeRef.current = el;
-              if (!el) return;
-              if (!backupSwappedRef.current) {
-                el.setAttribute('credentialless', '');
-              } else {
-                el.removeAttribute('credentialless');
-              }
-            }}
+            key="vidprime-inline-frame"
+            ref={inlineIframeRef}
             src={inlineEmbedUrl || prefetchUrl}
             title={currentItem.title}
-            sandbox={backupSwappedRef.current ? undefined : STRICT_IFRAME_SANDBOX}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
             referrerPolicy="origin"
@@ -497,7 +509,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             onLoad={() => {
               iframeLoadedRef.current = true;
               iframeErroredRef.current = false;
-              emitInlineTtff(backupSwappedRef.current ? 'vidlink-backup' : 'vidsrc');
+              const pName = activeProvider?.provider || 'vidprime';
+              emitInlineTtff(pName);
+              if (pName === 'vidnest') {
+                sendVidnestCommand(inlineIframeRef.current, 'play');
+              }
             }}
             onError={() => {
               iframeErroredRef.current = true;
@@ -512,6 +528,53 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               backgroundColor: '#000000',
             }}
           />
+        )}
+
+        {/* Retry panel if all 5 providers fail */}
+        {isInlineRevealed && allProvidersFailed && (
+          <div
+            data-testid="retry-panel"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 6,
+              backgroundColor: 'rgba(10, 10, 16, 0.94)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <AlertCircle size={36} color="#EF4444" />
+            <div style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>
+              All 5 playback servers timed out
+            </div>
+            <div style={{ fontSize: '12px', color: '#9CA3AF', fontFamily: 'monospace' }}>
+              TMDB ID: {resolvedTmdbId || currentItem.id}
+            </div>
+            <button
+              type="button"
+              onClick={() => revealInlineEmbed(inlineEpisode, true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '10px 20px',
+                borderRadius: '8px',
+                backgroundColor: 'var(--brand-gold, #F5A623)',
+                color: '#07070A',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer',
+              }}
+            >
+              <RotateCcw size={14} />
+              <span>Retry Playback</span>
+            </button>
+          </div>
         )}
 
         {/* Poster overlay removed from DOM entirely once revealed */}
@@ -582,7 +645,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               }}
             >
               <Server size={12} style={{ color: '#F5C518' }} />
-              <span>vidsrc</span>
+              <span>{activeProvider?.label || 'vidprime'}</span>
             </span>
             <button
               type="button"

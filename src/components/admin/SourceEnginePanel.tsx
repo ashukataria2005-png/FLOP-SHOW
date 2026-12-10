@@ -18,14 +18,11 @@ import {
   DEFAULT_SOURCE_ENGINE_CONFIG,
   DEFAULT_TEST_TMDB_ID,
   NormalizedSourceItem,
-  PERMISSIVE_IFRAME_SANDBOX,
   ProviderConfig,
   ProviderHealthEntry,
   ProviderHealthState,
-  STRICT_IFRAME_SANDBOX,
   SourceEngineConfig,
   SourceStrategy,
-  getProviderSandboxProfile,
 } from '../../../lib/sources/providers';
 import { api } from '../../services/api';
 import { isHlsStreamUrl } from '../../utils/mediaUrl';
@@ -962,32 +959,15 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
                   }}
                 >
                   {testModal.selectedSource.kind === 'iframe' ? (
-                    (() => {
-                      const profile =
-                        testModal.selectedSource.sandboxProfile ||
-                        getProviderSandboxProfile(testModal.selectedSource.provider);
-                      const isStrict = profile === 'strict';
-                      return (
-                        <iframe
-                          ref={(el) => {
-                            if (!el) return;
-                            if (isStrict) {
-                              el.setAttribute('credentialless', '');
-                            } else {
-                              el.removeAttribute('credentialless');
-                            }
-                          }}
-                          src={testModal.selectedSource.url}
-                          title={`${testModal.provider.label} Test`}
-                          sandbox={isStrict ? STRICT_IFRAME_SANDBOX : PERMISSIVE_IFRAME_SANDBOX}
-                          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                          allowFullScreen
-                          referrerPolicy="origin"
-                          loading="lazy"
-                          style={{ width: '100%', height: '100%', border: 'none' }}
-                        />
-                      );
-                    })()
+                    <iframe
+                      src={testModal.selectedSource.url}
+                      title={`${testModal.provider.label} Test`}
+                      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                      allowFullScreen
+                      referrerPolicy="origin"
+                      loading="eager"
+                      style={{ width: '100%', height: '100%', border: 'none' }}
+                    />
                   ) : (
                     <video
                       ref={modalVideoRef}

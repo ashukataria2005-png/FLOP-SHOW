@@ -12,8 +12,8 @@ import {
   SourceKind,
   SourceStrategy,
   buildGuaranteedFallbackIframes,
+  buildProviderEmbedUrl,
   findConfiguredProvider,
-  getProviderSandboxProfile,
   mergeWithDefaultProviders,
   normalizeProviderKey,
 } from '../../../lib/sources/providers.js';
@@ -490,7 +490,6 @@ function normalizeUpstreamSources(
       url,
       ...(headers ? { headers } : {}),
       isFallback: false,
-      sandboxProfile: kind === 'iframe' ? (matchedProvider?.sandboxProfile || getProviderSandboxProfile(providerId)) : 'strict',
       priority: matchedProvider?.priority ?? 999,
       qScore: parseQualityScore(quality),
     });
@@ -509,26 +508,13 @@ function normalizeUpstreamSources(
 
 function buildDirectProviderEmbedUrl(
   providerId: string,
-  host: string,
+  _host: string,
   tmdbId: string,
   type: 'movie' | 'tv',
   season: number,
   episode: number
 ): string | null {
-  const base = host.replace(/\/+$/, '');
-  const id = encodeURIComponent(tmdbId);
-  switch (providerId) {
-    case 'vidlink':
-      return type === 'tv' ? `${base}/tv/${id}/${season}/${episode}` : `${base}/movie/${id}`;
-    case 'vidfast':
-      return type === 'tv' ? `${base}/tv/${id}/${season}/${episode}` : `${base}/movie/${id}`;
-    case 'vidsrc':
-      return type === 'tv' ? `${base}/embed/tv/${id}/${season}/${episode}` : `${base}/embed/movie/${id}`;
-    case '2embed':
-      return type === 'tv' ? `${base}/embedtv/${id}&s=${season}&e=${episode}` : `${base}/embed/${id}`;
-    default:
-      return null;
-  }
+  return buildProviderEmbedUrl(providerId, tmdbId, type, season, episode);
 }
 
 async function probeDirectProvidersWithBudget(
@@ -598,7 +584,6 @@ async function probeDirectProvidersWithBudget(
               kind: 'iframe',
               url: candidateUrl,
               isFallback: false,
-              sandboxProfile: provider.sandboxProfile || getProviderSandboxProfile(provider.id),
             };
           }
         } catch {
@@ -624,18 +609,15 @@ function appendGuaranteedFallbacks(
   const fallbacks = buildGuaranteedFallbackIframes(tmdbId, type, season, episode);
   const existingUrls = new Set(primarySources.map((s) => s.url.trim()));
 
-  // Strict FIX 4 order:
-  // 0: direct hls (strict)
-  // 1: direct mp4 (strict)
-  // 2: vidsrc.pm (strict)
-  // 3: vixsrc / other non-vidlink iframes (permissive)
-  // 4: vidlink (permissive, always last)
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'vidsrc' || s.sandboxProfile === 'strict') return 2;
-    if (s.provider === 'vidlink') return 4;
-    return 3;
+    if (s.provider === 'vidprime') return 2;
+    if (s.provider === 'vidnest') return 3;
+    if (s.provider === 'vixsrc') return 4;
+    if (s.provider === 'vidfast') return 5;
+    if (s.provider === 'vidlink') return 6;
+    return 7;
   };
 
   const merged = [

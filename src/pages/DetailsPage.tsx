@@ -578,6 +578,48 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           />
         )}
 
+        {/* Quick manual server switcher pill when player is revealed */}
+        {isInlineRevealed && !allProvidersFailed && activeProviderChain.length > 1 && (
+          <button
+            type="button"
+            data-testid="switch-server-btn"
+            onClick={() => {
+              const nextIdx = (providerIndex + 1) % activeProviderChain.length;
+              const nextProvider = activeProviderChain[nextIdx];
+              if (!nextProvider) return;
+              setProviderIndex(nextIdx);
+              setInlineEmbedUrl(nextProvider.url);
+              iframeLoadedRef.current = false;
+              iframeErroredRef.current = false;
+              if (inlineIframeRef.current) {
+                inlineIframeRef.current.src = nextProvider.url;
+              }
+              showToast(`Switched server to ${nextProvider.label}`, 'info');
+            }}
+            style={{
+              position: 'absolute',
+              top: 12,
+              right: 12,
+              zIndex: 5,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 12px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(10, 10, 15, 0.78)',
+              border: '1px solid rgba(255, 255, 255, 0.18)',
+              color: '#FFFFFF',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            <Server size={13} />
+            <span>{activeProvider?.label || 'server'} • Switch</span>
+          </button>
+        )}
+
         {/* Retry panel if all 5 providers fail */}
         {isInlineRevealed && allProvidersFailed && (
           <div

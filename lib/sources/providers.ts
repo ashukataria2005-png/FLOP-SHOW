@@ -84,11 +84,21 @@ export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
+    id: 'vidlink',
+    label: 'vidlink',
+    baseUrl: 'https://vidlink.pro',
+    fallbackHosts: ['https://vidlink.pro'],
+    priority: 1,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
     id: 'vidprime',
     label: 'vidprime',
     baseUrl: 'https://vidprime.top',
     fallbackHosts: ['https://vidprime.top'],
-    priority: 1,
+    priority: 2,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
@@ -98,7 +108,7 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     label: 'vidnest',
     baseUrl: 'https://vidnest.pro',
     fallbackHosts: ['https://vidnest.pro'],
-    priority: 2,
+    priority: 3,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
@@ -108,7 +118,7 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     label: 'vixsrc',
     baseUrl: 'https://vixsrc.to',
     fallbackHosts: ['https://vixsrc.to'],
-    priority: 3,
+    priority: 4,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
@@ -118,16 +128,6 @@ export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
     label: 'vidfast',
     baseUrl: 'https://vidfast.in',
     fallbackHosts: ['https://vidfast.in'],
-    priority: 4,
-    enabled: true,
-    supportsDirect: false,
-    supportsIframe: true,
-  },
-  {
-    id: 'vidlink',
-    label: 'vidlink',
-    baseUrl: 'https://vidlink.pro',
-    fallbackHosts: ['https://vidlink.pro'],
     priority: 5,
     enabled: true,
     supportsDirect: false,
@@ -208,12 +208,15 @@ export function buildProviderEmbedUrl(
           : `https://vidfast.in/movie/${cleanId}`;
       break;
     case 'vidlink':
-    default:
-      builtUrl =
+    default: {
+      const base =
         type === 'tv'
           ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
           : `https://vidlink.pro/movie/${cleanId}`;
+      const qs = new URLSearchParams({ primaryColor: theme, autoplay: 'true' });
+      builtUrl = `${base}?${qs.toString()}`;
       break;
+    }
   }
 
   if (

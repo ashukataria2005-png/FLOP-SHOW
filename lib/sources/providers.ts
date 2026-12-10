@@ -84,10 +84,10 @@ export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'vidsrc',
-    label: 'vidsrc',
-    baseUrl: 'https://vidsrc.mov',
-    fallbackHosts: ['https://vidsrc.mov'],
+    id: 'vidlink',
+    label: 'vidlink',
+    baseUrl: 'https://vidlink.pro',
+    fallbackHosts: ['https://vidlink.pro'],
     priority: 1,
     enabled: true,
     supportsDirect: false,

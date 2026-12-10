@@ -38,8 +38,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     isOwned,
     openPlanSelector,
     startPlaying,
-    prefetchTitlePlayer,
-    clearPrefetchedPlayer,
     playTrailer,
     inMyList,
     toggleMyList,
@@ -76,31 +74,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     item.type === 'series' ? 'episodes' : 'more-like-this'
   );
 
-    // Sync tab when switching items
+  // Sync tab when switching items
   useEffect(() => {
     setActiveTab(item.type === 'series' ? 'episodes' : 'more-like-this');
   }, [item.id, item.type]);
-
-  // Prefetch vidsrc iframe hidden behind poster on title page mount
-  useEffect(() => {
-    const firstEp =
-      details.type === 'series' && details.seasons?.length
-        ? details.seasons
-            .flatMap(s => s.episodes ?? [])
-            .sort((a, b) => {
-              if ((a.seasonNumber ?? 0) !== (b.seasonNumber ?? 0))
-                return (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0);
-              return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
-            })[0]
-        : undefined;
-    prefetchTitlePlayer(details, firstEp);
-  }, [details, prefetchTitlePlayer]);
-
-  useEffect(() => {
-    return () => {
-      clearPrefetchedPlayer();
-    };
-  }, []);
 
   const handleDownload = async () => {
     if (!isAuthenticated) {

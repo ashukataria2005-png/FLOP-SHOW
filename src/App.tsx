@@ -301,7 +301,6 @@ const AppContent: React.FC = () => {
     sessionLoading,
     toasts,
     activeMediaSource,
-    prefetchedMediaSource,
     activePlayerContent,
     activeEpisode,
     startPlaying,
@@ -738,12 +737,11 @@ const AppContent: React.FC = () => {
       <WatchPassModal />
       <AuthModal />
 
-      {/* Real Media Player (prefetched hidden behind poster on title page, revealed on play) */}
-      {(activeMediaSource || prefetchedMediaSource) && (
+      {/* Real Media Player (HTML5, local uploads, direct URLs, YouTube trailers) */}
+      {activeMediaSource && (
         <PlayerErrorBoundary onReset={closePlayer}>
           <MediaPlayer
-            source={activeMediaSource || prefetchedMediaSource}
-            isPrefetchHidden={!activeMediaSource && Boolean(prefetchedMediaSource)}
+            source={activeMediaSource}
             onClose={closePlayer}
             onNextEpisode={playNextEpisode}
             onPrevEpisode={playPrevEpisode}

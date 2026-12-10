@@ -1,7 +1,12 @@
 {
-  "updatedAt": "2026-12-08T09:00:00.000Z",
-  "playableDirectProviders": [],
+  "updatedAt": "2026-12-08T08:32:13.647Z",
+  "playableDirectProviders": [
+    "4khdhub"
+  ],
   "verifiedIframes": [
-    "vidsrc"
+    "vidsrc",
+    "vixsrc",
+    "2embed",
+    "vidlink"
   ]
 }

@@ -1,22 +1,22 @@
 # FLOPSHOW Backend Map (`backend/src/`)
 
 ## Server & Middleware
-- `backend/src/index.ts` — Runs `runMigrationsAsync()`, `seedDatabase()`, starts Express server, invokes `telegramService.initDefaultTelegramSettings()` and `metadataCron.start()`
-- `backend/src/server.ts` — Configures CORS (`https://mystakeindia.com`, `https://www.mystakeindia.com`, `https://flop-show.onrender.com`, `*.mystakeindia.com`, `*.onrender.com`, `*.netlify.app`, `localhost` with `optionsSuccessStatus: 204` preflight & `credentials: true`), `compression()`, static `/uploads` range streaming, public `/api/settings` & `/api/spotlights` aliases, unauthenticated `/api/telegram/webhook`, silent `POST /api/logs/client-error`, and mounts all `/api/*` routers
+- `backend/src/index.ts` — Runs `runMigrationsAsync()`, `seedDatabase()`, starts Express server, invokes `telegramService.initDefaultTelegramSettings()`, `metadataCron.start()`, and **`startMetadataEnricherWorker()`** (24/7 1-minute TMDB enricher)
+- `backend/src/server.ts` — Configures CORS (`https://mystakeindia.com`, `https://www.mystakeindia.com`, `https://flop-show.onrender.com`, `*.mystakeindia.com`, `*.onrender.com`, `*.netlify.app`, `localhost` with `optionsSuccessStatus: 204` preflight & `credentials: true`), `compression()`, static `/uploads` range streaming, public `/api/settings`, `/api/spotlights`, & live **`GET /api/app/download-apk`** release redirect/asset endpoint, unauthenticated `/api/telegram/webhook`, silent `POST /api/logs/client-error`, and mounts all `/api/*` routers
 - `backend/src/middlewares/authMiddleware.ts` — `requireAuth`, `optionalAuth`
 - `backend/src/middlewares/adminMiddleware.ts` — `requireAdmin`, `requireSuperAdmin`, `requirePermission`, `requireAnyPermission`
 
 ## Route Modules (`backend/src/routes/`)
 - `authRoutes.ts` (`/api/auth`, `/api/admin/login`) — Login, register, `/me`, token refresh
-- `contentRoutes.ts` (`/api/content`, `/api/settings`, `/api/spotlights`) — Public catalog, genres, spotlights, theme, ads config, public settings (`plansEnabled`) with `Cache-Control` headers
+- `contentRoutes.ts` (`/api/content`, `/api/settings`, `/api/spotlights`) — Public catalog, genres, spotlights, `GET /home-curation`, theme, ads config, public settings (`plansEnabled`, `apkDownloadUrl`) with `Cache-Control` headers
 - `mediaRoutes.ts` (`/api/media`) — Playable media resolution & entitlement gating (respects `plans_enabled === 'false'`)
 - `streamRoutes.ts` (`/api/stream`, `/api/proxy`) — Live stream extractor (`/movie/:tmdbId`, `/tv/:tmdbId/:s/:e` with optional `title`/`year` hints), public `/api/stream/config` (Admin-configured domains + relay proxy + fallback templates), `/api/proxy/hls` (`GET`/`HEAD` byte-range MP4 & M3U8 proxy with custom UA/Referer/Cookie + `.srt` → `.vtt` conversion)
-- `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress`, Watch History
+- `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress` (Continue Watching `LIMIT 10`), Watch History
 - `paymentRoutes.ts` (`/api/payments`, `/api/telegram/webhook`) — UPI config, payment request submission, `telegramWebhookHandler` (`approve_pay:` / `reject_pay:` + `/start`)
 - `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission
 - `watchPassRoutes.ts` (`/api/watch-passes`) — Time-based Watch Pass plans, status, request submission
 - `monetizationRoutes.ts` (`/api/monetization`) — Public & admin monetization config
-- `adminRoutes.ts` (`/api/admin`) — Settings, catalog CRUD (limit up to `5000`), `GET /tmdb-directory`, `POST /expand-catalog`, `POST /sync-tmdb-metadata`, ads library, spotlights, `/api/admin/telegram/*` (`GET/POST/DELETE /config`, `POST /test`)
+- `adminRoutes.ts` (`/api/admin`) — Settings, paginated split catalog `GET /content` (`page`, `limit`, `totalCount`, `type`, `search`), `GET /tmdb-directory`, `POST /import-catalog`, `GET/PUT /home-curation`, `POST /home-curation/shuffle`, `GET /enrichment-status`, `POST /enrichment-reset`, `POST /sync-tmdb-metadata`, ads library, spotlights, `/api/admin/telegram/*` (`GET/POST/DELETE /config`, `POST /test`)
 - `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
 
 ## Services (`backend/src/services/`)
@@ -25,6 +25,8 @@
 - `streamExtractorService.ts` — Ad-free live stream resolver running `vidlinkApiService.ts` + `movieBoxService.ts` in parallel, strictly prioritizing H.264/HLS streams over HEVC and returning direct CDN URLs cleanly
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
-- `catalogSyncService.ts` — TMDB-driven `expandCatalogTo2000`, `expandLatestIndianCatalog` (2022–2026 Indian Web Series & Bollywood/Regional movies), `syncAllTmdbMetadata`, and `getTmdbDirectory`
+- `metadataEnricherWorker.ts` — Autonomous 24/7 1-minute scheduler enriching 1 unchecked title per minute via TMDB (`append_to_response=credits,videos,release_dates/content_ratings`), syncing seasons/episodes, storing rich `extra_json` and tracking status in `metadata_enrichment_checklist`
+- `homeCurationService.ts` — Persists curated Home row order, pinned IDs, and shuffle seeds in `app_settings` (`home_curation_config`)
+- `catalogSyncService.ts` — TMDB-driven `expandCatalogTo2000`, `importCustomCatalog` (configurable type/count/years/region), `expandLatestIndianCatalog` (2022–2026 Indian Web Series & Bollywood/Regional movies), `syncAllTmdbMetadata`, and `getTmdbDirectory`
 - `errorLogService.ts` — Private developer-only internal error logger writing server & player/client failures to `backend/logs/error_log.log` and root `error_log` (never exposed publicly)
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

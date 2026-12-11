@@ -357,7 +357,9 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     trendingPosition: item.trending_position !== null && item.trending_position !== undefined ? Number(item.trending_position) : (item.trendingPosition !== undefined ? Number(item.trendingPosition) : undefined),
     displayPriority: item.display_priority !== null && item.display_priority !== undefined ? Number(item.display_priority) : (item.displayPriority !== undefined ? Number(item.displayPriority) : undefined),
     seasons: seasons.length > 0 ? seasons : undefined,
-    status: (item.status || 'PUBLISHED') as 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED'
+    status: (item.status || 'PUBLISHED') as 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED',
+    ageRating: item.age_rating || item.ageRating || undefined,
+    extendedDetails: item.extendedDetails || null,
   };
 }
 
@@ -582,17 +584,37 @@ export const api = {
       allow_guest_browsing?: boolean;
       apkDownloadUrl?: string;
     }> {
+      const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
         const data = await request<any>('/settings');
+        const rawUrl = typeof data?.apkDownloadUrl === 'string' ? data.apkDownloadUrl.trim() : '';
         return {
           plansEnabled: data?.plansEnabled !== false && data?.plans_enabled !== false,
           app_theme: data?.app_theme,
           maintenance_mode: Boolean(data?.maintenance_mode),
           allow_guest_browsing: data?.allow_guest_browsing !== false,
-          apkDownloadUrl: typeof data?.apkDownloadUrl === 'string' && data.apkDownloadUrl.trim() ? data.apkDownloadUrl.trim() : '/app-release.apk',
+          apkDownloadUrl: rawUrl && rawUrl !== '/app-release.apk' ? rawUrl : fallbackApkUrl,
         };
       } catch {
-        return { plansEnabled: true, apkDownloadUrl: '/app-release.apk' };
+        return { plansEnabled: true, apkDownloadUrl: fallbackApkUrl };
+      }
+    },
+
+    async getHomeCuration(): Promise<{
+      rows: Record<string, {
+        key: string;
+        label: string;
+        pinnedIds: string[];
+        shuffleSeed: number;
+        updatedAt: string;
+      }>;
+      updatedAt: string;
+    } | null> {
+      try {
+        const data = await request<{ curation: any }>('/content/home-curation');
+        return data?.curation || null;
+      } catch {
+        return null;
       }
     },
 
@@ -1077,6 +1099,126 @@ export const api = {
       const query = params.toString() ? `?${params.toString()}` : '';
       const res = await request<{ count: number; items: any[] }>(`/admin/content${query}`);
       return res.items.map(adaptDbContentToFrontend);
+    },
+
+    async listContentPage(filters: {
+      status?: string;
+      type?: 'MOVIE' | 'SERIES';
+      genre?: string;
+      featured?: boolean;
+      trending?: boolean;
+      search?: string;
+      sortBy?: string;
+      page?: number;
+      limit?: number;
+    } = {}) {
+      const params = new URLSearchParams();
+      if (filters.status && filters.status !== 'ALL') params.set('status', filters.status);
+      if (filters.type) params.set('type', filters.type);
+      if (filters.genre && filters.genre !== 'ALL') params.set('genre', filters.genre);
+      if (filters.featured !== undefined) params.set('featured', String(filters.featured));
+      if (filters.trending) params.set('trending', 'true');
+      if (filters.search) params.set('search', filters.search);
+      if (filters.sortBy) params.set('sortBy', filters.sortBy);
+      params.set('page', String(filters.page || 1));
+      params.set('limit', String(filters.limit || 30));
+
+      const res = await request<{
+        count: number;
+        totalCount: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+        items: any[];
+      }>(`/admin/content?${params.toString()}`);
+
+      return {
+        items: res.items.map(adaptDbContentToFrontend),
+        totalCount: Number(res.totalCount ?? res.count ?? res.items.length),
+        page: Number(res.page || 1),
+        limit: Number(res.limit || 30),
+        totalPages: Number(res.totalPages || 1),
+      };
+    },
+
+    async importCatalog(options: {
+      type: 'MOVIE' | 'SERIES' | 'BOTH';
+      count: number;
+      yearFrom: number;
+      yearTo: number;
+      region: 'INDIAN' | 'HOLLYWOOD' | 'ALL';
+    }) {
+      return request<{
+        success: boolean;
+        addedCount: number;
+        moviesAdded: number;
+        seriesAdded: number;
+        skippedCount: number;
+        beforeCount: number;
+        afterCount: number;
+      }>('/admin/import-catalog', {
+        method: 'POST',
+        body: JSON.stringify(options),
+      });
+    },
+
+    async getHomeCuration() {
+      return request<{
+        rowsMeta: Array<{ key: string; label: string; description: string }>;
+        curation: {
+          rows: Record<string, {
+            key: string;
+            label: string;
+            pinnedIds: string[];
+            shuffleSeed: number;
+            updatedAt: string;
+          }>;
+          updatedAt: string;
+        };
+      }>('/admin/home-curation');
+    },
+
+    async saveHomeCuration(curation: any) {
+      return request<{ success: boolean; curation: any }>('/admin/home-curation', {
+        method: 'PUT',
+        body: JSON.stringify({ curation }),
+      });
+    },
+
+    async shuffleHomeRow(rowKey: string, candidateIds?: string[]) {
+      return request<{ success: boolean; curation: any }>('/admin/home-curation/shuffle', {
+        method: 'POST',
+        body: JSON.stringify({ rowKey, candidateIds }),
+      });
+    },
+
+    async getEnrichmentStatus() {
+      return request<{
+        success: boolean;
+        status: {
+          totalTitles: number;
+          checkedCount: number;
+          enrichedCount: number;
+          failedCount: number;
+          remainingCount: number;
+          running: boolean;
+          lastCheckedAt: string | null;
+          lastTitle: string | null;
+          lastStatus: string | null;
+        };
+      }>('/admin/enrichment-status');
+    },
+
+    async resetEnrichmentChecklist() {
+      return request<{ success: boolean; message: string; status: any }>('/admin/enrichment-reset', {
+        method: 'POST',
+      });
+    },
+
+    async runEnrichmentTick() {
+      return request<{ success: boolean; result: any; status: any }>('/admin/enrichment-tick', {
+        method: 'POST',
+      });
     },
 
     async getTmdbDirectory(params?: { search?: string; type?: 'MOVIE' | 'SERIES'; filter?: 'ALL' | 'MISSING_TMDB' }) {

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { contentService } from '../services/contentService.js';
 import { adminService } from '../services/adminService.js';
+import { homeCurationService } from '../services/homeCurationService.js';
 
 export const contentRouter = Router();
 
@@ -163,11 +164,27 @@ contentRouter.get('/theme', async (_req, res, next) => {
   }
 });
 
+// GET /api/content/home-curation (Public Admin-Curated Home Rows & Shuffle Overrides)
+contentRouter.get('/home-curation', async (_req, res, next) => {
+  try {
+    const curation = await homeCurationService.getConfig();
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({ curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/content/settings (Public App Settings including Plans & Monetization master toggle)
 contentRouter.get('/settings', async (_req, res, next) => {
   try {
     const settings = await adminService.getSettings();
     const plansEnabled = settings.plans_enabled !== 'false';
+    const rawApkUrl = (settings.apk_download_url || '').trim();
+    const resolvedApkUrl =
+      rawApkUrl && rawApkUrl !== '/app-release.apk' && /^https?:\/\//i.test(rawApkUrl)
+        ? rawApkUrl
+        : 'https://flop-show-1.onrender.com/api/app/download-apk';
     res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     res.json({
       plansEnabled,
@@ -175,7 +192,7 @@ contentRouter.get('/settings', async (_req, res, next) => {
       app_theme: settings.app_theme || 'flopshow-gold',
       maintenance_mode: settings.maintenance_mode === 'true',
       allow_guest_browsing: settings.allow_guest_browsing !== 'false',
-      apkDownloadUrl: settings.apk_download_url || '/app-release.apk',
+      apkDownloadUrl: resolvedApkUrl,
     });
   } catch (err) {
     next(err);

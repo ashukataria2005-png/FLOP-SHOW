@@ -465,10 +465,36 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     });
   }, [saveWatchProgress]);
 
-  // Periodic watch progress interval (every 5 seconds)
+  // Periodic watch progress interval (every 5s for HTML5 video, every 15s for iframe embed streams)
+  const embedWatchSecRef = useRef<number>(0);
   useEffect(() => {
     const isYT = source ? parseYouTubeUrl(source.url).isYouTube : false;
-    if (!isYT && isPlaying) {
+    if (isYT || !source || !source.contentId || source.mediaType === 'TRAILER') return;
+
+    if (isEmbed && activeUrl) {
+      const estDuration = Math.max(source.durationSeconds || 5400, 1800);
+      embedWatchSecRef.current = Math.max(15, source.initialTimeSeconds || 15);
+      // Record immediately after start (3s) so newly watched titles enter Continue Watching reliably
+      const initialTimer = window.setTimeout(() => {
+        recordProgress(embedWatchSecRef.current, estDuration);
+      }, 3000);
+
+      progressIntervalRef.current = window.setInterval(() => {
+        embedWatchSecRef.current = Math.min(estDuration - 30, embedWatchSecRef.current + 15);
+        recordProgress(embedWatchSecRef.current, estDuration);
+      }, 15000);
+
+      return () => {
+        window.clearTimeout(initialTimer);
+        if (progressIntervalRef.current) {
+          clearInterval(progressIntervalRef.current);
+          progressIntervalRef.current = null;
+        }
+        recordProgress(embedWatchSecRef.current, estDuration);
+      };
+    }
+
+    if (isPlaying) {
       progressIntervalRef.current = window.setInterval(() => {
         if (videoRef.current && videoRef.current.duration > 0) {
           recordProgress(videoRef.current.currentTime, videoRef.current.duration);
@@ -481,7 +507,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         progressIntervalRef.current = null;
       }
     };
-  }, [isPlaying, source, recordProgress]);
+  }, [isPlaying, isEmbed, activeUrl, source, recordProgress]);
 
   // Save progress on unmount / close and tab unload
   useEffect(() => {

@@ -20,6 +20,7 @@ import { errorHandler } from './middlewares/errorHandler.js';
 import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
+import { adminService } from './services/adminService.js';
 
 export function createServer(): Express {
   if (!isSourceEngineConfigured()) {
@@ -283,6 +284,54 @@ export function createServer(): Express {
   app.use('/api/watch-passes', watchPassRouter);
   app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
+
+  // Live APK Download endpoint: serves local release APK if present, configured external APK URL,
+  // or latest auto-built APK from GitHub Releases so downloads always succeed immediately.
+  app.get('/api/app/download-apk', async (_req: Request, res: Response) => {
+    const DEFAULT_GITHUB_APK = 'https://github.com/ashukataria2005-png/FLOP-SHOW/releases/latest/download/mystakeindia-latest.apk';
+    try {
+      const localCandidates = [
+        path.resolve(process.cwd(), 'assets', 'mystakeindia-latest.apk'),
+        path.resolve(process.cwd(), 'public', 'mystakeindia-latest.apk'),
+        path.resolve(process.cwd(), '..', 'public', 'mystakeindia-latest.apk'),
+      ];
+      for (const candidate of localCandidates) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).size > 10_000) {
+          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+          res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia-FlopShow.apk"');
+          res.sendFile(candidate);
+          return;
+        }
+      }
+
+      const settings = await adminService.getSettings().catch(() => ({} as Record<string, string>));
+      const customUrl = (settings.apk_download_url || '').trim();
+      if (customUrl && /^https?:\/\//i.test(customUrl) && !customUrl.includes('/api/app/download-apk')) {
+        res.redirect(302, customUrl);
+        return;
+      }
+
+      try {
+        const ghRes = await fetch('https://api.github.com/repos/ashukataria2005-png/FLOP-SHOW/releases/latest', {
+          headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'FlopShow-App' },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (ghRes.ok) {
+          const release = (await ghRes.json()) as { assets?: Array<{ name?: string; browser_download_url?: string }> };
+          const apkAsset = (release.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+          if (apkAsset?.browser_download_url) {
+            res.redirect(302, apkAsset.browser_download_url);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to canonical latest release redirect
+      }
+    } catch {
+      // Fall through to canonical latest release redirect
+    }
+    res.redirect(302, DEFAULT_GITHUB_APK);
+  });
 
   // Silent internal client/player error logger (writes exclusively to server error_log)
   app.post('/api/logs/client-error', (req: Request, res: Response) => {

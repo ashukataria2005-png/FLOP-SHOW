@@ -48,9 +48,13 @@ function readStoredPos(): FabPos {
 }
 
 export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
-  apkDownloadUrl = '/app-release.apk',
+  apkDownloadUrl = 'https://flop-show-1.onrender.com/api/app/download-apk',
   hidden = false,
 }) => {
+  const effectiveApkUrl =
+    apkDownloadUrl && apkDownloadUrl.trim() && apkDownloadUrl.trim() !== '/app-release.apk'
+      ? apkDownloadUrl.trim()
+      : 'https://flop-show-1.onrender.com/api/app/download-apk';
   const [pos, setPos] = useState<FabPos>(readStoredPos);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -115,10 +119,9 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
   };
 
   const triggerDownload = () => {
-    const targetUrl = (apkDownloadUrl || '/app-release.apk').trim();
     const link = document.createElement('a');
-    link.href = targetUrl;
-    link.setAttribute('download', 'FLOPSHOW.apk');
+    link.href = effectiveApkUrl;
+    link.setAttribute('download', 'MyStakeIndia-FlopShow.apk');
     link.rel = 'noopener noreferrer';
     document.body.appendChild(link);
     link.click();

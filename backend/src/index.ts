@@ -5,6 +5,7 @@ import { config } from './config/env.js';
 import { telegramService } from './services/telegramService.js';
 import { metadataCron } from './jobs/metadataCron.js';
 import { ensureMinimumCatalogOnBoot } from './services/catalogSyncService.js';
+import { startMetadataEnricherWorker, stopMetadataEnricherWorker } from './services/metadataEnricherWorker.js';
 
 async function start() {
   try {
@@ -47,12 +48,16 @@ async function start() {
       setTimeout(() => {
         ensureMinimumCatalogOnBoot().catch(() => {});
       }, 8000);
+
+      // Autonomous 24/7 1-minute TMDB metadata enricher with persistent checklist
+      startMetadataEnricherWorker();
     });
 
     // Graceful shutdown
     const handleShutdown = () => {
       console.log('Shutting down FLOPSHOW Backend...');
       metadataCron.stop();
+      stopMetadataEnricherWorker();
       server.close(() => {
         console.log('Server closed.');
         process.exit(0);

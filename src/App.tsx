@@ -37,6 +37,7 @@ import { AdminAdministratorsPage } from './pages/admin/AdminAdministratorsPage';
 import { AdminSecurityPage } from './pages/admin/AdminSecurityPage';
 import { AdminIngestionPage } from './pages/admin/AdminIngestionPage';
 import { AdminTelegramBotPage } from './pages/admin/AdminTelegramBotPage';
+import { AdminHomeCurationPage } from './pages/admin/AdminHomeCurationPage';
 import { PurchaseModal } from './components/purchase/PurchaseModal';
 import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { WatchPassModal } from './components/watchpass/WatchPassModal';
@@ -68,6 +69,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   }
   if (cleanPath === '/admin/free-content') {
     return { tab: 'admin-free-content' };
+  }
+  if (cleanPath === '/admin/home-curation' || cleanPath === '/admin/home-rows') {
+    return { tab: 'admin-home-curation' };
   }
   if (cleanPath === '/admin/hero') {
     return { tab: 'admin-hero' };
@@ -224,6 +228,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/free-content';
     case 'admin-hero':
       return '/admin/hero';
+    case 'admin-home-curation':
+      return '/admin/home-curation';
     case 'admin-top10':
       return '/admin/top10';
     case 'admin-spotlight':
@@ -336,6 +342,7 @@ const AppContent: React.FC = () => {
     initialParsed.tab === 'details' && initialParsed.param ? initialParsed.param : null
   );
   const [initialSeasonParam, setInitialSeasonParam] = useState<number | undefined>(() => initialQuery.season);
+  const [autoResumeContentId, setAutoResumeContentId] = useState<string | null>(null);
   const pendingPlayRef = useRef<{ play: boolean; season?: number; episode?: number }>(initialQuery);
   const wasPlayerOpenRef = useRef<boolean>(false);
 
@@ -485,12 +492,17 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const handleSelectItem = (item: ContentItem) => {
+  const handleSelectItem = (
+    item: ContentItem,
+    options?: { autoResume?: boolean; seasonNumber?: number; episodeNumber?: number }
+  ) => {
     pendingPlayRef.current = { play: false };
     setPendingTitleParam(null);
-    setInitialSeasonParam(undefined);
+    setInitialSeasonParam(options?.seasonNumber);
+    setAutoResumeContentId(options?.autoResume ? item.id : null);
     setSelectedItem(item);
-    const targetPath = `/title/${encodeURIComponent((item as any).slug || item.id)}`;
+    const slugOrId = encodeURIComponent((item as any).slug || item.id);
+    const targetPath = options?.autoResume ? `/title/${slugOrId}?resume=1` : `/title/${slugOrId}`;
     if (`${window.location.pathname}${window.location.search}` !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
@@ -556,6 +568,7 @@ const AppContent: React.FC = () => {
             />
           )}
           {currentTab === 'admin-free-content' && <AdminFreeContentPage onNavigateTab={handleNavigate} />}
+          {currentTab === 'admin-home-curation' && <AdminHomeCurationPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-hero' && <AdminHeroPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-top10' && <AdminTop10Page onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-spotlight' && <AdminSpotlightPage onNavigateTab={handleNavigate} />}
@@ -592,7 +605,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
         </AdminLayout>
@@ -703,6 +716,7 @@ const AppContent: React.FC = () => {
             onSelectItem={handleSelectItem}
             initialSeasonNumber={initialSeasonParam}
             onSeasonChange={handleSeasonChange}
+            autoResume={autoResumeContentId === selectedItem.id}
           />
         ) : (
           <>

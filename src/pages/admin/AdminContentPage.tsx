@@ -77,14 +77,44 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
   const [isExpandingCatalog, setIsExpandingCatalog] = useState(false);
   const [isSyncingMetadata, setIsSyncingMetadata] = useState(false);
 
-  // Search & Filter State
+  // Split Tab & Server-Side Pagination State (Movies vs Web Series, 30 items/page)
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'MOVIE' | 'SERIES'>(initialTypeFilter);
+  const [typeFilter, setTypeFilter] = useState<'MOVIE' | 'SERIES'>(
+    initialTypeFilter === 'SERIES' ? 'SERIES' : 'MOVIE'
+  );
   const [trendingFilter, setTrendingFilter] = useState<'ALL' | 'TRENDING'>(initialTrendingFilter);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const PAGE_LIMIT = 30;
+
+  // 24/7 Enricher Worker Status
+  const [enrichmentStatus, setEnrichmentStatus] = useState<{
+    totalTitles: number;
+    checkedCount: number;
+    enrichedCount: number;
+    failedCount: number;
+    remainingCount: number;
+    running: boolean;
+    lastTitle: string | null;
+  } | null>(null);
+  const [runningEnrichTick, setRunningEnrichTick] = useState(false);
+
+  // Customizable Import Catalog Modal State
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importType, setImportType] = useState<'MOVIE' | 'SERIES' | 'BOTH'>('BOTH');
+  const [importCount, setImportCount] = useState<number>(50);
+  const [importYearFrom, setImportYearFrom] = useState<number>(2022);
+  const [importYearTo, setImportYearTo] = useState<number>(2026);
+  const [importRegion, setImportRegion] = useState<'INDIAN' | 'HOLLYWOOD' | 'ALL'>('INDIAN');
 
   useEffect(() => {
-    if (initialTypeFilter) {
-      setTypeFilter(initialTypeFilter);
+    if (initialTypeFilter === 'SERIES') {
+      setTypeFilter('SERIES');
+      setCurrentPage(1);
+    } else if (initialTypeFilter === 'MOVIE') {
+      setTypeFilter('MOVIE');
+      setCurrentPage(1);
     }
   }, [initialTypeFilter]);
 
@@ -125,20 +155,26 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
     };
   }, []);
 
-  // Fetch all content from backend (admin endpoint includes drafts and unpublished)
-  const fetchContent = async () => {
+  // Fetch paginated content from backend (strictly 30 rows per page, split Movies vs Web Series)
+  const fetchContent = async (pageOverride?: number) => {
+    const targetPage = pageOverride ?? currentPage;
     try {
       setLoading(true);
-      const items = await api.admin.listContent({
+      const res = await api.admin.listContentPage({
         status: statusFilter === 'ALL' ? 'ALL' : statusFilter,
-        type: typeFilter === 'ALL' ? undefined : typeFilter,
+        type: typeFilter,
         genre: selectedGenre === 'ALL' ? undefined : selectedGenre,
         featured: featuredFilter === 'FEATURED' ? true : undefined,
         trending: trendingFilter === 'TRENDING' ? true : undefined,
         search: searchQuery.trim() || undefined,
-        sortBy
+        sortBy,
+        page: targetPage,
+        limit: PAGE_LIMIT,
       });
-      setContentList(items);
+      setContentList(res.items);
+      setTotalCount(res.totalCount);
+      setTotalPages(res.totalPages);
+      if (pageOverride !== undefined) setCurrentPage(pageOverride);
     } catch (err: any) {
       showToast(err.message || 'Failed to load catalog items.', 'error');
     } finally {
@@ -155,18 +191,28 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
     }
   };
 
+  const fetchEnrichmentStatus = async () => {
+    try {
+      const res = await api.admin.getEnrichmentStatus();
+      if (res?.status) setEnrichmentStatus(res.status);
+    } catch {
+      // Non-blocking
+    }
+  };
+
   useEffect(() => {
     fetchGenres();
+    fetchEnrichmentStatus();
   }, []);
 
   useEffect(() => {
-    fetchContent();
+    fetchContent(1);
   }, [typeFilter, statusFilter, featuredFilter, trendingFilter, selectedGenre, sortBy]);
 
   // Debounced search
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchContent();
+      fetchContent(1);
     }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
@@ -192,20 +238,62 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
     }
   }, [viewMode, tmdbDirType, tmdbDirFilter]);
 
-  const handleExpandCatalog2000 = async () => {
+  const handleStartCustomImport = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (isExpandingCatalog) return;
     setIsExpandingCatalog(true);
     try {
-      const res = await api.admin.expandCatalog(2080);
+      const res = await api.admin.importCatalog({
+        type: importType,
+        count: Math.max(1, Math.min(500, Number(importCount) || 50)),
+        yearFrom: Number(importYearFrom) || 2022,
+        yearTo: Number(importYearTo) || 2026,
+        region: importRegion,
+      });
       showToast(
-        `Catalog ready: ${res.afterCount} total titles (${res.moviesTotal} Movies, ${res.seriesTotal} Series). Added ${res.addedCount}.`,
+        `Imported +${res.addedCount} new titles (${res.moviesAdded} Movies, ${res.seriesAdded} Web Series). Total: ${res.afterCount}.`,
         'success'
       );
-      await Promise.all([fetchContent(), refreshCatalog(), viewMode === 'tmdb_directory' ? fetchTmdbDirectory() : Promise.resolve()]);
+      setImportModalOpen(false);
+      await Promise.all([
+        fetchContent(1),
+        fetchEnrichmentStatus(),
+        refreshCatalog(),
+        viewMode === 'tmdb_directory' ? fetchTmdbDirectory() : Promise.resolve(),
+      ]);
     } catch (err: any) {
-      showToast(err.message || 'Failed to expand catalog.', 'error');
+      showToast(err.message || 'Custom catalog import failed.', 'error');
     } finally {
       setIsExpandingCatalog(false);
+    }
+  };
+
+  const handleEnrichOneNow = async () => {
+    if (runningEnrichTick) return;
+    setRunningEnrichTick(true);
+    try {
+      const res = await api.admin.runEnrichmentTick();
+      if (res?.status) setEnrichmentStatus(res.status);
+      showToast(
+        res?.result?.processed
+          ? `Enriched "${res.result.title}" (${res.result.status})`
+          : `Worker status: ${res?.result?.status || 'idle'}`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err.message || 'Enrichment tick failed', 'error');
+    } finally {
+      setRunningEnrichTick(false);
+    }
+  };
+
+  const handleResetEnrichmentChecklist = async () => {
+    try {
+      const res = await api.admin.resetEnrichmentChecklist();
+      if (res?.status) setEnrichmentStatus(res.status);
+      showToast('Enrichment checklist reset cleanly.', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Reset failed', 'error');
     }
   };
 
@@ -405,8 +493,7 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
           </button>
 
           <button
-            onClick={handleExpandCatalog2000}
-            disabled={isExpandingCatalog}
+            onClick={() => setImportModalOpen(true)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -418,11 +505,11 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
               fontWeight: 700,
               fontSize: '14px',
               borderRadius: '10px',
-              cursor: isExpandingCatalog ? 'wait' : 'pointer'
+              cursor: 'pointer'
             }}
           >
-            {isExpandingCatalog ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-            <span>{isExpandingCatalog ? 'Importing 2000+...' : 'Import 2000+ Catalog'}</span>
+            <Plus size={16} />
+            <span>Import Catalog</span>
           </button>
 
           <button
@@ -693,6 +780,138 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
         </div>
       ) : (
       <>
+      {/* 24/7 Background TMDB Enricher Worker Checklist Bar */}
+      {enrichmentStatus && (
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginBottom: '16px',
+            padding: '14px 18px',
+            borderRadius: '14px',
+            backgroundColor: 'rgba(16, 185, 129, 0.08)',
+            border: '1px solid rgba(16, 185, 129, 0.25)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                width: '9px',
+                height: '9px',
+                borderRadius: '50%',
+                backgroundColor: enrichmentStatus.running ? '#10B981' : '#F59E0B',
+                display: 'inline-block',
+              }}
+            />
+            <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#FFFFFF' }}>
+              24/7 1-Min Enricher: {enrichmentStatus.checkedCount} / {enrichmentStatus.totalTitles} Checked
+            </span>
+            <span style={{ fontSize: '12.5px', color: '#A7F3D0' }}>
+              ({enrichmentStatus.enrichedCount} enriched • {enrichmentStatus.remainingCount} pending)
+            </span>
+            {enrichmentStatus.lastTitle && (
+              <span style={{ fontSize: '12px', color: '#9CA3AF' }}>
+                Last: {enrichmentStatus.lastTitle}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={handleEnrichOneNow}
+              disabled={runningEnrichTick}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                border: '1px solid rgba(16, 185, 129, 0.4)',
+                color: '#34D399',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: runningEnrichTick ? 'wait' : 'pointer',
+              }}
+            >
+              {runningEnrichTick ? 'Running...' : 'Enrich 1 Now'}
+            </button>
+            <button
+              type="button"
+              onClick={handleResetEnrichmentChecklist}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                color: '#D1D5DB',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Reset Checklist
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Split Tabs: Movies vs Web Series (30 per page server pagination) */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', gap: '8px', backgroundColor: 'rgba(255, 255, 255, 0.04)', padding: '5px', borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter('MOVIE');
+              setCurrentPage(1);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 20px',
+              borderRadius: '8px',
+              border: 'none',
+              fontSize: '14px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              backgroundColor: typeFilter === 'MOVIE' ? 'var(--brand-gold, #F5C518)' : 'transparent',
+              color: typeFilter === 'MOVIE' ? '#0E0E12' : '#D1D5DB',
+            }}
+          >
+            <Film size={16} />
+            <span>Movies</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter('SERIES');
+              setCurrentPage(1);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 20px',
+              borderRadius: '8px',
+              border: 'none',
+              fontSize: '14px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              backgroundColor: typeFilter === 'SERIES' ? 'var(--brand-gold, #F5C518)' : 'transparent',
+              color: typeFilter === 'SERIES' ? '#0E0E12' : '#D1D5DB',
+            }}
+          >
+            <Tv size={16} />
+            <span>Web Series</span>
+          </button>
+        </div>
+
+        <div style={{ fontSize: '13px', fontWeight: 700, color: '#9CA3AF' }}>
+          {totalCount} {typeFilter === 'MOVIE' ? 'Movies' : 'Web Series'} • Page {currentPage} of {totalPages}
+        </div>
+      </div>
+
       {/* Filter and Search Bar */}
       <div
         style={{
@@ -754,12 +973,15 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
 
         {/* Bottom row: Multi-filters */}
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {/* Content Type Filter */}
+          {/* Split Type Toggle */}
           <div style={{ display: 'flex', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.04)', padding: '4px', borderRadius: '8px' }}>
-            {(['ALL', 'MOVIE', 'SERIES'] as const).map(t => (
+            {(['MOVIE', 'SERIES'] as const).map(t => (
               <button
                 key={t}
-                onClick={() => setTypeFilter(t)}
+                onClick={() => {
+                  setTypeFilter(t);
+                  setCurrentPage(1);
+                }}
                 style={{
                   padding: '6px 12px',
                   borderRadius: '6px',
@@ -771,7 +993,7 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
                   color: typeFilter === t ? '#0E0E12' : '#9CA3AF'
                 }}
               >
-                {t === 'ALL' ? 'All Types' : t === 'MOVIE' ? 'Movies' : 'Series'}
+                {t === 'MOVIE' ? 'Movies' : 'Web Series'}
               </button>
             ))}
           </div>
@@ -865,10 +1087,9 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
           )}
 
           {/* Reset Filters */}
-          {(typeFilter !== 'ALL' || statusFilter !== 'ALL' || featuredFilter !== 'ALL' || trendingFilter !== 'ALL' || selectedGenre !== 'ALL' || searchQuery !== '') && (
+          {(statusFilter !== 'ALL' || featuredFilter !== 'ALL' || trendingFilter !== 'ALL' || selectedGenre !== 'ALL' || searchQuery !== '') && (
             <button
               onClick={() => {
-                setTypeFilter('ALL');
                 setStatusFilter('ALL');
                 setFeaturedFilter('ALL');
                 setTrendingFilter('ALL');
@@ -1342,6 +1563,60 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
               </tbody>
             </table>
           </div>
+
+          {/* 30-per-page Pagination Footer */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px',
+              padding: '14px 20px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+              backgroundColor: 'rgba(255, 255, 255, 0.02)',
+            }}
+          >
+            <div style={{ fontSize: '13px', color: '#9CA3AF' }}>
+              Showing page <strong style={{ color: '#FFFFFF' }}>{currentPage}</strong> of <strong style={{ color: '#FFFFFF' }}>{totalPages}</strong> ({totalCount} total {typeFilter === 'MOVIE' ? 'movies' : 'web series'})
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={currentPage <= 1 || loading}
+                onClick={() => fetchContent(currentPage - 1)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  color: currentPage <= 1 ? '#4B5563' : '#FFFFFF',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: currentPage <= 1 ? 'default' : 'pointer',
+                }}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages || loading}
+                onClick={() => fetchContent(currentPage + 1)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: currentPage >= totalPages ? 'rgba(255, 255, 255, 0.04)' : 'var(--brand-gold, #F5C518)',
+                  border: 'none',
+                  color: currentPage >= totalPages ? '#4B5563' : '#0E0E12',
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  cursor: currentPage >= totalPages ? 'default' : 'pointer',
+                }}
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1586,6 +1861,244 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Customizable Import Catalog Modal */}
+      {importModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 2050,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+          onClick={() => !isExpandingCatalog && setImportModalOpen(false)}
+        >
+          <form
+            onSubmit={handleStartCustomImport}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: 'var(--bg-surface, #12121A)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              borderRadius: '18px',
+              width: '100%',
+              maxWidth: '460px',
+              padding: '24px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+              boxShadow: '0 24px 56px rgba(0, 0, 0, 0.85)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
+                  Import Catalog from TMDB
+                </h3>
+                <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '3px 0 0' }}>
+                  Choose type, count, release year range, and region to import cleanly.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isExpandingCatalog}
+                onClick={() => setImportModalOpen(false)}
+                style={{ background: 'none', border: 'none', color: '#9CA3AF', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px' }}>
+                Content Type
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                {(['MOVIE', 'SERIES', 'BOTH'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setImportType(t)}
+                    style={{
+                      padding: '9px 10px',
+                      borderRadius: '8px',
+                      border: importType === t ? '1px solid #F5C518' : '1px solid rgba(255,255,255,0.12)',
+                      backgroundColor: importType === t ? 'rgba(245,197,24,0.16)' : 'rgba(255,255,255,0.04)',
+                      color: importType === t ? '#F5C518' : '#D1D5DB',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {t === 'MOVIE' ? 'Movies' : t === 'SERIES' ? 'Web Series' : 'Both'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px' }}>
+                Count to Import (1–500)
+              </label>
+              <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+                {[25, 50, 100, 250].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setImportCount(preset)}
+                    style={{
+                      flex: 1,
+                      padding: '6px 8px',
+                      borderRadius: '7px',
+                      border: importCount === preset ? '1px solid #F5C518' : '1px solid rgba(255,255,255,0.1)',
+                      backgroundColor: importCount === preset ? 'rgba(245,197,24,0.16)' : 'rgba(255,255,255,0.04)',
+                      color: importCount === preset ? '#F5C518' : '#D1D5DB',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={importCount}
+                onChange={(e) => setImportCount(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  color: '#FFFFFF',
+                  fontSize: '14px',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px' }}>
+                  From Year
+                </label>
+                <input
+                  type="number"
+                  min={1950}
+                  max={2030}
+                  value={importYearFrom}
+                  onChange={(e) => setImportYearFrom(Number(e.target.value) || 2022)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    color: '#FFFFFF',
+                    fontSize: '14px',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px' }}>
+                  To Year
+                </label>
+                <input
+                  type="number"
+                  min={1950}
+                  max={2030}
+                  value={importYearTo}
+                  onChange={(e) => setImportYearTo(Number(e.target.value) || 2026)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    color: '#FFFFFF',
+                    fontSize: '14px',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#D1D5DB', marginBottom: '6px' }}>
+                Language / Region Filter
+              </label>
+              <select
+                value={importRegion}
+                onChange={(e) => setImportRegion(e.target.value as any)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: '#1C1C28',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  color: '#FFFFFF',
+                  fontSize: '13.5px',
+                  fontWeight: 600,
+                }}
+              >
+                <option value="INDIAN">Indian (Hindi / Bollywood / Regional)</option>
+                <option value="HOLLYWOOD">Hollywood / English</option>
+                <option value="ALL">All Global Languages &amp; Regions</option>
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+              <button
+                type="button"
+                disabled={isExpandingCatalog}
+                onClick={() => setImportModalOpen(false)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(255,255,255,0.08)',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isExpandingCatalog}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--brand-gold, #F5C518)',
+                  border: 'none',
+                  color: '#0E0E12',
+                  fontWeight: 800,
+                  cursor: isExpandingCatalog ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                }}
+              >
+                {isExpandingCatalog && <Loader2 size={15} className="animate-spin" />}
+                <span>{isExpandingCatalog ? 'Importing...' : 'Start Import'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

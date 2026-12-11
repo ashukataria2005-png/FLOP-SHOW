@@ -172,7 +172,8 @@ export const libraryRepository = {
        JOIN content c ON wp.content_id = c.id
        LEFT JOIN episodes e ON wp.episode_id = e.id
        WHERE wp.user_id = ?
-       ORDER BY wp.updated_at DESC;`,
+       ORDER BY wp.updated_at DESC
+       LIMIT 10;`,
       [userId]
     );
     return rows as WatchProgressRecord[];

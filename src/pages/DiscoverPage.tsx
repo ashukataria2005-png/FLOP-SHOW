@@ -11,8 +11,36 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 
 interface DiscoverPageProps {
-  onSelectItem: (item: ContentItem) => void;
+  onSelectItem: (
+    item: ContentItem,
+    options?: { autoResume?: boolean; seasonNumber?: number; episodeNumber?: number }
+  ) => void;
   onNavigate: (tab: string, param?: string) => void;
+}
+
+interface HomeCurationRowState {
+  key: string;
+  label: string;
+  pinnedIds: string[];
+  shuffleSeed: number;
+  updatedAt: string;
+}
+
+interface HomeCurationState {
+  rows: Record<string, HomeCurationRowState>;
+  updatedAt: string;
+}
+
+function deterministicShuffle<T>(arr: T[], seed: number): T[] {
+  if (!seed || arr.length <= 1) return arr;
+  const copy = [...arr];
+  let s = seed >>> 0;
+  for (let i = copy.length - 1; i > 0; i--) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 /**
@@ -52,9 +80,21 @@ function writeCachedSpotlights(items: ContentItem[]): void {
 let cachedSpotlights: ContentItem[] = typeof window !== 'undefined' ? readCachedSpotlights() : [];
 
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavigate }) => {
-  const { watchProgress, catalog, catalogLoading, startPlaying, getProgress } = useApp();
+  const { watchProgress, catalog, catalogLoading } = useApp();
   const activeCatalog = catalog || [];
   const [spotlights, setSpotlights] = useState<ContentItem[]>(() => cachedSpotlights);
+  const [homeCuration, setHomeCuration] = useState<HomeCurationState | null>(null);
+
+  useEffect(() => {
+    const loadCuration = () => {
+      api.content.getHomeCuration().then(res => {
+        if (res) setHomeCuration(res);
+      }).catch(() => {});
+    };
+    loadCuration();
+    window.addEventListener('flopshow_home_curation_updated', loadCuration);
+    return () => window.removeEventListener('flopshow_home_curation_updated', loadCuration);
+  }, []);
 
   // Hero Carousel multi-selection IDs persisted in localStorage and synced via events
   const [carouselIds, setCarouselIds] = useState<string[]>(() => {
@@ -157,6 +197,22 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       ? recentCatalog
       : activeCatalog.filter(c => (c.releaseYear || 0) >= 2020 && Boolean(c.backdropUrl || c.posterUrl));
 
+    const curationHeroRow = homeCuration?.rows?.hero;
+    if (curationHeroRow && Array.isArray(curationHeroRow.pinnedIds) && curationHeroRow.pinnedIds.length > 0) {
+      const selectedList: ContentItem[] = [];
+      const seen = new Set<string>();
+      for (const id of curationHeroRow.pinnedIds) {
+        const found = activeCatalog.find(c => c.id === id);
+        if (found && !seen.has(found.id)) {
+          seen.add(found.id);
+          selectedList.push(found);
+        }
+      }
+      if (selectedList.length > 0) {
+        return selectedList;
+      }
+    }
+
     // Manual admin overrides (only include recent >= 2020 titles)
     if (carouselIds.length > 0) {
       const selectedList: ContentItem[] = [];
@@ -173,7 +229,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       }
     }
 
-    const sortedRecent = [...fallbackPool].sort((a, b) => {
+    const sortedRecentNatural = [...fallbackPool].sort((a, b) => {
       if ((b.releaseYear || 0) !== (a.releaseYear || 0)) {
         return (b.releaseYear || 0) - (a.releaseYear || 0);
       }
@@ -183,27 +239,33 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return (b.rating || 0) - (a.rating || 0);
     });
 
+    const sortedRecent = curationHeroRow?.shuffleSeed
+      ? deterministicShuffle(sortedRecentNatural.slice(0, 30), curationHeroRow.shuffleSeed)
+      : sortedRecentNatural;
+
     const pool = sortedRecent.slice(0, 30);
     if (pool.length === 0) return [];
 
     const slideCount = Math.min(6, pool.length);
-    const startOffset = (sixHourBucket * slideCount) % pool.length;
+    const startOffset = curationHeroRow?.shuffleSeed ? 0 : (sixHourBucket * slideCount) % pool.length;
     const rotated: ContentItem[] = [];
     for (let i = 0; i < slideCount; i++) {
       rotated.push(pool[(startOffset + i) % pool.length]);
     }
     return rotated;
-  }, [activeCatalog, carouselIds, sixHourBucket]);
+  }, [activeCatalog, carouselIds, sixHourBucket, homeCuration]);
 
-  // ── In-progress: items currently being watched (with completion threshold & deduplication) ───
+  // ── In-progress: latest 10 items sorted strictly by updatedAt DESC ─────────
   const inProgressItems = React.useMemo(() => {
-    const activeProgress = watchProgress.filter(wp => {
-      const isCompleted = Boolean(wp.completed || (typeof wp.percent === 'number' && wp.percent >= 90));
-      const hasStarted =
-        (typeof wp.currentTime === 'number' && wp.currentTime > 2) ||
-        (typeof wp.percent === 'number' && wp.percent >= 5);
-      return !isCompleted && hasStarted;
-    });
+    const activeProgress = [...watchProgress]
+      .filter(wp => {
+        const isCompleted = Boolean(wp.completed || (typeof wp.percent === 'number' && wp.percent >= 90));
+        const hasStarted =
+          (typeof wp.currentTime === 'number' && wp.currentTime > 2) ||
+          (typeof wp.percent === 'number' && wp.percent >= 5);
+        return !isCompleted && hasStarted;
+      })
+      .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
 
     const seenContentIds = new Set<string>();
     const result: ContentItem[] = [];
@@ -213,6 +275,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         const item = activeCatalog.find(c => c.id === wp.contentId);
         if (item) {
           result.push(item);
+          if (result.length >= 10) break;
         }
       }
     }
@@ -220,16 +283,23 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }, [watchProgress, activeCatalog]);
 
   const handleResumeContinueWatching = (item: ContentItem) => {
-    const wp = getProgress(item.id);
+    const wp = [...watchProgress]
+      .filter(p => p.contentId === item.id)
+      .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())[0];
     let savedEp = undefined;
     if (item.type === 'series' && wp?.episodeId && Array.isArray(item.seasons)) {
       savedEp = item.seasons.flatMap(s => s.episodes).find(e => e.id === wp.episodeId);
     }
-    startPlaying(item, savedEp);
+    onSelectItem(item, {
+      autoResume: true,
+      seasonNumber: savedEp?.seasonNumber,
+      episodeNumber: savedEp?.episodeNumber,
+    });
   };
 
   // Memoize all Home slices (excluding pre-2000 clutter & prioritizing 2022-2026 Indian content first)
   const {
+    top10CuratedOverride,
     trendingItems,
     latestIndianSeries,
     latestIndianMovies,
@@ -292,11 +362,40 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return !indianLanguages.includes(lang) && lang !== 'english' && lang !== '';
     });
 
+    const applyRowCuration = (rowKey: string, list: ContentItem[]): ContentItem[] => {
+      const rowCfg = homeCuration?.rows?.[rowKey];
+      if (!rowCfg) return list;
+      let ordered = list;
+      if (rowCfg.shuffleSeed) {
+        ordered = deterministicShuffle(ordered, rowCfg.shuffleSeed);
+      }
+      if (Array.isArray(rowCfg.pinnedIds) && rowCfg.pinnedIds.length > 0) {
+        const pinned: ContentItem[] = [];
+        const pinnedSet = new Set<string>();
+        for (const pid of rowCfg.pinnedIds) {
+          const found = activeCatalog.find(c => c.id === pid);
+          if (found && !pinnedSet.has(found.id)) {
+            pinnedSet.add(found.id);
+            pinned.push(found);
+          }
+        }
+        return [...pinned, ...ordered.filter(i => !pinnedSet.has(i.id))];
+      }
+      return ordered;
+    };
+
+    const top10RowCfg = homeCuration?.rows?.top10;
+    const curatedTop10Override =
+      top10RowCfg && (top10RowCfg.pinnedIds?.length > 0 || top10RowCfg.shuffleSeed > 0)
+        ? applyRowCuration('top10', prioritizedHome.slice(0, 20)).slice(0, 10)
+        : undefined;
+
     return {
-      trendingItems: trending,
-      latestIndianSeries: recentIndianSeries.length > 0 ? recentIndianSeries : indian.filter(c => c.type === 'series'),
-      latestIndianMovies: recentIndianMovies.length > 0 ? recentIndianMovies : indian.filter(c => c.type === 'movie'),
-      topRated: rated,
+      top10CuratedOverride: curatedTop10Override,
+      trendingItems: applyRowCuration('trending', trending),
+      latestIndianSeries: applyRowCuration('latest_indian_series', recentIndianSeries.length > 0 ? recentIndianSeries : indian.filter(c => c.type === 'series')),
+      latestIndianMovies: applyRowCuration('latest_indian_movies', recentIndianMovies.length > 0 ? recentIndianMovies : indian.filter(c => c.type === 'movie')),
+      topRated: applyRowCuration('top_rated', rated),
       actionItems: byGenre(prioritizedHome, 'Action'),
       comedyItems: byGenre(prioritizedHome, 'Comedy'),
       thrillerItems: byGenre(prioritizedHome, 'Thriller'),
@@ -307,8 +406,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       horrorItems: byGenre(prioritizedHome, 'Horror'),
       fantasyItems: byGenre(prioritizedHome, 'Fantasy', 'Adventure'),
       mysteryItems: byGenre(prioritizedHome, 'Mystery'),
-      movieItems: prioritizedHome.filter(c => c.type === 'movie'),
-      seriesItems: prioritizedHome.filter(c => c.type === 'series'),
+      movieItems: applyRowCuration('movies_all', prioritizedHome.filter(c => c.type === 'movie')),
+      seriesItems: applyRowCuration('series_all', prioritizedHome.filter(c => c.type === 'series')),
       spidermanItems: byGenre(prioritizedHome, 'Spider-Man'),
       marvelItems: byGenre(prioritizedHome, 'Marvel'),
       dcItems: byGenre(prioritizedHome, 'DC'),
@@ -318,14 +417,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       sonyItems: byGenre(prioritizedHome, 'Sony Pictures'),
       paramountItems: byGenre(prioritizedHome, 'Paramount Pictures'),
       disneyItems: byGenre(prioritizedHome, 'Disney'),
-      newReleases: [...prioritizedHome]
-        .filter(c => (c.releaseYear || 0) >= 2024)
-        .sort((a, b) => (b.releaseYear || 0) - (a.releaseYear || 0)),
+      newReleases: applyRowCuration(
+        'new_releases',
+        [...prioritizedHome]
+          .filter(c => (c.releaseYear || 0) >= 2024)
+          .sort((a, b) => (b.releaseYear || 0) - (a.releaseYear || 0))
+      ),
       indianItems: indian,
       intlItems: intl,
-      freeItems: prioritizedHome.filter(c => c.isFree || c.price === 0)
+      freeItems: applyRowCuration('free', prioritizedHome.filter(c => c.isFree || c.price === 0))
     };
-  }, [activeCatalog]);
+  }, [activeCatalog, homeCuration]);
 
   // Collect all active catalog content rows in order (Latest Indian Content prioritized at top)
   const contentRows: React.ReactNode[] = [];
@@ -753,7 +855,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   contentRows.splice(
     safeTop10Index,
     0,
-    <Top10Row key="top10-daily-row" catalog={activeCatalog} onSelect={onSelectItem} />
+    <Top10Row key="top10-daily-row" catalog={activeCatalog} onSelect={onSelectItem} overrideItems={top10CuratedOverride} />
   );
 
   // ── Elevated Telegram Promo Card directly after Top 10 Row ─────────────────

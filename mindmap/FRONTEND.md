@@ -10,12 +10,12 @@
 - `src/services/api.ts` — Typed REST client routing production directly to `https://flop-show-1.onrender.com/api` (avoiding static-site `/api` rewrite failures, `/api/api` deduplication, `credentials: 'omit'` with JWT Bearer tokens, HTML fallback detection, exact HTTP error surfacing) (`api.auth`, `api.content`, `api.media`, `api.stream`, `api.library`, `api.payments`, `api.subscriptions`, `api.watchPasses`, `api.admin.*`, `api.admin.telegram.*`)
 
 ## Viewer Pages (`src/pages/`)
-- `src/pages/DiscoverPage.tsx` — Homepage with deterministic **6-hour bucket hero rotation** (`releaseYear >= 2024` only) visible on mobile & desktop above Continue Watching, pre-2000 clutter filtered out of Home feeds, prioritizing **Latest Indian Web Series & New Bollywood Movies (`2022–2026`)**, Top 10 row, Spotlights, Telegram promo card
-- `src/pages/DetailsPage.tsx` — Movie/Series details, clean `"Back"` button, zero visible provider branding, 1-line network retry notice + silent `api.logs.reportClientError`, full real synced Seasons/Episodes list & movie runtimes, `>= 2000` Indian-first More Like This recommendations
+- `src/pages/DiscoverPage.tsx` — Homepage with deterministic **6-hour bucket hero rotation** (`releaseYear >= 2024` only) visible on mobile & desktop above Continue Watching, Admin-curated **Home Row & Hero Slider overrides** (`/api/content/home-curation`), **Continue Watching capped to latest 10 items** sorted by `updatedAt DESC` whose card click opens **`DetailsPage`** with `?resume=1` auto-resume, and Indian-first Home rails (`2022–2026`)
+- `src/pages/DetailsPage.tsx` — Movie/Series details, clean `"Back"` button, inline prefetch player with **15s live watch-progress tracking** (immediate + interval + unmount), `?resume=1`/`autoResume` playback resumption at saved timestamp & TV episode, full rich **`More Details`** tab (tagline, synopsis, directors, writers, detailed cast, studios, countries, release date, runtime/seasons/episodes, certification, rating), and Indian-first More Like This recommendations
 - `src/pages/SearchPage.tsx` — Search bar (supports `?q=` / drawer `q:` prefill + `tmdb_id` match), filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
-- `src/pages/PlansPage.tsx` — 3 exclusive accordions (`Single Title` split Movies/Series, `Watch Pass`, `VIP Plans`) with compact cards
+- `src/pages/PlansPage.tsx` — 3 **independent collapsible dropdown accordions** (`Single Title`, `Watch Pass`, `VIP Plans` — all 3 can be closed simultaneously) with compact cards
 - `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`) with `Renew` actions and clean live remaining-time pills (`2d 14h left`, `5h 25m left`, `42m left`) with final-hours red alert (`<= 6h` for 24H, `<= 24h` for 3D, `<= 48h` for 7D+/VIP, pulsing when `<= 1h`)
-- `src/pages/ProfilePage.tsx` — Account profile, Saved List, `Promo Codes` shortcut (`bonus`), Preferences & Password Settings
+- `src/pages/ProfilePage.tsx` — Account profile, **compact episode-style My Saved List / Watchlist rows** (thumbnail + title/year + Watch/Remove buttons), `Promo Codes` shortcut (`bonus`), Preferences & Password Settings
 - `src/pages/BonusHubPage.tsx` — Promo Codes & Rewards (`Active`, `Expired`, `Used` tabs, compact Claimable Welcome Offers, Plan/Movie-Series selector → `Continue` → UPI Payment)
 
 ## Navigation & Home Components
@@ -24,7 +24,7 @@
 - `src/components/home/ContentSection.tsx` & `src/components/cards/ContentCard.tsx` — Memoized (`React.memo`) horizontal rail capped at `24` cards/row for instant `<16ms` Home/Back rendering
 - `src/components/navigation/Header.tsx` — Clean top bar (`z-index: 1100`) with always-active `Logo` on the left, desktop nav links, mobile search button, plan pill, and profile avatar (hamburger removed from top header)
 - `src/components/navigation/BottomNav.tsx` — Mobile bottom nav with **leftmost Hamburger `Menu` toggle** (`toggleMobileMenu`), followed by `Discover`, `All Plans`, `My Library`, `Profile` (`Search` removed; `touch-action: manipulation`, safe-area padding)
-- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer (`90ms`–`110ms` GPU `transform`/`opacity` transitions) with full background body/html scroll & touch lock and **Search Bar** between Account/Gmail card and Navigation links
+- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer (`90ms`–`110ms` GPU `transform`/`opacity` transitions) with full background body/html scroll & touch lock, Search Bar (`16px`), and enlarged readable Navigation items (`16.5px`)
 - `src/index.css` — Global `touch-action: manipulation;` on `html, body, button, a, [role="button"]`, snappy `90ms`/`110ms` `--transition-fast` / `--transition-normal` (`cubic-bezier(0.2, 0, 0, 1)`)
 - `src/components/cards/ContentCard.tsx` — Catalog poster card with hover/touchstart `prefetchItemDetails(item.id)` and `110ms` GPU transform
 - `src/components/home/HeroBanner.tsx` — Multi-slide hero banner
@@ -51,4 +51,6 @@
 - `src/pages/admin/AdminTelegramBotPage.tsx` — DB-driven Telegram Bot credentials, webhook health, test alert & disconnect
 - `src/pages/admin/AdminSettingsPage.tsx` — General settings, **Plans & Monetization System (ON/OFF)** toggle, Theme, and **MovieBox & Stream Domains (Dynamic Control)**
 - `src/pages/admin/AdminPlansPricingPage.tsx`, `AdminWatchPassPage.tsx`, `AdminMonetizationPage.tsx` — Pricing & pass management
-- `src/pages/admin/AdminContentPage.tsx` — Catalog table + dedicated searchable/filterable **`TMDB ID Directory`** view + **`Import 2000+ Catalog`** & **`Sync Real TMDB Metadata`** triggers (`AdminContentEditorPage.tsx`, `AdminQuickAddPage.tsx`, `AdminIngestionPage.tsx`, `AdminAdsPage.tsx`)
+- `src/pages/admin/AdminContentPage.tsx` — **Split `Movies` vs `Web Series` tabs with 30-per-page server pagination**, 24/7 TMDB Enricher worker checklist bar, customizable **`Import Catalog` modal**, searchable **`TMDB ID Directory`**, & **`Sync Real TMDB Metadata`** triggers (`AdminContentEditorPage.tsx`, `AdminQuickAddPage.tsx`, `AdminIngestionPage.tsx`, `AdminAdsPage.tsx`)
+- `src/pages/admin/AdminHomeCurationPage.tsx` — Standalone **`Home Rows & Shuffle`** curator (`/admin/home-curation`) to shuffle any Home category rail, pin titles to `#1`, and reorder row items across devices
+- `android-app/` & `.github/workflows/build-apk.yml` — Live full-screen Android WebView wrapper loading `https://mystakeindia.com` + CI workflow auto-building & publishing `mystakeindia-latest.apk` on every push to `main`

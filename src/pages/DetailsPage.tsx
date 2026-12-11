@@ -32,6 +32,7 @@ interface DetailsPageProps {
   onSelectItem: (item: ContentItem) => void;
   initialSeasonNumber?: number;
   onSeasonChange?: (seasonNumber: number) => void;
+  autoResume?: boolean;
 }
 
 type TabType = 'episodes' | 'more-like-this' | 'more-details';
@@ -42,6 +43,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   onSelectItem,
   initialSeasonNumber,
   onSeasonChange,
+  autoResume = false,
 }) => {
   const {
     isOwned,
@@ -53,6 +55,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     activeEpisode,
     catalog,
     getProgress,
+    saveWatchProgress,
     hasActiveSubscription,
     hasActiveWatchPass,
     entitlementLoading,
@@ -348,10 +351,126 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     iframeErroredRef.current = false;
     ttffRecordedRef.current = false;
     playStartPerfRef.current = null;
+    autoResumeTriggeredRef.current = false;
     return () => {
       setIsInlinePlayerActive(false);
     };
   }, [item.id, setIsInlinePlayerActive]);
+
+  const inlineElapsedRef = useRef<number>(0);
+  const autoResumeTriggeredRef = useRef<boolean>(false);
+
+  const persistInlineProgress = useCallback(
+    (curSeconds: number, ep?: Episode) => {
+      const durSec =
+        ep?.durationSeconds && ep.durationSeconds > 60
+          ? ep.durationSeconds
+          : (currentItem.extendedDetails?.runtimeMinutes
+              ? Number(currentItem.extendedDetails.runtimeMinutes) * 60
+              : (currentItem.type === 'series' ? 2700 : 6600));
+      const safeDur = Math.max(600, durSec);
+      const safeCur = Math.min(safeDur - 30, Math.max(15, Math.round(curSeconds)));
+      const percent = Math.min(88, Math.max(5, Math.round((safeCur / safeDur) * 100)));
+
+      saveWatchProgress({
+        contentId: currentItem.id,
+        contentType: ep ? 'series' : currentItem.type,
+        title: currentItem.title,
+        posterUrl: currentItem.posterUrl || currentItem.backdropUrl || '',
+        percent,
+        currentTime: safeCur,
+        duration: safeDur,
+        episodeId: ep?.id,
+        completed: false,
+      });
+
+      if (isAuthenticated) {
+        api.library
+          .saveProgress({
+            contentId: currentItem.id,
+            episodeId: ep?.id,
+            progressPercent: percent,
+            currentTimeSeconds: safeCur,
+            durationSeconds: safeDur,
+          })
+          .catch(() => {});
+      }
+    },
+    [currentItem, isAuthenticated, saveWatchProgress]
+  );
+
+  // Live Continue Watching tracking during inline iframe playback (saves immediately + every 15s + on close)
+  useEffect(() => {
+    if (!isInlineRevealed || allProvidersFailed) return;
+    const ep = inlineEpisode || defaultSeriesEpisode;
+    const saved = getProgress(currentItem.id, ep?.id);
+    const startSec = Math.max(25, saved && !saved.completed ? saved.currentTime || 25 : 25);
+    inlineElapsedRef.current = startSec;
+
+    persistInlineProgress(startSec, ep);
+
+    const timer = window.setInterval(() => {
+      inlineElapsedRef.current += 15;
+      persistInlineProgress(inlineElapsedRef.current, ep);
+    }, 15000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        persistInlineProgress(inlineElapsedRef.current, ep);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      persistInlineProgress(inlineElapsedRef.current, ep);
+    };
+  }, [isInlineRevealed, allProvidersFailed, currentItem.id, inlineEpisode?.id]);
+
+  // Auto-resume playback directly inside DetailsPage when opened from Continue Watching (?resume=1 or autoResume=true)
+  useEffect(() => {
+    const urlWantsResume =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('resume') === '1';
+    if ((!autoResume && !urlWantsResume) || autoResumeTriggeredRef.current) return;
+    if (checkingAccess || !canWatch || isInlineRevealed) return;
+    if (!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) return;
+
+    const saved = getProgress(currentItem.id);
+    let targetEp = defaultSeriesEpisode;
+    if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
+      if (saved?.episodeId) {
+        const matched = currentItem.seasons.flatMap(s => s.episodes).find(e => e.id === saved.episodeId);
+        if (matched) {
+          targetEp = matched;
+          setSelectedSeasonNumber(matched.seasonNumber);
+        }
+      }
+    }
+
+    autoResumeTriggeredRef.current = true;
+    const directUrl = (targetEp?.videoUrl || currentItem.videoUrl || '').trim();
+    const hasDirect =
+      Boolean(directUrl) &&
+      directUrl !== currentItem.trailerUrl &&
+      /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
+
+    if (hasDirect) {
+      startPlaying(currentItem, targetEp);
+    } else {
+      revealInlineEmbed(targetEp);
+    }
+  }, [
+    autoResume,
+    checkingAccess,
+    canWatch,
+    isInlineRevealed,
+    resolvedTmdbId,
+    currentItem,
+    defaultSeriesEpisode,
+    getProgress,
+  ]);
 
   useEffect(() => {
     setIsInlinePlayerActive(isInlineRevealed);
@@ -1353,163 +1472,263 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             </div>
           )}
 
-          {/* TAB 3: MORE DETAILS (Structured Table & Metadata Specs) */}
-          {activeTab === 'more-details' && (
-            <div
-              style={{
-                backgroundColor: 'rgba(22, 22, 34, 0.4)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                borderRadius: '16px',
-                padding: '28px',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                gap: '32px'
-              }}
-            >
-              {/* Left Column: Creators, Cast, Genres */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
-                    Director(s)
-                  </h4>
-                  <p style={{ fontSize: '15px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
-                    {currentItem.director || 'FlopShow Direction Team'}
-                  </p>
-                </div>
+          {/* TAB 3: MORE DETAILS (Complete Metadata & TMDB Extended Specs) */}
+          {activeTab === 'more-details' && (() => {
+            const ext = currentItem.extendedDetails;
+            const mergedGenres = Array.from(
+              new Set([...(currentItem.genres || []), ...(ext?.genres || [])].filter(Boolean))
+            );
+            const totalEpCount = isSeries
+              ? seasons.reduce((acc, s) => acc + (s.episodes?.length || 0), 0) || ext?.episodeCount || 0
+              : 0;
+            const totalSeasonCount = isSeries
+              ? Math.max(seasons.length, currentItem.seasonsCount || 0, ext?.seasonCount || 0)
+              : 0;
+            const formatDisplay = isSeries
+              ? `${totalSeasonCount || 1} Season${(totalSeasonCount || 1) > 1 ? 's' : ''}${totalEpCount > 0 ? ` • ${totalEpCount} Episodes` : ''}`
+              : (currentItem.runtime || (ext?.runtimeMinutes ? `${Math.floor(ext.runtimeMinutes / 60)}h ${ext.runtimeMinutes % 60}m` : 'Feature Film'));
+            const writersDisplay =
+              (ext?.writers && ext.writers.length > 0 ? ext.writers.join(', ') : null) ||
+              (currentItem as any).writer ||
+              (currentItem as any).writers ||
+              currentItem.director ||
+              'Screenplay Team';
+            const studiosDisplay =
+              ext?.studios && ext.studios.length > 0 ? ext.studios.join(' • ') : 'FlopShow Library';
+            const countriesDisplay =
+              ext?.countries && ext.countries.length > 0 ? ext.countries.join(', ') : (currentItem.language === 'Hindi' || ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(currentItem.language) ? 'India' : 'International');
+            const maturityBadge =
+              currentItem.ageRating ||
+              ext?.certification ||
+              (currentItem.rating >= 8.5 ? 'U/A 16+' : 'U/A 13+');
 
+            return (
+              <div
+                style={{
+                  backgroundColor: 'rgba(22, 22, 34, 0.45)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: '16px',
+                  padding: '24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '24px'
+                }}
+              >
+                {/* Full Synopsis & Tagline */}
                 <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
-                    Writer(s)
-                  </h4>
-                  <p style={{ fontSize: '15px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
-                    {(currentItem as any).writer || (currentItem as any).writers || currentItem.director || 'Original Screenplay'}
-                  </p>
-                </div>
-
-                <div>
+                  {currentItem.tagline && (
+                    <p style={{ fontSize: '13.5px', fontWeight: 700, fontStyle: 'italic', color: 'var(--brand-gold, #F5C518)', margin: '0 0 6px' }}>
+                      &ldquo;{currentItem.tagline}&rdquo;
+                    </p>
+                  )}
                   <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 8px' }}>
-                    Full Cast
+                    Synopsis
                   </h4>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {currentItem.cast && currentItem.cast.length > 0 ? (
-                      currentItem.cast.map(actor => (
+                  <p style={{ fontSize: '14.5px', color: '#E5E7EB', margin: 0, lineHeight: 1.65 }}>
+                    {currentItem.about || currentItem.description || 'Complete story details unavailable.'}
+                  </p>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gap: '28px',
+                    borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                    paddingTop: '20px'
+                  }}
+                >
+                  {/* Left Column: Creators, Writers, Cast, Genres */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 5px' }}>
+                        {isSeries ? 'Creator(s) & Director(s)' : 'Director(s)'}
+                      </h4>
+                      <p style={{ fontSize: '15px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
+                        {currentItem.director || 'Original Production'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 5px' }}>
+                        Writer(s)
+                      </h4>
+                      <p style={{ fontSize: '14.5px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
+                        {writersDisplay}
+                      </p>
+                    </div>
+
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 8px' }}>
+                        Full Cast
+                      </h4>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {ext?.castDetailed && ext.castDetailed.length > 0 ? (
+                          ext.castDetailed.map(member => (
+                            <span
+                              key={member.name}
+                              style={{
+                                padding: '5px 11px',
+                                borderRadius: '6px',
+                                backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                                border: '1px solid rgba(255, 255, 255, 0.1)',
+                                fontSize: '12.5px',
+                                color: '#FFFFFF',
+                                fontWeight: 600
+                              }}
+                            >
+                              {member.name}
+                              {member.character ? <span style={{ color: '#9CA3AF', fontWeight: 400 }}> as {member.character}</span> : null}
+                            </span>
+                          ))
+                        ) : currentItem.cast && currentItem.cast.length > 0 ? (
+                          currentItem.cast.map(actor => (
+                            <span
+                              key={actor}
+                              style={{
+                                padding: '5px 12px',
+                                borderRadius: '6px',
+                                backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                                border: '1px solid rgba(255, 255, 255, 0.1)',
+                                fontSize: '13px',
+                                color: '#FFFFFF',
+                                fontWeight: 600
+                              }}
+                            >
+                              {actor}
+                            </span>
+                          ))
+                        ) : (
+                          <span style={{ fontSize: '14px', color: '#D1D5DB' }}>Ensemble Cast</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 8px' }}>
+                        Categorized Genres
+                      </h4>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {(mergedGenres.length > 0 ? mergedGenres : ['Drama']).map(genre => (
+                          <span
+                            key={genre}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '4px',
+                              backgroundColor: 'rgba(245, 197, 24, 0.12)',
+                              border: '1px solid rgba(245, 197, 24, 0.3)',
+                              color: 'var(--brand-gold, #F5C518)',
+                              fontSize: '12px',
+                              fontWeight: 700
+                            }}
+                          >
+                            {genre}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right Column: Release, Format, Studios, Country, Rating, Audio & Subtitles */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                      <div>
+                        <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 4px' }}>
+                          Release Date
+                        </h4>
+                        <p style={{ fontSize: '14px', color: '#FFFFFF', fontWeight: 700, margin: 0 }}>
+                          {ext?.releaseDate || String(currentItem.releaseYear)}
+                        </p>
+                      </div>
+                      <div>
+                        <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 4px' }}>
+                          {isSeries ? 'Seasons & Episodes' : 'Runtime'}
+                        </h4>
+                        <p style={{ fontSize: '14px', color: '#FFFFFF', fontWeight: 700, margin: 0 }}>
+                          {formatDisplay}
+                        </p>
+                      </div>
+                      <div>
+                        <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 4px' }}>
+                          IMDb / TMDB Rating
+                        </h4>
+                        <p style={{ fontSize: '14px', color: '#F5C518', fontWeight: 800, margin: 0 }}>
+                          ★ {currentItem.rating.toFixed(1)} / 10
+                          {ext?.voteCount ? <span style={{ color: '#9CA3AF', fontWeight: 500, fontSize: '12px' }}> ({ext.voteCount.toLocaleString()} votes)</span> : null}
+                        </p>
+                      </div>
+                      <div>
+                        <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 4px' }}>
+                          Country & Language
+                        </h4>
+                        <p style={{ fontSize: '14px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
+                          {countriesDisplay} • {currentItem.language || 'Hindi'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 5px' }}>
+                        {isSeries ? 'Networks & Studios' : 'Production Studios'}
+                      </h4>
+                      <p style={{ fontSize: '14px', color: '#E5E7EB', fontWeight: 600, margin: 0 }}>
+                        {studiosDisplay}
+                      </p>
+                    </div>
+
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
+                        This {isSeries ? 'Series' : 'Movie'} Is:
+                      </h4>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {toneTags.map(tag => (
+                          <span
+                            key={tag}
+                            style={{
+                              padding: '5px 12px',
+                              borderRadius: '9999px',
+                              backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                              border: '1px solid rgba(56, 189, 248, 0.3)',
+                              color: '#38BDF8',
+                              fontSize: '12.5px',
+                              fontWeight: 700
+                            }}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 style={{ fontSize: '11.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
+                        Maturity Rating & Content Descriptors
+                      </h4>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
                         <span
-                          key={actor}
                           style={{
-                            padding: '5px 12px',
-                            borderRadius: '6px',
-                            backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                            border: '1px solid rgba(255, 255, 255, 0.1)',
-                            fontSize: '13px',
+                            padding: '3px 8px',
+                            borderRadius: '4px',
+                            backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                            border: '1px solid rgba(255, 255, 255, 0.25)',
                             color: '#FFFFFF',
-                            fontWeight: 600
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            flexShrink: 0
                           }}
                         >
-                          {actor}
+                          {maturityBadge}
                         </span>
-                      ))
-                    ) : (
-                      <span style={{ fontSize: '14px', color: '#9CA3AF' }}>Ensemble Cast</span>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 8px' }}>
-                    Categorized Genres
-                  </h4>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    {currentItem.genres?.map(genre => (
-                      <span
-                        key={genre}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: '4px',
-                          backgroundColor: 'rgba(245, 197, 24, 0.12)',
-                          border: '1px solid rgba(245, 197, 24, 0.3)',
-                          color: 'var(--brand-gold, #F5C518)',
-                          fontSize: '12px',
-                          fontWeight: 700
-                        }}
-                      >
-                        {genre}
-                      </span>
-                    ))}
+                        <p style={{ fontSize: '13px', color: '#D1D5DB', margin: 0, lineHeight: 1.5 }}>
+                          Suitable for {maturityBadge}. {currentItem.language || 'Original'} audio ({availableLanguages.slice(0, 5).join(', ')}) with English &amp; Hindi subtitles.
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-
-              {/* Right Column: Tone Tags, Maturity Details, Audio & Subtitles */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 8px' }}>
-                    This {isSeries ? 'Series' : 'Movie'} Is:
-                  </h4>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    {toneTags.map(tag => (
-                      <span
-                        key={tag}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '9999px',
-                          backgroundColor: 'rgba(56, 189, 248, 0.12)',
-                          border: '1px solid rgba(56, 189, 248, 0.3)',
-                          color: '#38BDF8',
-                          fontSize: '12.5px',
-                          fontWeight: 700
-                        }}
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
-                    Maturity Rating & Content Descriptors
-                  </h4>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-                    <span
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: '4px',
-                        backgroundColor: 'rgba(255, 255, 255, 0.12)',
-                        border: '1px solid rgba(255, 255, 255, 0.25)',
-                        color: '#FFFFFF',
-                        fontSize: '12px',
-                        fontWeight: 800,
-                        flexShrink: 0
-                      }}
-                    >
-                      {currentItem.rating >= 8.5 ? 'U/A 16+' : 'U/A 13+'}
-                    </span>
-                    <p style={{ fontSize: '13px', color: '#D1D5DB', margin: 0, lineHeight: 1.5 }}>
-                      Recommended for ages {currentItem.rating >= 8.5 ? '16' : '13'} and up. May contain graphic violence, mature language, intense psychological sequences, and substance use.
-                    </p>
-                  </div>
-                </div>
-
-                <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
-                    Available Audio
-                  </h4>
-                  <p style={{ fontSize: '14px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
-                    {availableLanguages.join(', ')} [Original]
-                  </p>
-                </div>
-
-                <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '0 0 6px' }}>
-                    Subtitles
-                  </h4>
-                  <p style={{ fontSize: '14px', color: '#FFFFFF', fontWeight: 600, margin: 0 }}>
-                    English [CC], Hindi, Tamil, Telugu, Spanish
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 

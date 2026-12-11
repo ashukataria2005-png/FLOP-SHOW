@@ -57,4 +57,21 @@ export interface ContentItem {
   displayPriority?: number;
   seasons?: Season[]; // present if series
   status?: 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED';
+  ageRating?: string;
+  extendedDetails?: {
+    genres?: string[];
+    countries?: string[];
+    studios?: string[];
+    writers?: string[];
+    castDetailed?: Array<{ name: string; character?: string; profileUrl?: string }>;
+    imdbId?: string | null;
+    releaseDate?: string | null;
+    runtimeMinutes?: number | null;
+    seasonCount?: number;
+    episodeCount?: number;
+    status?: string | null;
+    certification?: string | null;
+    originalTitle?: string | null;
+    voteCount?: number | null;
+  } | null;
 }

@@ -338,7 +338,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
                   backgroundColor: 'rgba(255, 255, 255, 0.06)',
                   border: '1px solid rgba(255, 255, 255, 0.14)',
                   color: '#FFFFFF',
-                  fontSize: '13px',
+                  fontSize: '16px',
+                  fontWeight: 500,
                   outline: 'none',
                   boxSizing: 'border-box'
                 }}
@@ -381,20 +382,21 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '10px 14px',
+                  padding: '11px 14px',
                   borderRadius: '10px',
                   backgroundColor: isActive ? 'rgba(245, 166, 35, 0.12)' : 'transparent',
                   border: isActive ? '1px solid rgba(245, 166, 35, 0.3)' : '1px solid transparent',
                   color: isActive ? 'var(--brand-gold, #F5C518)' : '#D1D5DB',
-                  fontSize: '13.5px',
+                  fontSize: '16.5px',
+                  lineHeight: 1.35,
                   fontWeight: isActive ? 700 : 500,
                   cursor: 'pointer',
                   textAlign: 'left',
-                  transition: 'all 0.15s ease'
+                  transition: 'all 0.1s cubic-bezier(0.2, 0, 0, 1)'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <Icon size={17} color={isActive ? 'var(--brand-gold, #F5C518)' : '#9CA3AF'} />
+                  <Icon size={19} color={isActive ? 'var(--brand-gold, #F5C518)' : '#9CA3AF'} />
                   <span>{item.label}</span>
                 </div>
                 {item.badge && (

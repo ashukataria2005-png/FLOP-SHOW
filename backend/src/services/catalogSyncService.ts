@@ -807,6 +807,234 @@ export async function getTmdbDirectory(
   }));
 }
 
+export async function importCustomCatalog(options: {
+  type: 'MOVIE' | 'SERIES' | 'BOTH';
+  count: number;
+  yearFrom: number;
+  yearTo: number;
+  region: 'INDIAN' | 'HOLLYWOOD' | 'ALL';
+}): Promise<{
+  addedCount: number;
+  moviesAdded: number;
+  seriesAdded: number;
+  skippedCount: number;
+  beforeCount: number;
+  afterCount: number;
+}> {
+  await assertTmdbReachable();
+  const db = getAdapter();
+
+  const desiredCount = Math.max(1, Math.min(500, Number(options.count) || 50));
+  const yFrom = Math.max(1950, Math.min(2030, Number(options.yearFrom) || 2022));
+  const yTo = Math.max(yFrom, Math.min(2030, Number(options.yearTo) || 2026));
+  const dateFrom = `${yFrom}-01-01`;
+  const dateTo = `${yTo}-12-31`;
+
+  const { rows: existingRows } = await db.query(
+    `SELECT id, type, title, release_year, slug, tmdb_id FROM content;`
+  );
+  const existingTmdbKeys = new Set<string>();
+  const existingSlugs = new Set<string>();
+  const beforeCount = existingRows.length;
+
+  for (const r of existingRows as Array<{ type: string; slug: string; tmdb_id: string | null }>) {
+    if (r.slug) existingSlugs.add(r.slug.toLowerCase());
+    if (r.tmdb_id) existingTmdbKeys.add(`${r.type}:${String(r.tmdb_id).trim()}`);
+  }
+
+  const maxPages = Math.min(20, Math.max(4, Math.ceil(desiredCount / 15) + 2));
+  const endpoints: Array<{ type: 'MOVIE' | 'SERIES'; path: string }> = [];
+
+  const pushMovieEndpoints = () => {
+    for (let p = 1; p <= maxPages; p++) {
+      if (options.region === 'INDIAN') {
+        endpoints.push({
+          type: 'MOVIE',
+          path: `/discover/movie?with_origin_country=IN&primary_release_date.gte=${dateFrom}&primary_release_date.lte=${dateTo}&sort_by=popularity.desc&page=${p}`,
+        });
+        endpoints.push({
+          type: 'MOVIE',
+          path: `/discover/movie?with_original_language=hi&primary_release_date.gte=${dateFrom}&primary_release_date.lte=${dateTo}&sort_by=popularity.desc&page=${p}`,
+        });
+      } else if (options.region === 'HOLLYWOOD') {
+        endpoints.push({
+          type: 'MOVIE',
+          path: `/discover/movie?with_original_language=en&primary_release_date.gte=${dateFrom}&primary_release_date.lte=${dateTo}&sort_by=popularity.desc&vote_count.gte=25&page=${p}`,
+        });
+      } else {
+        endpoints.push({
+          type: 'MOVIE',
+          path: `/discover/movie?primary_release_date.gte=${dateFrom}&primary_release_date.lte=${dateTo}&sort_by=popularity.desc&vote_count.gte=15&page=${p}`,
+        });
+      }
+    }
+  };
+
+  const pushSeriesEndpoints = () => {
+    for (let p = 1; p <= maxPages; p++) {
+      if (options.region === 'INDIAN') {
+        endpoints.push({
+          type: 'SERIES',
+          path: `/discover/tv?with_origin_country=IN&first_air_date.gte=${dateFrom}&first_air_date.lte=${dateTo}&sort_by=popularity.desc&page=${p}`,
+        });
+        endpoints.push({
+          type: 'SERIES',
+          path: `/discover/tv?with_original_language=hi&first_air_date.gte=${dateFrom}&first_air_date.lte=${dateTo}&sort_by=popularity.desc&page=${p}`,
+        });
+      } else if (options.region === 'HOLLYWOOD') {
+        endpoints.push({
+          type: 'SERIES',
+          path: `/discover/tv?with_original_language=en&first_air_date.gte=${dateFrom}&first_air_date.lte=${dateTo}&sort_by=popularity.desc&vote_count.gte=15&page=${p}`,
+        });
+      } else {
+        endpoints.push({
+          type: 'SERIES',
+          path: `/discover/tv?first_air_date.gte=${dateFrom}&first_air_date.lte=${dateTo}&sort_by=popularity.desc&vote_count.gte=10&page=${p}`,
+        });
+      }
+    }
+  };
+
+  if (options.type === 'MOVIE' || options.type === 'BOTH') pushMovieEndpoints();
+  if (options.type === 'SERIES' || options.type === 'BOTH') pushSeriesEndpoints();
+
+  const pagesData = await mapConcurrent(endpoints, 6, async (ep) => {
+    const json = await fetchTmdbJson<{ results?: any[] }>(ep.path);
+    return { type: ep.type, results: json?.results || [] };
+  });
+
+  const candidates = new Map<string, CandidateEntry>();
+  for (const page of pagesData) {
+    for (const raw of page.results) {
+      if (!raw || typeof raw.id !== 'number') continue;
+      const title = String(raw.title || raw.name || '').trim();
+      if (!title || (!raw.poster_path && !raw.backdrop_path)) continue;
+
+      const tmdbId = String(raw.id);
+      const tmdbKey = `${page.type}:${tmdbId}`;
+      if (candidates.has(tmdbKey) || existingTmdbKeys.has(tmdbKey)) continue;
+
+      const dateStr = String(raw.release_date || raw.first_air_date || String(yTo));
+      const releaseYear = parseInt(dateStr.split('-')[0], 10) || yTo;
+      if (releaseYear < yFrom || releaseYear > yTo) continue;
+
+      const poster = raw.poster_path ? `${TMDB_IMG_POSTER}${raw.poster_path}` : `${TMDB_IMG_BACKDROP}${raw.backdrop_path}`;
+      const backdrop = raw.backdrop_path ? `${TMDB_IMG_BACKDROP}${raw.backdrop_path}` : poster;
+      const langCode = String(raw.original_language || 'en').toLowerCase();
+      const language = LANG_CODE_MAP[langCode] || (langCode ? langCode.toUpperCase() : 'English');
+      const rating = typeof raw.vote_average === 'number' && raw.vote_average > 0 ? Number(raw.vote_average.toFixed(1)) : 7.5;
+      const genreNames: string[] = Array.isArray(raw.genre_ids)
+        ? Array.from(new Set<string>(raw.genre_ids.map((gid: number) => TMDB_GENRE_NAMES[gid]).filter((g: string | undefined): g is string => Boolean(g))))
+        : ['Drama'];
+
+      candidates.set(tmdbKey, {
+        tmdbId,
+        type: page.type,
+        title,
+        description: String(raw.overview || `${title} (${releaseYear})`).trim(),
+        poster,
+        backdrop,
+        language,
+        releaseYear,
+        rating,
+        genreNames: genreNames.length > 0 ? genreNames : ['Drama'],
+        featured: rating >= 8.0 ? 1 : 0,
+      });
+    }
+  }
+
+  const genreMap = await ensureGenreMap();
+  const { rows: priceRows } = await db.query(
+    `SELECT key, value FROM app_settings WHERE key IN ('per_movie_price', 'per_series_price');`
+  );
+  let moviePricePaise = 3000;
+  let seriesPricePaise = 3500;
+  for (const pr of priceRows as Array<{ key: string; value: string }>) {
+    if (pr.key === 'per_movie_price') moviePricePaise = (parseInt(pr.value, 10) || 30) * 100;
+    if (pr.key === 'per_series_price') seriesPricePaise = (parseInt(pr.value, 10) || 35) * 100;
+  }
+
+  let addedCount = 0;
+  let moviesAdded = 0;
+  let seriesAdded = 0;
+  let skippedCount = 0;
+  const now = new Date().toISOString();
+
+  for (const cand of candidates.values()) {
+    if (addedCount >= desiredCount) break;
+    const tmdbKey = `${cand.type}:${cand.tmdbId}`;
+    if (existingTmdbKeys.has(tmdbKey)) {
+      skippedCount++;
+      continue;
+    }
+
+    const baseSlug = `${slugify(cand.title)}-${cand.releaseYear}`;
+    let finalSlug = baseSlug;
+    if (existingSlugs.has(finalSlug)) finalSlug = `${baseSlug}-${cand.tmdbId}`;
+    if (existingSlugs.has(finalSlug)) finalSlug = `${baseSlug}-${cand.type.toLowerCase()}-${cand.tmdbId}`;
+
+    const contentId = `tmdb-${cand.type === 'SERIES' ? 'tv' : 'movie'}-${cand.tmdbId}`;
+    const price = cand.type === 'SERIES' ? seriesPricePaise : moviePricePaise;
+
+    try {
+      await db.run(
+        `INSERT INTO content (
+           id, type, title, slug, description, poster, backdrop,
+           trailer_url, video_url, price, custom_price, language, release_year,
+           duration, age_rating, status, featured, category_label,
+           tagline, about, rating, director, cast_json, tmdb_id,
+           created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, NULL, ?, 'PUBLISHED', ?, NULL, NULL, ?, ?, NULL, '[]', ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING;`,
+        [
+          contentId,
+          cand.type,
+          cand.title,
+          finalSlug,
+          cand.description,
+          cand.poster,
+          cand.backdrop,
+          price,
+          cand.language,
+          cand.releaseYear,
+          cand.type === 'SERIES' ? 'U/A 16+' : 'U/A 13+',
+          cand.featured,
+          cand.description,
+          cand.rating,
+          cand.tmdbId,
+          now,
+          now,
+        ]
+      );
+
+      for (const gName of cand.genreNames.slice(0, 3)) {
+        const gid = await getOrCreateGenreId(gName, genreMap);
+        await db.run(
+          `INSERT INTO content_genres (content_id, genre_id) VALUES (?, ?) ON CONFLICT DO NOTHING;`,
+          [contentId, gid]
+        );
+      }
+
+      existingTmdbKeys.add(tmdbKey);
+      existingSlugs.add(finalSlug);
+      addedCount++;
+      if (cand.type === 'SERIES') seriesAdded++;
+      else moviesAdded++;
+    } catch {
+      skippedCount++;
+    }
+  }
+
+  return {
+    addedCount,
+    moviesAdded,
+    seriesAdded,
+    skippedCount,
+    beforeCount,
+    afterCount: beforeCount + addedCount,
+  };
+}
+
 let bootCatalogSyncStarted = false;
 
 export async function expandLatestIndianCatalog(minAddedOrTarget = 240): Promise<ExpandCatalogResult> {

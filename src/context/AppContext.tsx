@@ -1119,7 +1119,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               map.set(key, item);
             }
           }
-          return Array.from(map.values());
+          return Array.from(map.values())
+            .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())
+            .slice(0, 20);
         });
       }
     } catch {
@@ -1298,11 +1300,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         return !(p.contentId === progressData.contentId && !p.episodeId);
       });
-      const updated = [entry, ...filtered];
+      const updated = [entry, ...filtered].slice(0, 20);
       writeContinueWatchingCache(updated);
-      if (isAuthenticated) {
-        saveToStorage('watch_progress', updated);
-      }
+      saveToStorage('watch_progress', updated);
       return updated;
     });
   };

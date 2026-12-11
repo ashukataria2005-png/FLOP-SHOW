@@ -177,9 +177,9 @@ export const contentRepository = {
     }
 
     if (filters.search && filters.search.trim() !== '') {
-      whereConditions.push('(c.title LIKE ? OR c.description LIKE ? OR c.director LIKE ? OR c.slug LIKE ?)');
-      const term = `%${filters.search.trim()}%`;
-      whereParams.push(term, term, term, term);
+      whereConditions.push('(LOWER(c.title) LIKE ? OR LOWER(c.description) LIKE ? OR LOWER(c.director) LIKE ? OR LOWER(c.slug) LIKE ? OR c.tmdb_id LIKE ?)');
+      const term = `%${filters.search.trim().toLowerCase()}%`;
+      whereParams.push(term, term, term, term, term);
     }
 
     let orderBy = 'c.featured DESC, c.release_year DESC, c.created_at DESC';
@@ -254,6 +254,65 @@ export const contentRepository = {
         genres: genresByContentId.get(r.id) || []
       }, defaultPrices);
     });
+  },
+
+  async count(
+    filters: {
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED' | 'ALL';
+      type?: 'MOVIE' | 'SERIES';
+      genreSlug?: string;
+      featured?: boolean;
+      trendingOnly?: boolean;
+      search?: string;
+    } = {}
+  ): Promise<number> {
+    const db = getAdapter();
+    const joinParams: (string | number)[] = [];
+    const whereConditions: string[] = [];
+    const whereParams: (string | number)[] = [];
+
+    let genreJoin = '';
+    if (filters.genreSlug && filters.genreSlug.toLowerCase() !== 'all') {
+      genreJoin = `
+        JOIN content_genres cg ON c.id = cg.content_id
+        JOIN genres g ON cg.genre_id = g.id AND (g.slug = ? OR g.name = ?)
+      `;
+      joinParams.push(filters.genreSlug.toLowerCase(), filters.genreSlug);
+    }
+
+    if (filters.status && filters.status !== 'ALL') {
+      whereConditions.push("(c.status = ? OR (c.status IS NULL AND ? = 'PUBLISHED'))");
+      whereParams.push(filters.status, filters.status);
+    } else if (!filters.status) {
+      whereConditions.push("(c.status = 'PUBLISHED' OR c.status IS NULL OR c.status = 'ACTIVE' OR LOWER(c.status) = 'published' OR c.status = '')");
+    }
+
+    if (filters.type) {
+      whereConditions.push('c.type = ?');
+      whereParams.push(filters.type);
+    }
+
+    if (filters.featured !== undefined) {
+      whereConditions.push('c.featured = ?');
+      whereParams.push(filters.featured ? 1 : 0);
+    }
+
+    if (filters.trendingOnly) {
+      whereConditions.push('c.trending_position IS NOT NULL');
+    }
+
+    if (filters.search && filters.search.trim() !== '') {
+      whereConditions.push('(LOWER(c.title) LIKE ? OR LOWER(c.description) LIKE ? OR LOWER(c.director) LIKE ? OR LOWER(c.slug) LIKE ? OR c.tmdb_id LIKE ?)');
+      const term = `%${filters.search.trim().toLowerCase()}%`;
+      whereParams.push(term, term, term, term, term);
+    }
+
+    const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+    const { rows } = await db.query(
+      `SELECT COUNT(DISTINCT c.id) as cnt FROM content c ${genreJoin} ${whereClause};`,
+      [...joinParams, ...whereParams]
+    );
+    return Number((rows[0] as any)?.cnt || 0);
   },
 
   async findByIdOrSlug(idOrSlug: string): Promise<ContentRecord | null> {

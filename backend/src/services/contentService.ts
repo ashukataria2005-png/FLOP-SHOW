@@ -1,8 +1,10 @@
 import { contentRepository, ContentRecord, GenreRecord, SeasonRecord } from '../repositories/contentRepository.js';
 import { config } from '../config/env.js';
+import { getAdapter } from '../db/adapter.js';
 
 export interface ContentDetailsResponse extends ContentRecord {
   seasons?: SeasonRecord[];
+  extendedDetails?: Record<string, any> | null;
 }
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
@@ -88,12 +90,27 @@ export const contentService = {
 
     const item = await resolveAndPersistTmdbId(rawItem);
 
-    if (item.type === 'SERIES') {
-      const seasons = await contentRepository.getSeasonsWithEpisodes(item.id);
-      return { ...item, seasons };
+    let extendedDetails: Record<string, any> | null = null;
+    try {
+      const db = getAdapter();
+      const { rows } = await db.query(
+        `SELECT extra_json FROM metadata_enrichment_checklist WHERE content_id = ? LIMIT 1;`,
+        [item.id]
+      );
+      const rawExtra = (rows[0] as any)?.extra_json;
+      if (rawExtra && typeof rawExtra === 'string') {
+        extendedDetails = JSON.parse(rawExtra);
+      }
+    } catch {
+      // Table may not exist before migration 023 or parse failure
     }
 
-    return item;
+    if (item.type === 'SERIES') {
+      const seasons = await contentRepository.getSeasonsWithEpisodes(item.id);
+      return { ...item, seasons, extendedDetails };
+    }
+
+    return { ...item, extendedDetails };
   },
 
   async search(

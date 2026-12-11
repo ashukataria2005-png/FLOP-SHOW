@@ -6,9 +6,10 @@ import { getResolvedTop10 } from '../../utils/top10Rotation';
 interface Top10RowProps {
   catalog: ContentItem[];
   onSelect: (item: ContentItem) => void;
+  overrideItems?: ContentItem[];
 }
 
-export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect }) => {
+export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideItems }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
@@ -25,10 +26,13 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect }) => {
     };
   }, []);
 
-  // Compute 24-hour deterministic daily lineup or admin manual curated items
+  // Compute 24-hour deterministic daily lineup or admin curated items
   const { items: top10Items } = React.useMemo(() => {
+    if (Array.isArray(overrideItems) && overrideItems.length > 0) {
+      return { items: overrideItems.slice(0, 10) };
+    }
     return getResolvedTop10(catalog);
-  }, [catalog, updateTick]);
+  }, [catalog, updateTick, overrideItems]);
 
   const updateScrollState = () => {
     if (!scrollRef.current) return;

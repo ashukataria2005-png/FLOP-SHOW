@@ -21,9 +21,16 @@ import { telegramService } from '../services/telegramService.js';
 import {
   expandCatalogTo2000,
   expandLatestIndianCatalog,
+  importCustomCatalog,
   syncAllTmdbMetadata,
   getTmdbDirectory,
 } from '../services/catalogSyncService.js';
+import { homeCurationService, HOME_CURATION_ROW_DEFS } from '../services/homeCurationService.js';
+import {
+  getEnrichmentStatus,
+  resetEnrichmentChecklist,
+  runSingleEnrichmentTick,
+} from '../services/metadataEnricherWorker.js';
 
 export const adminRouter = Router();
 
@@ -278,23 +285,44 @@ adminRouter.post('/upload', requirePermission('catalog'), (req: Request, res: Re
 // ----------------------------------------------------------------------------
 adminRouter.get('/content', requirePermission('catalog'), async (req, res, next) => {
   try {
-    const { status, type, genre, featured, trending, search, sortBy, limit, offset, all } = req.query;
+    const { status, type, genre, featured, trending, search, sortBy, limit, offset, page, all } = req.query;
     const isAll = all === 'true' || all === '1';
-    const parsedLimit = isAll ? 5000 : (limit ? parseInt(limit as string, 10) : 5000);
+    const parsedLimit = isAll ? 5000 : (limit ? Math.max(1, Math.min(200, parseInt(limit as string, 10))) : 5000);
+    const parsedPage = page ? Math.max(1, parseInt(page as string, 10)) : 1;
+    const parsedOffset = offset ? Math.max(0, parseInt(offset as string, 10)) : (page ? (parsedPage - 1) * parsedLimit : 0);
 
-    const items = await adminService.listAllContent({
+    const filterArgs = {
       status: status as any,
       type: type as any,
       genreSlug: genre as string,
       featured: featured !== undefined && featured !== '' ? featured === 'true' : undefined,
       trendingOnly: trending === 'true',
       search: search as string,
-      sortBy: sortBy as any,
+    };
+
+    const [items, totalCount] = await Promise.all([
+      adminService.listAllContent({
+        ...filterArgs,
+        sortBy: sortBy as any,
+        limit: parsedLimit,
+        offset: parsedOffset,
+        all: isAll,
+      }),
+      contentRepository.count({
+        ...filterArgs,
+        status: filterArgs.status || 'ALL',
+      }),
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(totalCount / Math.max(1, parsedLimit)));
+    res.json({
+      count: items.length,
+      totalCount,
+      page: parsedPage,
       limit: parsedLimit,
-      offset: offset ? parseInt(offset as string, 10) : 0,
-      all: isAll,
+      totalPages,
+      items,
     });
-    res.json({ count: items.length, items });
   } catch (err) {
     next(err);
   }
@@ -1579,6 +1607,90 @@ adminRouter.post('/sync-tmdb-metadata', requirePermission('catalog'), async (req
     const limit = typeof req.body?.limit === 'number' ? req.body.limit : undefined;
     const result = await syncAllTmdbMetadata({ onlyIncomplete, limit, concurrency: 8 });
     res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Customizable Catalog Importer (Movies / Web Series / Both, count, year range, region)
+adminRouter.post('/import-catalog', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const rawType = String(req.body?.type || 'BOTH').toUpperCase();
+    const type: 'MOVIE' | 'SERIES' | 'BOTH' =
+      rawType === 'MOVIE' || rawType === 'SERIES' ? rawType : 'BOTH';
+    const rawRegion = String(req.body?.region || 'INDIAN').toUpperCase();
+    const region: 'INDIAN' | 'HOLLYWOOD' | 'ALL' =
+      rawRegion === 'INDIAN' || rawRegion === 'HOLLYWOOD' ? rawRegion : 'ALL';
+    const count = Math.max(1, Math.min(500, Number(req.body?.count) || 50));
+    const yearFrom = Math.max(1950, Math.min(2030, Number(req.body?.yearFrom) || 2022));
+    const yearTo = Math.max(yearFrom, Math.min(2030, Number(req.body?.yearTo) || 2026));
+
+    const result = await importCustomCatalog({ type, count, yearFrom, yearTo, region });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Dedicated Admin Home Row & Hero Slider Curator / Shuffler
+adminRouter.get('/home-curation', requirePermission('catalog'), async (_req, res, next) => {
+  try {
+    const curation = await homeCurationService.getConfig();
+    res.json({ rowsMeta: HOME_CURATION_ROW_DEFS, curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/home-curation', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const curation = await homeCurationService.saveConfig(req.body?.curation || req.body || {});
+    res.json({ success: true, curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/home-curation/shuffle', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const rowKey = String(req.body?.rowKey || '').trim();
+    if (!rowKey) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'rowKey is required.' } });
+      return;
+    }
+    const candidateIds = Array.isArray(req.body?.candidateIds) ? req.body.candidateIds : undefined;
+    const curation = await homeCurationService.shuffleRow(rowKey, candidateIds);
+    res.json({ success: true, curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 24/7 1-Minute TMDB Background Enricher Status & Controls
+adminRouter.get('/enrichment-status', requirePermission('catalog'), async (_req, res, next) => {
+  try {
+    const status = await getEnrichmentStatus();
+    res.json({ success: true, status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/enrichment-reset', requirePermission('catalog'), async (_req, res, next) => {
+  try {
+    await resetEnrichmentChecklist();
+    const status = await getEnrichmentStatus();
+    res.json({ success: true, message: 'Enrichment checklist cleared.', status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/enrichment-tick', requirePermission('catalog'), async (_req, res, next) => {
+  try {
+    const result = await runSingleEnrichmentTick();
+    const status = await getEnrichmentStatus();
+    res.json({ success: true, result, status });
   } catch (err) {
     next(err);
   }

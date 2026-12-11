@@ -661,82 +661,122 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
           {savedItems.length > 0 ? (
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
-                gap: '16px'
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
               }}
             >
               {savedItems.map(item => (
                 <div
                   key={item.id}
                   style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderRadius: '14px',
+                    backgroundColor: 'var(--bg-surface, #12121A)',
+                    borderRadius: '12px',
                     border: '1px solid rgba(255, 255, 255, 0.08)',
-                    overflow: 'hidden',
+                    padding: '10px',
                     display: 'flex',
-                    flexDirection: 'column',
-                    position: 'relative',
-                    boxShadow: '0 4px 16px rgba(0,0,0,0.3)'
+                    alignItems: 'center',
+                    gap: '12px',
+                    boxShadow: '0 2px 10px rgba(0,0,0,0.25)'
                   }}
                 >
                   <div
                     onClick={() => onSelectItem ? onSelectItem(item) : onNavigate('search', item.title)}
-                    style={{ position: 'relative', width: '100%', aspectRatio: '2/3', cursor: 'pointer', backgroundColor: '#14141E' }}
+                    style={{
+                      position: 'relative',
+                      width: '108px',
+                      height: '64px',
+                      borderRadius: '8px',
+                      overflow: 'hidden',
+                      flexShrink: 0,
+                      cursor: 'pointer',
+                      backgroundColor: '#14141E'
+                    }}
                   >
                     <img
-                      src={item.posterUrl || item.backdropUrl}
+                      src={item.backdropUrl || item.posterUrl}
                       alt={item.title}
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
-                    <div style={{ position: 'absolute', top: '8px', right: '8px', padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(10, 10, 15, 0.85)', fontSize: '11px', fontWeight: 800, color: 'var(--brand-gold)' }}>
+                    <div
+                      style={{
+                        position: 'absolute',
+                        bottom: '4px',
+                        left: '4px',
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        backgroundColor: 'rgba(10, 10, 15, 0.85)',
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        color: 'var(--brand-gold, #F5C518)'
+                      }}
+                    >
                       ★ {item.rating.toFixed(1)}
                     </div>
                   </div>
-                  <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, justifyContent: 'space-between' }}>
-                    <div>
-                      <h4
-                        onClick={() => onSelectItem ? onSelectItem(item) : onNavigate('search', item.title)}
-                        style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF', margin: '0 0 2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' }}
-                      >
-                        {item.title}
-                      </h4>
-                      <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>
-                        {item.releaseYear} • {item.type}
-                      </div>
+
+                  <div
+                    onClick={() => onSelectItem ? onSelectItem(item) : onNavigate('search', item.title)}
+                    style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
+                  >
+                    <h4
+                      style={{
+                        fontSize: '14.5px',
+                        fontWeight: 700,
+                        color: '#FFFFFF',
+                        margin: '0 0 4px',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis'
+                      }}
+                    >
+                      {item.title}
+                    </h4>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#9CA3AF' }}>
+                      <span>{item.releaseYear}</span>
+                      <span>•</span>
+                      <span style={{ textTransform: 'uppercase', fontSize: '10.5px', fontWeight: 700, color: '#D1D5DB' }}>
+                        {item.type === 'series' ? 'Web Series' : 'Movie'}
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <button
-                        onClick={() => onSelectItem ? onSelectItem(item) : onNavigate('search', item.title)}
-                        style={{
-                          flex: 1,
-                          padding: '7px 8px',
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--brand-gold)',
-                          color: '#0E0E12',
-                          border: 'none',
-                          fontWeight: 800,
-                          fontSize: '12px',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Watch
-                      </button>
-                      <button
-                        onClick={() => toggleMyList(item.id)}
-                        title="Remove from saved list"
-                        style={{
-                          padding: '7px 8px',
-                          borderRadius: '6px',
-                          backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          color: '#9CA3AF',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                    <button
+                      onClick={() => onSelectItem ? onSelectItem(item) : onNavigate('search', item.title)}
+                      style={{
+                        padding: '7px 14px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--brand-gold, #F5C518)',
+                        color: '#0E0E12',
+                        border: 'none',
+                        fontWeight: 800,
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                        touchAction: 'manipulation'
+                      }}
+                    >
+                      Watch
+                    </button>
+                    <button
+                      onClick={() => toggleMyList(item.id)}
+                      title="Remove from saved list"
+                      aria-label={`Remove ${item.title} from saved list`}
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                        color: '#9CA3AF',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        touchAction: 'manipulation'
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 </div>
               ))}

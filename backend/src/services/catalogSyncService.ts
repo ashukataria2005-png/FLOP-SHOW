@@ -563,28 +563,35 @@ export async function syncAllTmdbMetadata(
           tmdb.videos.results.find((v: any) => v.site === 'YouTube')
         : null;
 
+      const nextCastJson = castArr.length > 0 ? JSON.stringify(castArr) : null;
+      const nextPoster =
+        (!item.poster || !item.poster.trim()) && tmdb.poster_path
+          ? `${TMDB_IMG_POSTER}${tmdb.poster_path}`
+          : null;
+      const nextBackdrop =
+        (!item.backdrop || !item.backdrop.trim()) && tmdb.backdrop_path
+          ? `${TMDB_IMG_BACKDROP}${tmdb.backdrop_path}`
+          : null;
+
       await db.run(
         `UPDATE content
          SET duration = COALESCE(?, duration),
              rating = COALESCE(?, rating),
              director = COALESCE(?, director),
-             cast_json = CASE WHEN ? != '[]' THEN ? ELSE cast_json END,
+             cast_json = COALESCE(?, cast_json),
              trailer_url = COALESCE(?, trailer_url),
-             poster = CASE WHEN ? IS NOT NULL AND (poster IS NULL OR poster = '') THEN ? ELSE poster END,
-             backdrop = CASE WHEN ? IS NOT NULL AND (backdrop IS NULL OR backdrop = '') THEN ? ELSE backdrop END,
+             poster = COALESCE(?, poster),
+             backdrop = COALESCE(?, backdrop),
              updated_at = ?
          WHERE id = ?;`,
         [
           realDuration,
           rating ?? null,
           directorCrew?.name || null,
-          JSON.stringify(castArr),
-          JSON.stringify(castArr),
+          nextCastJson,
           yt?.key ? `https://www.youtube.com/watch?v=${yt.key}` : null,
-          tmdb.poster_path ? `${TMDB_IMG_POSTER}${tmdb.poster_path}` : null,
-          tmdb.poster_path ? `${TMDB_IMG_POSTER}${tmdb.poster_path}` : null,
-          tmdb.backdrop_path ? `${TMDB_IMG_BACKDROP}${tmdb.backdrop_path}` : null,
-          tmdb.backdrop_path ? `${TMDB_IMG_BACKDROP}${tmdb.backdrop_path}` : null,
+          nextPoster,
+          nextBackdrop,
           new Date().toISOString(),
           item.id,
         ]

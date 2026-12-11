@@ -9,6 +9,8 @@ import {
 } from '../../utils/mediaUrl';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import { AdPreroll } from './AdPreroll';
+import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../../utils/adSessionTracker';
 import { ServerSwitcherBar } from './core/ServerSwitcherBar';
 import {
   usePopupBlocker,
@@ -99,7 +101,20 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   onNextEpisode,
   hasNextEpisode,
 }) => {
-  const { saveWatchProgress, showToast } = useApp();
+  const { saveWatchProgress, showToast, adsConfig } = useApp();
+  const [showPrerollAd, setShowPrerollAd] = useState<boolean>(() =>
+    Boolean(source && source.mediaType === 'MAIN' && shouldPlayFirstPartyAd(adsConfig, source.contentId))
+  );
+
+  // Re-evaluate first-party Admin pre-roll ad whenever a new title/episode playback starts
+  useEffect(() => {
+    if (!source || source.mediaType !== 'MAIN') {
+      setShowPrerollAd(false);
+      return;
+    }
+    const shouldPlay = shouldPlayFirstPartyAd(adsConfig, source.contentId);
+    setShowPrerollAd(shouldPlay);
+  }, [source?.url, source?.contentId, source?.episodeId, source?.mediaType]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<HlsType | null>(null);
@@ -469,7 +484,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const embedWatchSecRef = useRef<number>(0);
   useEffect(() => {
     const isYT = source ? parseYouTubeUrl(source.url).isYouTube : false;
-    if (isYT || !source || !source.contentId || source.mediaType === 'TRAILER') return;
+    if (showPrerollAd || isYT || !source || !source.contentId || source.mediaType === 'TRAILER') return;
 
     if (isEmbed && activeUrl) {
       const estDuration = Math.max(source.durationSeconds || 5400, 1800);
@@ -507,7 +522,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         progressIntervalRef.current = null;
       }
     };
-  }, [isPlaying, isEmbed, activeUrl, source, recordProgress]);
+  }, [isPlaying, isEmbed, activeUrl, source, recordProgress, showPrerollAd]);
 
   // Save progress on unmount / close and tab unload
   useEffect(() => {
@@ -538,8 +553,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   }, [recordProgress]);
 
   // Initialize video stream: Dynamic hls.js import for HLS or native HTML5 <video>
+  // Pause main media initialization until first-party Admin pre-roll ad completes.
   useEffect(() => {
-    if (!activeUrl || isYouTube || isEmbed) return;
+    if (showPrerollAd || !activeUrl || isYouTube || isEmbed) return;
 
     const video = videoRef.current;
     if (!video) return;
@@ -688,11 +704,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [activeUrl, activeServer?.kind, isYouTube, isEmbed, source?.format, source?.initialTimeSeconds, source?.maxResolution, source?.mimeType, seekToInitialTime, tryAdvanceNextServer]);
+  }, [activeUrl, activeServer?.kind, isYouTube, isEmbed, source?.format, source?.initialTimeSeconds, source?.maxResolution, source?.mimeType, seekToInitialTime, tryAdvanceNextServer, showPrerollAd]);
 
-  // Record embed playback start immediately in Continue Watching
+  // Record embed playback start immediately in Continue Watching (once pre-roll ad finishes)
   useEffect(() => {
-    if (!source || !source.contentId || source.mediaType === 'TRAILER') return;
+    if (showPrerollAd || !source || !source.contentId || source.mediaType === 'TRAILER') return;
     if (!isEmbed || isYouTube) return;
 
     saveWatchProgress({
@@ -1108,7 +1124,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             referrerPolicy="origin"
           />
         </div>
-      ) : isEmbed ? (
+      ) : isEmbed && !showPrerollAd ? (
         /* ------------------------------------------------------------------ */
         /* 2. SANDBOXED EMBED IFRAME FALLBACK                                 */
         /* ------------------------------------------------------------------ */
@@ -2312,6 +2328,17 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* First-Party Admin Pre-Roll Ad (never blocked by third-party popup blockers or direct HLS/MP4) */}
+      {showPrerollAd && adsConfig && (
+        <AdPreroll
+          adConfig={adsConfig}
+          onComplete={() => {
+            markFirstPartyAdPlayed(source?.contentId);
+            setShowPrerollAd(false);
+          }}
+          onClose={handleClose}
+        />
       )}
     </div>
   );

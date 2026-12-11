@@ -16,6 +16,7 @@ export interface AdConfig {
   durationSeconds: number;
   skipEnabled: boolean;
   skipAfterSeconds: number;
+  replayAdOnReopen?: boolean;
   title?: string;
   clickUrl?: string;
 }

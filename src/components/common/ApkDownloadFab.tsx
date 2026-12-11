@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Download, X } from 'lucide-react';
+import { API_BASE_URL } from '../../services/api';
 
 interface ApkDownloadFabProps {
   apkDownloadUrl?: string;
@@ -48,13 +49,17 @@ function readStoredPos(): FabPos {
 }
 
 export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
-  apkDownloadUrl = 'https://flop-show-1.onrender.com/api/app/download-apk',
+  apkDownloadUrl,
   hidden = false,
 }) => {
+  const defaultEndpoint = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
   const effectiveApkUrl =
-    apkDownloadUrl && apkDownloadUrl.trim() && apkDownloadUrl.trim() !== '/app-release.apk'
+    apkDownloadUrl &&
+    apkDownloadUrl.trim() &&
+    apkDownloadUrl.trim() !== '/app-release.apk' &&
+    !/github\.com/i.test(apkDownloadUrl)
       ? apkDownloadUrl.trim()
-      : 'https://flop-show-1.onrender.com/api/app/download-apk';
+      : defaultEndpoint;
   const [pos, setPos] = useState<FabPos>(readStoredPos);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -65,7 +70,8 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
     origX: number;
     origY: number;
     movedDist: number;
-  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, movedDist: 0 });
+    downTime: number;
+  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, movedDist: 0, downTime: 0 });
 
   useEffect(() => {
     const onResize = () => {
@@ -93,6 +99,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
       origX: pos.x,
       origY: pos.y,
       movedDist: 0,
+      downTime: Date.now(),
     };
   };
 
@@ -106,14 +113,15 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
 
   const handlePointerUp = () => {
     if (!dragRef.current.active) return;
-    const wasTap = dragRef.current.movedDist < 6;
+    const holdDuration = Date.now() - dragRef.current.downTime;
+    const isClickOnly = dragRef.current.movedDist < 6 && holdDuration <= 280;
     dragRef.current.active = false;
     try {
       localStorage.setItem(FAB_POS_KEY, JSON.stringify(pos));
     } catch {
       // Ignore storage write error
     }
-    if (wasTap) {
+    if (isClickOnly) {
       setConfirmOpen(true);
     }
   };
@@ -121,8 +129,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
   const triggerDownload = () => {
     const link = document.createElement('a');
     link.href = effectiveApkUrl;
-    link.setAttribute('download', 'MyStakeIndia-FlopShow.apk');
-    link.rel = 'noopener noreferrer';
+    link.setAttribute('download', 'MyStakeIndia.apk');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

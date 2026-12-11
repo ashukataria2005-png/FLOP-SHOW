@@ -4,6 +4,8 @@
 - `src/context/AppContext.tsx` — Central `useApp()` provider:
   - Auth session (`user`, `isAuthenticated`, `login`, `signup`, `logout`)
   - Catalog & stale-while-revalidate cache (`flopshow_catalog_cache_v1`)
+  - First-party Admin Ads config (`adsConfig`, `flopshow_ads_config_v1`)
+  - **Silent Background Auto-Sync** (`25s` interval + `visibilitychange`) refreshing `/settings`, `/content/ads`, `/content/home-curation`, and `/content` cleanly without spinners, scroll resets, or playback interruption
   - Watch progress & Continue Watching cache (`flopshow_continue_watching_v1`)
   - Monetization & Plans master switch (`plansEnabled`, `canWatch`, `monetizationMode`, `activeSubscription`, `userWatchPasses`)
   - Player orchestration (`startPlaying`, `playTrailer`, `closePlayer`, `activeMediaSource`)
@@ -11,7 +13,7 @@
 
 ## Viewer Pages (`src/pages/`)
 - `src/pages/DiscoverPage.tsx` — Homepage with deterministic **6-hour bucket hero rotation** (`releaseYear >= 2024` only) visible on mobile & desktop above Continue Watching, Admin-curated **Home Row & Hero Slider overrides** (`/api/content/home-curation`), **Continue Watching capped to latest 10 items** sorted by `updatedAt DESC` whose card click opens **`DetailsPage`** with `?resume=1` auto-resume, and Indian-first Home rails (`2022–2026`)
-- `src/pages/DetailsPage.tsx` — Movie/Series details, clean `"Back"` button, inline prefetch player with **15s live watch-progress tracking** (immediate + interval + unmount), `?resume=1`/`autoResume` playback resumption at saved timestamp & TV episode, full rich **`More Details`** tab (tagline, synopsis, directors, writers, detailed cast, studios, countries, release date, runtime/seasons/episodes, certification, rating), and Indian-first More Like This recommendations
+- `src/pages/DetailsPage.tsx` — Movie/Series details, clean `"Back"` button, **First-party `AdPreroll` playback** respecting `replayAdOnReopen` (`adSessionTracker.ts`), inline prefetch player with **15s live watch-progress tracking** (immediate + interval + unmount), `?resume=1`/`autoResume` playback resumption at saved timestamp & TV episode, full rich **`More Details`** tab, and Indian-first More Like This recommendations
 - `src/pages/SearchPage.tsx` — Search bar (supports `?q=` / drawer `q:` prefill + `tmdb_id` match), filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
 - `src/pages/PlansPage.tsx` — 3 **independent collapsible dropdown accordions** (`Single Title`, `Watch Pass`, `VIP Plans` — all 3 can be closed simultaneously) with compact cards
 - `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`) with `Renew` actions and clean live remaining-time pills (`2d 14h left`, `5h 25m left`, `42m left`) with final-hours red alert (`<= 6h` for 24H, `<= 24h` for 3D, `<= 48h` for 7D+/VIP, pulsing when `<= 1h`)
@@ -20,7 +22,7 @@
 
 ## Navigation & Home Components
 - `src/components/common/Logo.tsx` — Always-active clickable brand logo (`z-index: 1200`, `pointer-events: auto !important`, animated sub-layers `pointer-events: none`), instantly dismisses open drawers/modals/player and jumps to `/` Home top
-- `src/components/common/ApkDownloadFab.tsx` — Draggable circular Official App APK Download button (`localStorage` persisted position, confirmation modal, automatically hidden when Video Player, Checkout/Payment, WatchPass, or VIP Plans pages/modals are open)
+- `src/components/common/ApkDownloadFab.tsx` — Click-only (`<6px` & `<=280ms`, hold/drag never opens modal) draggable circular Official App APK Download button directly downloading `MyStakeIndia.apk` from `/api/app/download-apk` (no GitHub redirect; hidden during Player, Checkout/Payment, WatchPass, or VIP Plans)
 - `src/components/home/ContentSection.tsx` & `src/components/cards/ContentCard.tsx` — Memoized (`React.memo`) horizontal rail capped at `24` cards/row for instant `<16ms` Home/Back rendering
 - `src/components/navigation/Header.tsx` — Clean top bar (`z-index: 1100`) with always-active `Logo` on the left, desktop nav links, mobile search button, plan pill, and profile avatar (hamburger removed from top header)
 - `src/components/navigation/BottomNav.tsx` — Mobile bottom nav with **leftmost Hamburger `Menu` toggle** (`toggleMobileMenu`), followed by `Discover`, `All Plans`, `My Library`, `Profile` (`Search` removed; `touch-action: manipulation`, safe-area padding)
@@ -33,7 +35,7 @@
 - `src/components/cards/ContentCard.tsx` — Catalog poster card with badges
 
 ## Video Player (`src/components/player/`)
-- `src/components/player/MediaPlayer.tsx` — Primary full-screen player (MovieBox MP4 + HLS + Multi-Audio + VTT Subtitles + Pre-roll Ads + Orientation + Zoom + Cast; no VidSrc/embed server switcher)
+- `src/components/player/MediaPlayer.tsx` — Primary full-screen player (MovieBox MP4 + HLS + Multi-Audio + VTT Subtitles + **First-party Admin `AdPreroll`** respecting `replayAdOnReopen` & immune to third-party popup blocker + Orientation + Zoom + Cast)
 - `src/components/player/VideoPlayer.tsx` — Context-bound player overlay
 - `src/components/player/AdPreroll.tsx` — Pre-roll ad countdown & sponsor fallback
 - `src/components/player/core/MediaPlayerContainer.tsx` & `PlayerControls.tsx` — Core player container & control bar

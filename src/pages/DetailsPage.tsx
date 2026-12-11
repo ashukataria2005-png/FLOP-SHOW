@@ -3,6 +3,8 @@ import { ContentItem, Episode } from '../types/content';
 import { useApp } from '../context/AppContext';
 import { EpisodeCard } from '../components/cards/EpisodeCard';
 import { api } from '../services/api';
+import { AdPreroll } from '../components/player/AdPreroll';
+import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../utils/adSessionTracker';
 import {
   DEFAULT_ACCENT_HEX,
   buildProviderChain,
@@ -64,7 +66,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     isAuthenticated,
     showToast,
     theme,
-    setIsInlinePlayerActive
+    setIsInlinePlayerActive,
+    adsConfig
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
@@ -359,6 +362,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const inlineElapsedRef = useRef<number>(0);
   const autoResumeTriggeredRef = useRef<boolean>(false);
+  const [showInlineAd, setShowInlineAd] = useState<boolean>(false);
+  const pendingAdEpisodeRef = useRef<Episode | undefined>(undefined);
+
+  // Reset per-launch ad guard when navigating between titles
+  useEffect(() => {
+    setShowInlineAd(false);
+    pendingAdEpisodeRef.current = undefined;
+  }, [item.id]);
 
   const persistInlineProgress = useCallback(
     (curSeconds: number, ep?: Episode) => {
@@ -458,6 +469,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
     if (hasDirect) {
       startPlaying(currentItem, targetEp);
+    } else if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
+      pendingAdEpisodeRef.current = targetEp;
+      setShowInlineAd(true);
     } else {
       revealInlineEmbed(targetEp);
     }
@@ -588,8 +602,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         directUrl !== currentItem.trailerUrl &&
         /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
 
-      if (!hasDirect && revealInlineEmbed(targetEp)) {
-        return;
+      if (!hasDirect) {
+        if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
+          pendingAdEpisodeRef.current = targetEp;
+          setShowInlineAd(true);
+          return;
+        }
+        if (revealInlineEmbed(targetEp)) {
+          return;
+        }
       }
 
       setLaunchingPlay(true);
@@ -615,8 +636,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       const hasDirect =
         Boolean(directUrl) && /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
 
-      if (!hasDirect && revealInlineEmbed(episode)) {
-        return;
+      if (!hasDirect) {
+        if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
+          pendingAdEpisodeRef.current = episode;
+          setShowInlineAd(true);
+          return;
+        }
+        if (revealInlineEmbed(episode)) {
+          return;
+        }
       }
 
       setLaunchingPlay(true);
@@ -703,7 +731,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         }}
       >
         {/* Permanent inline prefetch iframe sized strictly to the hero box */}
-        {(inlineEmbedUrl || prefetchUrl) && (
+        {(inlineEmbedUrl || prefetchUrl) && !showInlineAd && (
           <iframe
             key="vidlink-inline-frame"
             ref={inlineIframeRef}
@@ -1746,6 +1774,22 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           }
         }
       `}</style>
+
+      {/* First-Party Admin Pre-Roll Ad before Inline Embed Movie / Episode Playback */}
+      {showInlineAd && adsConfig && (
+        <AdPreroll
+          adConfig={adsConfig}
+          onComplete={() => {
+            markFirstPartyAdPlayed(currentItem.id);
+            setShowInlineAd(false);
+            revealInlineEmbed(pendingAdEpisodeRef.current);
+          }}
+          onClose={() => {
+            setShowInlineAd(false);
+            pendingAdEpisodeRef.current = undefined;
+          }}
+        />
+      )}
     </div>
   );
 };

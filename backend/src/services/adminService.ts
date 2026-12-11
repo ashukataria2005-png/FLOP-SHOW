@@ -907,6 +907,7 @@ export const adminService = {
       durationSeconds: parseInt(settings.ad_duration_seconds || '10', 10) || 10,
       skipEnabled: settings.ad_skip_enabled !== 'false',
       skipAfterSeconds: parseInt(settings.ad_skip_after_seconds || '5', 10) || 5,
+      replayAdOnReopen: settings.ad_replay_on_reopen !== 'false',
       title: settings.ad_title || 'Advertisement',
       clickUrl: settings.ad_click_url || '',
     };
@@ -919,6 +920,7 @@ export const adminService = {
     durationSeconds?: number;
     skipEnabled?: boolean;
     skipAfterSeconds?: number;
+    replayAdOnReopen?: boolean;
     title?: string;
     clickUrl?: string;
   }) {
@@ -929,6 +931,7 @@ export const adminService = {
     if (cfg.durationSeconds !== undefined) toUpdate.ad_duration_seconds = String(cfg.durationSeconds);
     if (cfg.skipEnabled !== undefined) toUpdate.ad_skip_enabled = String(cfg.skipEnabled);
     if (cfg.skipAfterSeconds !== undefined) toUpdate.ad_skip_after_seconds = String(cfg.skipAfterSeconds);
+    if (cfg.replayAdOnReopen !== undefined) toUpdate.ad_replay_on_reopen = String(cfg.replayAdOnReopen);
     if (cfg.title !== undefined) toUpdate.ad_title = String(cfg.title);
     if (cfg.clickUrl !== undefined) toUpdate.ad_click_url = String(cfg.clickUrl);
 

@@ -35,6 +35,7 @@ export const AdminAdsPage: React.FC<AdminAdsPageProps> = () => {
   const [durationSeconds, setDurationSeconds] = useState(10);
   const [skipEnabled, setSkipEnabled] = useState(true);
   const [skipAfterSeconds, setSkipAfterSeconds] = useState(5);
+  const [replayAdOnReopen, setReplayAdOnReopen] = useState(true);
   const [title, setTitle] = useState('Advertisement');
   const [clickUrl, setClickUrl] = useState('');
 
@@ -76,6 +77,7 @@ export const AdminAdsPage: React.FC<AdminAdsPageProps> = () => {
         setDurationSeconds(Number(res.durationSeconds) || 10);
         setSkipEnabled(Boolean(res.skipEnabled));
         setSkipAfterSeconds(Number(res.skipAfterSeconds) || 5);
+        setReplayAdOnReopen(res.replayAdOnReopen !== false);
         setTitle(res.title || 'Advertisement');
         setClickUrl(res.clickUrl || '');
       }
@@ -194,6 +196,7 @@ export const AdminAdsPage: React.FC<AdminAdsPageProps> = () => {
         durationSeconds: Math.max(1, Number(durationSeconds)),
         skipEnabled,
         skipAfterSeconds: Math.max(0, Number(skipAfterSeconds)),
+        replayAdOnReopen,
         title: title.trim(),
         clickUrl: clickUrl.trim()
       });
@@ -1041,6 +1044,34 @@ export const AdminAdsPage: React.FC<AdminAdsPageProps> = () => {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Replay Ad on Back & Re-Open Toggle */}
+          <div
+            style={{
+              paddingTop: '16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px'
+            }}
+          >
+            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={replayAdOnReopen}
+                onChange={e => setReplayAdOnReopen(e.target.checked)}
+                style={{ width: '18px', height: '18px', accentColor: 'var(--brand-gold, #F5C518)' }}
+              />
+              <span style={{ fontSize: '14px', fontWeight: 700, color: replayAdOnReopen ? '#FFFFFF' : '#9CA3AF' }}>
+                Show Ad Again When User Goes Back &amp; Re-Opens Same Movie/Series
+              </span>
+            </label>
+            <span style={{ fontSize: '12.5px', color: '#9CA3AF', paddingLeft: '28px' }}>
+              {replayAdOnReopen
+                ? 'Active: Pre-roll ad plays every time the user returns from or re-opens any movie or episode.'
+                : 'Off: Pre-roll ad plays once per title per session; returning to the same movie or series skips repeating the ad.'}
+            </span>
           </div>
         </div>
 

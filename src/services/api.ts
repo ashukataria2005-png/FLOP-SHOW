@@ -548,12 +548,16 @@ export const api = {
       durationSeconds: number;
       skipEnabled: boolean;
       skipAfterSeconds: number;
+      replayAdOnReopen: boolean;
       title: string;
       clickUrl: string;
     }> {
       try {
         const data = await request<{ ads: any }>('/content/ads');
-        return data.ads;
+        return {
+          ...data.ads,
+          replayAdOnReopen: data?.ads?.replayAdOnReopen !== false,
+        };
       } catch {
         return {
           enabled: false,
@@ -562,6 +566,7 @@ export const api = {
           durationSeconds: 10,
           skipEnabled: true,
           skipAfterSeconds: 5,
+          replayAdOnReopen: true,
           title: 'Advertisement',
           clickUrl: ''
         };
@@ -1596,11 +1601,15 @@ export const api = {
       durationSeconds: number;
       skipEnabled: boolean;
       skipAfterSeconds: number;
+      replayAdOnReopen: boolean;
       title: string;
       clickUrl: string;
     }> {
       const data = await request<{ success: boolean; ads: any }>('/admin/ads');
-      return data.ads;
+      return {
+        ...data.ads,
+        replayAdOnReopen: data?.ads?.replayAdOnReopen !== false,
+      };
     },
 
     async updateAdsConfig(payload: {
@@ -1610,6 +1619,7 @@ export const api = {
       durationSeconds?: number;
       skipEnabled?: boolean;
       skipAfterSeconds?: number;
+      replayAdOnReopen?: boolean;
       title?: string;
       clickUrl?: string;
     }) {

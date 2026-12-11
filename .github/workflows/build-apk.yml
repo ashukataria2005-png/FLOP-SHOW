@@ -36,16 +36,28 @@ jobs:
 
       - name: Prepare APK Asset
         run: |
-          mkdir -p dist-apk
+          mkdir -p dist-apk public/downloads
           APK_PATH=$(find android-app/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "Built APK: $APK_PATH"
           cp "$APK_PATH" dist-apk/mystakeindia-latest.apk
+          cp "$APK_PATH" public/downloads/MyStakeIndia.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mystakeindia-latest-apk
           path: dist-apk/mystakeindia-latest.apk
+
+      - name: Commit Built APK for Direct Server Download
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/downloads/MyStakeIndia.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(apk): publish latest auto-built MyStakeIndia.apk [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          fi
 
       - name: Publish Latest APK to GitHub Releases
         uses: softprops/action-gh-release@v2

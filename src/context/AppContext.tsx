@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { User, WatchProgress } from '../types/user';
 import { WalletTransaction, PurchaseRecord } from '../types/transaction';
 import { ContentItem, Episode } from '../types/content';
@@ -11,6 +11,7 @@ import {
 import { loadFromStorage, saveToStorage } from '../utils/storage';
 import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
+import { AdConfig } from '../components/player/AdPreroll';
 import { enterLandscapeFullscreen, exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
 import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
@@ -215,6 +216,7 @@ interface AppContextType {
   subscriptionTargetStep: 'choose' | 'pay';
 
   // Monetization Mode & Subscriptions
+  adsConfig: AdConfig | null;
   plansEnabled: boolean;
   setPlansEnabled: (enabled: boolean) => void;
   canWatch: (item?: ContentItem | null) => boolean;
@@ -446,6 +448,40 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Toast state
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  // First-Party Admin Ads configuration (hydrated from cache for instant availability)
+  const [adsConfig, setAdsConfigState] = useState<AdConfig | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem('flopshow_ads_config_v1');
+      if (!raw) return null;
+      return JSON.parse(raw) as AdConfig;
+    } catch {
+      return null;
+    }
+  });
+  const setAdsConfig = (next: AdConfig | null) => {
+    setAdsConfigState(next);
+    try {
+      if (next) {
+        localStorage.setItem('flopshow_ads_config_v1', JSON.stringify(next));
+      } else {
+        localStorage.removeItem('flopshow_ads_config_v1');
+      }
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const activeMediaSourceRef = useRef<MediaPlayerSource | null>(null);
+  useEffect(() => {
+    activeMediaSourceRef.current = activeMediaSource;
+  }, [activeMediaSource]);
+
+  const lastSettingsSigRef = useRef<string>('');
+  const lastAdsSigRef = useRef<string>('');
+  const lastCurationSigRef = useRef<string>('');
+  const lastCatalogSigRef = useRef<string>('');
 
   // Monetization Mode & Subscription states
   const [plansEnabled, setPlansEnabledState] = useState<boolean>(() => {
@@ -726,12 +762,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       withStartupTimeout(refreshMonetizationConfig(), 4000),
       withStartupTimeout(
         api.content.getPublicSettings().then(pub => {
+          lastSettingsSigRef.current = JSON.stringify(pub);
           setPlansEnabled(pub.plansEnabled);
           if (pub.apkDownloadUrl) {
             setApkDownloadUrl(pub.apkDownloadUrl);
           }
           if (pub.app_theme === 'netflix-red' || pub.app_theme === 'flopshow-gold') {
             setTheme(pub.app_theme as AppTheme);
+          }
+        }),
+        4000
+      ),
+      withStartupTimeout(
+        api.content.getAdsConfig().then(ads => {
+          lastAdsSigRef.current = JSON.stringify(ads);
+          setAdsConfig(ads);
+        }),
+        4000
+      ),
+      withStartupTimeout(
+        api.content.getHomeCuration().then(cur => {
+          if (cur?.updatedAt) {
+            lastCurationSigRef.current = cur.updatedAt;
           }
         }),
         4000
@@ -801,6 +853,88 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     Promise.allSettled(startupTasks).catch(() => { });
+  }, []);
+
+  // Silent Background Auto-Sync (every 25s + visibilitychange)
+  // Updates Admin settings, adsConfig, replayAdOnReopen, home curation & catalog changes without
+  // reloading the page, showing spinners, resetting scroll, or interrupting active playback.
+  useEffect(() => {
+    let cancelled = false;
+    let lastRunAt = 0;
+
+    const runSilentSync = async () => {
+      const now = Date.now();
+      if (now - lastRunAt < 12_000 || cancelled) return;
+      lastRunAt = now;
+
+      const [pubRes, adsRes, curRes, catRes] = await Promise.allSettled([
+        withStartupTimeout(api.content.getPublicSettings(), 5000),
+        withStartupTimeout(api.content.getAdsConfig(), 5000),
+        withStartupTimeout(api.content.getHomeCuration(), 5000),
+        withStartupTimeout(api.content.list({ all: true, limit: 5000 }), 8000),
+      ]);
+
+      if (cancelled) return;
+
+      if (pubRes.status === 'fulfilled' && pubRes.value) {
+        const sig = JSON.stringify(pubRes.value);
+        if (sig !== lastSettingsSigRef.current) {
+          lastSettingsSigRef.current = sig;
+          setPlansEnabled(pubRes.value.plansEnabled);
+          if (pubRes.value.apkDownloadUrl) setApkDownloadUrl(pubRes.value.apkDownloadUrl);
+          if (pubRes.value.app_theme === 'netflix-red' || pubRes.value.app_theme === 'flopshow-gold') {
+            setTheme(pubRes.value.app_theme as AppTheme);
+          }
+        }
+      }
+
+      if (adsRes.status === 'fulfilled' && adsRes.value) {
+        const sig = JSON.stringify(adsRes.value);
+        if (sig !== lastAdsSigRef.current) {
+          lastAdsSigRef.current = sig;
+          setAdsConfig(adsRes.value);
+        }
+      }
+
+      if (curRes.status === 'fulfilled' && curRes.value) {
+        const sig = curRes.value.updatedAt || JSON.stringify(curRes.value.rows || {});
+        if (sig && sig !== lastCurationSigRef.current) {
+          lastCurationSigRef.current = sig;
+          window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+        }
+      }
+
+      if (catRes.status === 'fulfilled' && Array.isArray(catRes.value) && catRes.value.length > 0) {
+        const items = catRes.value;
+        const headSig = items
+          .slice(0, 20)
+          .map(i => `${i.id}:${i.title}:${i.price}:${i.trendingPosition || ''}:${i.posterUrl || ''}:${i.backdropUrl || ''}`)
+          .join('|');
+        const sig = `${items.length}::${headSig}`;
+        if (sig !== lastCatalogSigRef.current) {
+          lastCatalogSigRef.current = sig;
+          setCatalog(items);
+          writeCatalogCache(items);
+        }
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runSilentSync();
+    }, 25_000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runSilentSync();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   // Synchronize subscription status and purchases whenever user authentication changes
@@ -1781,6 +1915,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         watchPassInitialStep,
         subscriptionTargetPlan,
         subscriptionTargetStep,
+        adsConfig,
         plansEnabled,
         setPlansEnabled,
         canWatch,

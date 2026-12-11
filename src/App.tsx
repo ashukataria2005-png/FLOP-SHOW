@@ -47,7 +47,6 @@ import { MediaPlayer } from './components/player/MediaPlayer';
 import { PlayerShowcase } from './components/player/PlayerShowcase';
 import { ContentItem } from './types/content';
 import { CheckCircle2, AlertCircle, Info, Crown } from 'lucide-react';
-import { ApkDownloadFab } from './components/common/ApkDownloadFab';
 
 /**
  * Map browser pathname to app tab state
@@ -322,9 +321,6 @@ const AppContent: React.FC = () => {
     hasPrevEpisode,
     playNextEpisode,
     playPrevEpisode,
-    apkDownloadUrl,
-    isInlinePlayerActive,
-    activeModal,
     closeAllOverlays
   } = useApp();
 
@@ -783,18 +779,6 @@ const AppContent: React.FC = () => {
           />
         </PlayerErrorBoundary>
       )}
-
-      {/* Draggable Official App APK Download FAB (hidden during Player, Checkout/Payment/WatchPass/Plans modals) */}
-      <ApkDownloadFab
-        apkDownloadUrl={apkDownloadUrl}
-        hidden={Boolean(
-          activeMediaSource ||
-          isInlinePlayerActive ||
-          activeModal !== null ||
-          currentTab === 'plans' ||
-          currentTab === 'bonus'
-        )}
-      />
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (

@@ -32,21 +32,21 @@ jobs:
 
       - name: Build Live WebView APK
         working-directory: android-app
-        run: gradle assembleRelease
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Prepare APK Asset
         run: |
           mkdir -p dist-apk public/downloads
           APK_PATH=$(find android-app/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "Built APK: $APK_PATH"
-          cp "$APK_PATH" dist-apk/mystakeindia-latest.apk
+          cp "$APK_PATH" dist-apk/MyStakeIndia.apk
           cp "$APK_PATH" public/downloads/MyStakeIndia.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mystakeindia-latest-apk
-          path: dist-apk/mystakeindia-latest.apk
+          path: dist-apk/MyStakeIndia.apk
 
       - name: Commit Built APK for Direct Server Download
         run: |
@@ -62,8 +62,8 @@ jobs:
       - name: Publish Latest APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
+          tag_name: apk-latest
           name: FlopShow Official Android App (Live Sync)
           body: Automatically built Android WebView APK synced with mystakeindia.com updates.
-          files: dist-apk/mystakeindia-latest.apk
+          files: dist-apk/MyStakeIndia.apk
           make_latest: true

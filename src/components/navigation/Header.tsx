@@ -2,6 +2,7 @@ import React from 'react';
 import { Logo } from '../common/Logo';
 import { useApp } from '../../context/AppContext';
 import { Search, Compass, Bookmark, Crown, Zap, Gift, Sparkles } from 'lucide-react';
+import { HeaderApkDownloadButton } from '../common/ApkDownloadFab';
 import { MobileMenu } from './MobileMenu';
 
 interface HeaderProps {
@@ -20,7 +21,8 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
     openPlanSelector,
     isMobileMenuOpen,
     closeMobileMenu,
-    closeAllOverlays
+    closeAllOverlays,
+    apkDownloadUrl
   } = useApp();
 
   const handleHomeNavigation = () => {
@@ -355,6 +357,9 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
         >
           {user.avatarInitials || 'DU'}
         </button>
+
+        {/* App APK Download Icon Button at Far Right End (Next to Profile) */}
+        <HeaderApkDownloadButton apkDownloadUrl={apkDownloadUrl} />
       </div>
 
       <style>{`

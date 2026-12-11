@@ -298,7 +298,7 @@ export function createServer(): Express {
   let cachedApkBuffer: { data: Buffer; fetchedAt: number } | null = null;
   app.get('/api/app/download-apk', async (req: Request, res: Response) => {
     const FALLBACK_RELEASE_APK =
-      'https://github.com/ashukataria2005-png/FLOP-SHOW/releases/latest/download/mystakeindia-latest.apk';
+      'https://github.com/ashukataria2005-png/FLOP-SHOW/releases/download/apk-latest/MyStakeIndia.apk';
 
     const sendApkBuffer = (buf: Buffer) => {
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
@@ -352,20 +352,26 @@ export function createServer(): Express {
           : FALLBACK_RELEASE_APK;
 
       if (upstreamApkUrl === FALLBACK_RELEASE_APK) {
-        try {
-          const ghRes = await fetch('https://api.github.com/repos/ashukataria2005-png/FLOP-SHOW/releases/latest', {
-            headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'FlopShow-App' },
-            signal: AbortSignal.timeout(4000),
-          });
-          if (ghRes.ok) {
-            const release = (await ghRes.json()) as { assets?: Array<{ name?: string; browser_download_url?: string }> };
-            const apkAsset = (release.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
-            if (apkAsset?.browser_download_url) {
-              upstreamApkUrl = apkAsset.browser_download_url;
+        for (const relEndpoint of [
+          'https://api.github.com/repos/ashukataria2005-png/FLOP-SHOW/releases/tags/apk-latest',
+          'https://api.github.com/repos/ashukataria2005-png/FLOP-SHOW/releases/latest',
+        ]) {
+          try {
+            const ghRes = await fetch(relEndpoint, {
+              headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'FlopShow-App' },
+              signal: AbortSignal.timeout(4000),
+            });
+            if (ghRes.ok) {
+              const release = (await ghRes.json()) as { assets?: Array<{ name?: string; browser_download_url?: string }> };
+              const apkAsset = (release.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+              if (apkAsset?.browser_download_url) {
+                upstreamApkUrl = apkAsset.browser_download_url;
+                break;
+              }
             }
+          } catch {
+            // Try next release endpoint
           }
-        } catch {
-          // Keep FALLBACK_RELEASE_APK
         }
       }
 

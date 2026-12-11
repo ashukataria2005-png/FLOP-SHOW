@@ -1,56 +1,14 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, X } from 'lucide-react';
 import { API_BASE_URL } from '../../services/api';
 
-interface ApkDownloadFabProps {
+interface HeaderApkDownloadButtonProps {
   apkDownloadUrl?: string;
-  hidden?: boolean;
 }
 
-const FAB_POS_KEY = 'flopshow_apk_fab_pos_v1';
-const FAB_SIZE = 54;
-
-interface FabPos {
-  x: number;
-  y: number;
-}
-
-function getDefaultPos(): FabPos {
-  if (typeof window === 'undefined') return { x: 300, y: 500 };
-  return {
-    x: Math.max(8, window.innerWidth - FAB_SIZE - 16),
-    y: Math.max(76, window.innerHeight - FAB_SIZE - 84),
-  };
-}
-
-function clampPos(x: number, y: number): FabPos {
-  if (typeof window === 'undefined') return { x, y };
-  const maxX = Math.max(8, window.innerWidth - FAB_SIZE - 8);
-  const maxY = Math.max(76, window.innerHeight - FAB_SIZE - 16);
-  return {
-    x: Math.min(Math.max(8, x), maxX),
-    y: Math.min(Math.max(76, y), maxY),
-  };
-}
-
-function readStoredPos(): FabPos {
-  if (typeof window === 'undefined') return getDefaultPos();
-  try {
-    const raw = localStorage.getItem(FAB_POS_KEY);
-    if (!raw) return getDefaultPos();
-    const parsed = JSON.parse(raw);
-    if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
-      return clampPos(parsed.x, parsed.y);
-    }
-  } catch {
-    // Ignore storage read error
-  }
-  return getDefaultPos();
-}
-
-export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
+export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = ({
   apkDownloadUrl,
-  hidden = false,
 }) => {
   const defaultEndpoint = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
   const effectiveApkUrl =
@@ -60,86 +18,14 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
     !/github\.com/i.test(apkDownloadUrl)
       ? apkDownloadUrl.trim()
       : defaultEndpoint;
-  const [pos, setPos] = useState<FabPos>(readStoredPos);
+
   const [confirmOpen, setConfirmOpen] = useState(false);
-
   const [apkStatusMessage, setApkStatusMessage] = useState<string | null>(null);
-  const [downloadingApk, setDownloadingApk] = useState<boolean>(false);
+  const [downloadingApk, setDownloadingApk] = useState(false);
 
-  const dragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    movedDist: number;
-    openedByPointer: boolean;
-  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, movedDist: 0, openedByPointer: false });
-
-  useEffect(() => {
-    const onResize = () => {
-      setPos(prev => clampPos(prev.x, prev.y));
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  // Automatically close confirmation if hidden becomes true (player/payment opened)
-  useEffect(() => {
-    if (hidden && confirmOpen) {
-      setConfirmOpen(false);
-    }
-  }, [hidden, confirmOpen]);
-
-  if (hidden) return null;
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pos.x,
-      origY: pos.y,
-      movedDist: 0,
-      openedByPointer: false,
-    };
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragRef.current.active) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    dragRef.current.movedDist = Math.max(dragRef.current.movedDist, Math.hypot(dx, dy));
-    if (dragRef.current.movedDist >= 10) {
-      setPos(clampPos(dragRef.current.origX + dx, dragRef.current.origY + dy));
-    }
-  };
-
-  const handlePointerUp = () => {
-    if (!dragRef.current.active) return;
-    const isTap = dragRef.current.movedDist < 10;
-    dragRef.current.active = false;
-    try {
-      localStorage.setItem(FAB_POS_KEY, JSON.stringify(pos));
-    } catch {
-      // Ignore storage write error
-    }
-    if (isTap) {
-      dragRef.current.openedByPointer = true;
-      setApkStatusMessage(null);
-      setConfirmOpen(true);
-    }
-  };
-
-  const handleFabClick = () => {
-    if (dragRef.current.openedByPointer) {
-      dragRef.current.openedByPointer = false;
-      return;
-    }
-    if (dragRef.current.movedDist < 10) {
-      setApkStatusMessage(null);
-      setConfirmOpen(true);
-    }
+  const handleOpenModal = () => {
+    setApkStatusMessage(null);
+    setConfirmOpen(true);
   };
 
   const triggerDownload = async () => {
@@ -160,7 +46,6 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
       document.body.removeChild(link);
       setConfirmOpen(false);
     } catch {
-      // Fallback direct anchor / assign trigger if CORS blocks HEAD preflight
       const link = document.createElement('a');
       link.href = effectiveApkUrl;
       link.setAttribute('download', 'MyStakeIndia.apk');
@@ -178,51 +63,25 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
     }
   };
 
-  return (
-    <>
-      <button
-        type="button"
-        data-testid="apk-download-fab"
-        aria-label="Download Official App APK"
-        title="Download Official App APK"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onClick={handleFabClick}
-        onPointerCancel={() => {
-          dragRef.current.active = false;
-        }}
-        style={{
-          position: 'fixed',
-          left: `${pos.x}px`,
-          top: `${pos.y}px`,
-          width: `${FAB_SIZE}px`,
-          height: `${FAB_SIZE}px`,
-          borderRadius: '50%',
-          background: 'linear-gradient(135deg, var(--brand-gold-light, #FFBF52) 0%, var(--brand-gold, #F5A623) 100%)',
-          color: '#0B0B10',
-          border: '2px solid rgba(255, 255, 255, 0.28)',
-          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 166, 35, 0.35)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 950,
-          cursor: 'grab',
-          touchAction: 'none',
-          userSelect: 'none',
-        }}
-      >
-        <Download size={22} strokeWidth={2.4} />
-      </button>
-
-      {confirmOpen && (
+  const modalNode = confirmOpen && typeof document !== 'undefined'
+    ? createPortal(
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Download Official App APK"
           onClick={() => setConfirmOpen(false)}
-          style={{ zIndex: 9999 }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.78)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 9999,
+          }}
         >
           <div
             onClick={e => e.stopPropagation()}
@@ -259,7 +118,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
                 type="button"
                 onClick={() => setConfirmOpen(false)}
                 aria-label="Cancel"
-                style={{ color: '#9CA3AF', padding: '4px', cursor: 'pointer' }}
+                style={{ color: '#9CA3AF', padding: '4px', cursor: 'pointer', background: 'none', border: 'none' }}
               >
                 <X size={18} />
               </button>
@@ -285,6 +144,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
                   color: '#E5E7EB',
                   fontSize: '13px',
                   fontWeight: 700,
+                  border: 'none',
                   cursor: 'pointer',
                 }}
               >
@@ -301,6 +161,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
                   color: '#0B0B10',
                   fontSize: '13px',
                   fontWeight: 800,
+                  border: 'none',
                   cursor: downloadingApk ? 'wait' : 'pointer',
                 }}
               >
@@ -308,8 +169,38 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      )
+    : null;
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="header-apk-download-btn"
+        onClick={handleOpenModal}
+        title="Download Official App APK"
+        aria-label="Download Official App APK"
+        style={{
+          width: '40px',
+          height: '40px',
+          borderRadius: '50%',
+          backgroundColor: 'rgba(245, 166, 35, 0.14)',
+          border: '1.5px solid rgba(245, 166, 35, 0.5)',
+          color: 'var(--brand-gold, #F5C518)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'pointer',
+          flexShrink: 0,
+          touchAction: 'manipulation',
+          transition: 'all var(--transition-fast)',
+        }}
+      >
+        <Download size={18} strokeWidth={2.3} />
+      </button>
+      {modalNode}
     </>
   );
 };

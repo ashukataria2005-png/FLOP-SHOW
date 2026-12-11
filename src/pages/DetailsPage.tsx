@@ -610,6 +610,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
           pendingAdEpisodeRef.current = targetEp;
           setShowInlineAd(true);
+          if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
           return;
         }
         if (revealInlineEmbed(targetEp)) {
@@ -644,6 +645,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
           pendingAdEpisodeRef.current = episode;
           setShowInlineAd(true);
+          if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
           return;
         }
         if (revealInlineEmbed(episode)) {

@@ -25,6 +25,8 @@ const isProd = nodeEnv === 'production';
 
 // Parse allowed CORS origins from FRONTEND_URL, CLIENT_ORIGIN, ALLOWED_ORIGINS, CORS_ORIGIN
 const defaultOrigins = [
+  'https://mystakeindia.com',
+  'https://www.mystakeindia.com',
   'https://flop-show-4a14.onrender.com',
   'https://flop-show.netlify.app'
 ];

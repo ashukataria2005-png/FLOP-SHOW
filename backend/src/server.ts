@@ -42,6 +42,11 @@ export function createServer(): Express {
         return callback(null, true);
       }
 
+      // Allow mystakeindia.com and subdomains
+      if (/^https:\/\/([a-z0-9-]+\.)?mystakeindia\.com$/i.test(cleanOrigin)) {
+        return callback(null, true);
+      }
+
       // Allow production Netlify frontend and previews (*.netlify.app)
       if (/^https:\/\/([a-zA-Z0-9_-]+\.)?netlify\.app$/.test(cleanOrigin)) {
         return callback(null, true);
@@ -61,6 +66,7 @@ export function createServer(): Express {
       return callback(null, false);
     },
     credentials: true,
+    optionsSuccessStatus: 204,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin'],
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type']

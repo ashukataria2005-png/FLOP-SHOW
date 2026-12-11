@@ -11,32 +11,45 @@ import {
 
 /**
  * Backend API Base URL Configuration:
- * - Uses VITE_API_BASE_URL for the backend base URL.
- * - In production, defaults to the live backend (https://flop-show-4a14.onrender.com).
- * - Local development continues working with the existing local API/proxy setup ('/api')
- *   unless VITE_API_BASE_URL is explicitly set.
+ * - Defaults to relative '/api' so same-origin requests work seamlessly on
+ *   mystakeindia.com, www.mystakeindia.com, *.onrender.com, and local Vite dev.
+ * - If VITE_API_BASE_URL is set and points to a different origin, normalizes
+ *   to a single '/api' suffix (preventing '/api/api' double prefixes).
  */
 function resolveApiBaseUrl(): string {
-  const envUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
-  if (envUrl) {
-    const cleanUrl = envUrl.replace(/\/+$/, '');
-    return cleanUrl.endsWith('/api') ? cleanUrl : `${cleanUrl}/api`;
+  const envUrl = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (!envUrl) {
+    return '/api';
   }
-  // If in production environment or deployed remotely
-  if (
-    import.meta.env.PROD ||
-    import.meta.env.MODE === 'production' ||
-    (typeof window !== 'undefined' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1')
-  ) {
-    return 'https://flop-show-4a14.onrender.com/api';
+
+  const baseWithoutApi = envUrl.replace(/\/api$/i, '');
+  if (typeof window !== 'undefined' && /^https?:\/\//i.test(baseWithoutApi)) {
+    try {
+      if (new URL(baseWithoutApi).origin === window.location.origin) {
+        return '/api';
+      }
+    } catch {
+      // Fall through to normalized envUrl
+    }
   }
-  // Local development fallback to Vite proxy setup
-  return '/api';
+
+  return `${baseWithoutApi}/api`;
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
+
+function buildApiUrl(endpoint: string): string {
+  if (/^https?:\/\//i.test(endpoint)) {
+    return endpoint;
+  }
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const dedupedEndpoint =
+    API_BASE_URL.endsWith('/api') &&
+    (normalizedEndpoint === '/api' || normalizedEndpoint.startsWith('/api/'))
+      ? normalizedEndpoint.slice(4) || '/'
+      : normalizedEndpoint;
+  return `${API_BASE_URL}${dedupedEndpoint}`;
+}
 
 /**
  * Helper to get and set auth tokens in localStorage
@@ -126,7 +139,7 @@ interface RequestOptions extends RequestInit {
  * - Never destroys state on transient network/server errors
  */
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const url = `${API_BASE_URL}${endpoint}`;
+  const url = buildApiUrl(endpoint);
   const isAdminEndpoint =
     endpoint.startsWith('/admin') ||
     endpoint.startsWith('admin') ||
@@ -150,6 +163,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'Accept': 'application/json',
     ...(options.headers as Record<string, string>)
   };
 
@@ -163,7 +177,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     !options.signal?.aborted &&
     (method === 'GET' || method === 'HEAD' || isAuthLoginEndpoint || endpoint.startsWith('/auth/'));
 
-  const retryDelaysMs = [1200, 2500];
+  const retryDelaysMs = [2000];
   let response!: Response;
 
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
@@ -195,6 +209,15 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     }
 
     break;
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    throw new Error(`API route returned HTML instead of JSON: ${url}`);
+  }
+
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    throw new Error('Server is waking up or temporarily unreachable. Please try again in a few seconds.');
   }
 
   const data = await response.json().catch(() => ({}));
@@ -239,7 +262,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
       }
     }
 
-    const message = data?.error?.message || `Request failed with status ${response.status}`;
+    const message = data?.error?.message || data?.message || `Request failed with status ${response.status}`;
     const error = new Error(message);
     (error as any).status = response.status;
     (error as any).code = data?.error?.code;

@@ -7,7 +7,7 @@
   - Watch progress & Continue Watching cache (`flopshow_continue_watching_v1`)
   - Monetization & Plans master switch (`plansEnabled`, `canWatch`, `monetizationMode`, `activeSubscription`, `userWatchPasses`)
   - Player orchestration (`startPlaying`, `playTrailer`, `closePlayer`, `activeMediaSource`)
-- `src/services/api.ts` — Typed REST client (`api.auth`, `api.content`, `api.media`, `api.stream`, `api.library`, `api.payments`, `api.subscriptions`, `api.watchPasses`, `api.admin.*`, `api.admin.telegram.*`)
+- `src/services/api.ts` — Typed REST client with normalized relative `/api` routing (same-origin default + `/api/api` deduplication, HTML fallback detection, 1x 2s retry on network/502/503/504 only, real HTTP errors for 4xx/500) (`api.auth`, `api.content`, `api.media`, `api.stream`, `api.library`, `api.payments`, `api.subscriptions`, `api.watchPasses`, `api.admin.*`, `api.admin.telegram.*`)
 
 ## Viewer Pages (`src/pages/`)
 - `src/pages/DiscoverPage.tsx` — Homepage hero carousel, Continue Watching row, Top 10 row, Spotlights (`flopshow_spotlights_cache_v1`), Telegram promo card

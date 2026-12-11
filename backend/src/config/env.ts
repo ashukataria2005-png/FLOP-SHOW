@@ -27,6 +27,7 @@ const isProd = nodeEnv === 'production';
 const defaultOrigins = [
   'https://mystakeindia.com',
   'https://www.mystakeindia.com',
+  'https://flop-show.onrender.com',
   'https://flop-show-4a14.onrender.com',
   'https://flop-show.netlify.app'
 ];

@@ -11,29 +11,30 @@ import {
 
 /**
  * Backend API Base URL Configuration:
- * - Defaults to relative '/api' so same-origin requests work seamlessly on
- *   mystakeindia.com, www.mystakeindia.com, *.onrender.com, and local Vite dev.
- * - If VITE_API_BASE_URL is set and points to a different origin, normalizes
- *   to a single '/api' suffix (preventing '/api/api' double prefixes).
+ * - In production, routes directly to the live Render backend
+ *   (https://flop-show-1.onrender.com/api) so POST requests never hit
+ *   static-site /api rewrite failures on mystakeindia.com.
+ * - Rejects mystakeindia.com in VITE_API_BASE_URL to avoid static-site rewrites.
+ * - Local development falls back to relative '/api' Vite proxy.
  */
 function resolveApiBaseUrl(): string {
   const envUrl = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-  if (!envUrl) {
-    return '/api';
+  if (envUrl && !/mystakeindia\.com/i.test(envUrl)) {
+    const baseWithoutApi = envUrl.replace(/\/api$/i, '');
+    return `${baseWithoutApi}/api`;
   }
 
-  const baseWithoutApi = envUrl.replace(/\/api$/i, '');
-  if (typeof window !== 'undefined' && /^https?:\/\//i.test(baseWithoutApi)) {
-    try {
-      if (new URL(baseWithoutApi).origin === window.location.origin) {
-        return '/api';
-      }
-    } catch {
-      // Fall through to normalized envUrl
-    }
+  if (
+    import.meta.env.PROD ||
+    import.meta.env.MODE === 'production' ||
+    (typeof window !== 'undefined' &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1')
+  ) {
+    return 'https://flop-show-1.onrender.com/api';
   }
 
-  return `${baseWithoutApi}/api`;
+  return '/api';
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
@@ -184,6 +185,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     try {
       response = await fetch(url, {
         ...options,
+        credentials: options.credentials || 'omit',
         headers
       });
     } catch (networkErr: any) {

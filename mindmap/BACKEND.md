@@ -2,7 +2,7 @@
 
 ## Server & Middleware
 - `backend/src/index.ts` — Runs `runMigrationsAsync()`, `seedDatabase()`, starts Express server, invokes `telegramService.initDefaultTelegramSettings()` and `metadataCron.start()`
-- `backend/src/server.ts` — Configures CORS (`https://mystakeindia.com`, `https://www.mystakeindia.com`, `*.mystakeindia.com`, `*.onrender.com`, `*.netlify.app`, `localhost` with `optionsSuccessStatus: 204` preflight & `credentials: true`), `compression()`, static `/uploads` range streaming, public `/api/settings` & `/api/spotlights` aliases, unauthenticated `/api/telegram/webhook`, and mounts all `/api/*` routers
+- `backend/src/server.ts` — Configures CORS (`https://mystakeindia.com`, `https://www.mystakeindia.com`, `https://flop-show.onrender.com`, `*.mystakeindia.com`, `*.onrender.com`, `*.netlify.app`, `localhost` with `optionsSuccessStatus: 204` preflight & `credentials: true`), `compression()`, static `/uploads` range streaming, public `/api/settings` & `/api/spotlights` aliases, unauthenticated `/api/telegram/webhook`, and mounts all `/api/*` routers
 - `backend/src/middlewares/authMiddleware.ts` — `requireAuth`, `optionalAuth`
 - `backend/src/middlewares/adminMiddleware.ts` — `requireAdmin`, `requireSuperAdmin`, `requirePermission`, `requireAnyPermission`
 

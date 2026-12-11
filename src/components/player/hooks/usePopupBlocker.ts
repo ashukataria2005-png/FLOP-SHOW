@@ -11,15 +11,39 @@ export function usePopupBlocker(active: boolean = true): void {
     if (!active || typeof window === 'undefined') return;
 
     const originalWindowOpen = window.open;
+    const blockedWindowOpen = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore focus errors
+      }
+      // Return a stub whose .close() is a safe no-op and never leaves any popup window open
+      return null;
+    };
+
     try {
       Object.defineProperty(window, 'open', {
         configurable: true,
         writable: true,
-        value: () => null,
+        value: blockedWindowOpen,
       });
     } catch {
-      (window as any).open = () => null;
+      (window as any).open = blockedWindowOpen;
     }
+
+    const handlePopupClickHijack = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null;
+      if (anchor) {
+        const href = anchor.getAttribute('href') || '';
+        const isFirstPartyApp = href.startsWith('/') || href.includes('mystakeindia.com') || href.includes('flop-show');
+        const isSponsorClick = Boolean(anchor.closest('[data-first-party-ad="true"]'));
+        if (!isFirstPartyApp && !isSponsorClick) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }
+    };
 
     const handleWindowBlur = () => {
       try {
@@ -40,9 +64,11 @@ export function usePopupBlocker(active: boolean = true): void {
       }
     };
 
+    document.addEventListener('click', handlePopupClickHijack, true);
     window.addEventListener('blur', handleWindowBlur);
 
     return () => {
+      document.removeEventListener('click', handlePopupClickHijack, true);
       window.removeEventListener('blur', handleWindowBlur);
       try {
         Object.defineProperty(window, 'open', {

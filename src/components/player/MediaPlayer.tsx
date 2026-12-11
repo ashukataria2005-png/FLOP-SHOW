@@ -2331,14 +2331,44 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
       {/* First-Party Admin Pre-Roll Ad (never blocked by third-party popup blockers or direct HLS/MP4) */}
       {showPrerollAd && adsConfig && (
-        <AdPreroll
-          adConfig={adsConfig}
-          onComplete={() => {
-            markFirstPartyAdPlayed(source?.contentId);
-            setShowPrerollAd(false);
-          }}
-          onClose={handleClose}
-        />
+        <>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleClose();
+            }}
+            style={{
+              position: 'absolute',
+              top: '12px',
+              left: '14px',
+              zIndex: 50,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 13px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(10, 10, 15, 0.78)',
+              border: '1px solid rgba(255, 255, 255, 0.2)',
+              color: '#FFFFFF',
+              fontSize: '13px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              backdropFilter: 'blur(8px)',
+            }}
+            aria-label="Back"
+          >
+            <span>← Back</span>
+          </button>
+          <AdPreroll
+            adConfig={adsConfig}
+            onComplete={() => {
+              markFirstPartyAdPlayed(source?.contentId);
+              setShowPrerollAd(false);
+            }}
+            onClose={handleClose}
+          />
+        </>
       )}
     </div>
   );

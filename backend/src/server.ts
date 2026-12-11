@@ -296,7 +296,7 @@ export function createServer(): Express {
   // Direct APK File Download endpoint: streams binary directly as attachment ("MyStakeIndia.apk")
   // Never redirects end-user browser tabs to a GitHub HTML web page.
   let cachedApkBuffer: { data: Buffer; fetchedAt: number } | null = null;
-  app.get('/api/app/download-apk', async (_req: Request, res: Response) => {
+  app.get('/api/app/download-apk', async (req: Request, res: Response) => {
     const FALLBACK_RELEASE_APK =
       'https://github.com/ashukataria2005-png/FLOP-SHOW/releases/latest/download/mystakeindia-latest.apk';
 
@@ -305,12 +305,17 @@ export function createServer(): Express {
       res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
       res.setHeader('Content-Length', String(buf.length));
       res.setHeader('Cache-Control', 'public, max-age=300');
+      if (req.method === 'HEAD') {
+        res.status(200).end();
+        return;
+      }
       res.send(buf);
     };
 
     try {
       const localCandidates = [
         path.resolve(process.cwd(), 'public', 'downloads', 'MyStakeIndia.apk'),
+        path.resolve(process.cwd(), 'backend', 'public', 'downloads', 'MyStakeIndia.apk'),
         path.resolve(process.cwd(), '..', 'public', 'downloads', 'MyStakeIndia.apk'),
         path.resolve(process.cwd(), 'dist', 'downloads', 'MyStakeIndia.apk'),
         path.resolve(process.cwd(), '..', 'dist', 'downloads', 'MyStakeIndia.apk'),
@@ -320,9 +325,15 @@ export function createServer(): Express {
       ];
       for (const candidate of localCandidates) {
         if (fs.existsSync(candidate) && fs.statSync(candidate).size > 10_000) {
+          const statSize = fs.statSync(candidate).size;
           res.setHeader('Content-Type', 'application/vnd.android.package-archive');
           res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
+          res.setHeader('Content-Length', String(statSize));
           res.setHeader('Cache-Control', 'public, max-age=300');
+          if (req.method === 'HEAD') {
+            res.status(200).end();
+            return;
+          }
           res.sendFile(candidate);
           return;
         }
@@ -358,18 +369,35 @@ export function createServer(): Express {
         }
       }
 
-      const upstreamRes = await fetch(upstreamApkUrl, {
-        headers: { 'User-Agent': 'FlopShow-App' },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (upstreamRes.ok) {
-        const ab = await upstreamRes.arrayBuffer();
-        const buf = Buffer.from(ab);
-        if (buf.length > 10_000) {
-          cachedApkBuffer = { data: buf, fetchedAt: Date.now() };
-          sendApkBuffer(buf);
+      if (req.method === 'HEAD') {
+        const headCheck = await fetch(upstreamApkUrl, {
+          method: 'HEAD',
+          headers: { 'User-Agent': 'FlopShow-App' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(5000),
+        });
+        if (headCheck.ok) {
+          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+          res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
+          const cl = headCheck.headers.get('content-length');
+          if (cl) res.setHeader('Content-Length', cl);
+          res.status(200).end();
           return;
+        }
+      } else {
+        const upstreamRes = await fetch(upstreamApkUrl, {
+          headers: { 'User-Agent': 'FlopShow-App' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (upstreamRes.ok) {
+          const ab = await upstreamRes.arrayBuffer();
+          const buf = Buffer.from(ab);
+          if (buf.length > 10_000) {
+            cachedApkBuffer = { data: buf, fetchedAt: Date.now() };
+            sendApkBuffer(buf);
+            return;
+          }
         }
       }
     } catch {
@@ -379,7 +407,7 @@ export function createServer(): Express {
     res.status(503).json({
       error: {
         code: 'APK_UNAVAILABLE',
-        message: 'APK package is currently building. Please try again in a minute.',
+        message: 'APK build is currently syncing, please retry in 1 minute',
       },
     });
   });

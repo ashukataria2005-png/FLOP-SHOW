@@ -63,6 +63,9 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
   const [pos, setPos] = useState<FabPos>(readStoredPos);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
+  const [apkStatusMessage, setApkStatusMessage] = useState<string | null>(null);
+  const [downloadingApk, setDownloadingApk] = useState<boolean>(false);
+
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -70,8 +73,8 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
     origX: number;
     origY: number;
     movedDist: number;
-    downTime: number;
-  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, movedDist: 0, downTime: 0 });
+    openedByPointer: boolean;
+  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, movedDist: 0, openedByPointer: false });
 
   useEffect(() => {
     const onResize = () => {
@@ -91,7 +94,6 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
   if (hidden) return null;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
     dragRef.current = {
       active: true,
       startX: e.clientX,
@@ -99,7 +101,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
       origX: pos.x,
       origY: pos.y,
       movedDist: 0,
-      downTime: Date.now(),
+      openedByPointer: false,
     };
   };
 
@@ -108,32 +110,72 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
     dragRef.current.movedDist = Math.max(dragRef.current.movedDist, Math.hypot(dx, dy));
-    setPos(clampPos(dragRef.current.origX + dx, dragRef.current.origY + dy));
+    if (dragRef.current.movedDist >= 10) {
+      setPos(clampPos(dragRef.current.origX + dx, dragRef.current.origY + dy));
+    }
   };
 
   const handlePointerUp = () => {
     if (!dragRef.current.active) return;
-    const holdDuration = Date.now() - dragRef.current.downTime;
-    const isClickOnly = dragRef.current.movedDist < 6 && holdDuration <= 280;
+    const isTap = dragRef.current.movedDist < 10;
     dragRef.current.active = false;
     try {
       localStorage.setItem(FAB_POS_KEY, JSON.stringify(pos));
     } catch {
       // Ignore storage write error
     }
-    if (isClickOnly) {
+    if (isTap) {
+      dragRef.current.openedByPointer = true;
+      setApkStatusMessage(null);
       setConfirmOpen(true);
     }
   };
 
-  const triggerDownload = () => {
-    const link = document.createElement('a');
-    link.href = effectiveApkUrl;
-    link.setAttribute('download', 'MyStakeIndia.apk');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setConfirmOpen(false);
+  const handleFabClick = () => {
+    if (dragRef.current.openedByPointer) {
+      dragRef.current.openedByPointer = false;
+      return;
+    }
+    if (dragRef.current.movedDist < 10) {
+      setApkStatusMessage(null);
+      setConfirmOpen(true);
+    }
+  };
+
+  const triggerDownload = async () => {
+    if (downloadingApk) return;
+    setApkStatusMessage(null);
+    setDownloadingApk(true);
+    try {
+      const check = await fetch(effectiveApkUrl, { method: 'HEAD' });
+      if (!check.ok) {
+        setApkStatusMessage('APK build is currently syncing, please retry in 1 minute.');
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = effectiveApkUrl;
+      link.setAttribute('download', 'MyStakeIndia.apk');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setConfirmOpen(false);
+    } catch {
+      // Fallback direct anchor / assign trigger if CORS blocks HEAD preflight
+      const link = document.createElement('a');
+      link.href = effectiveApkUrl;
+      link.setAttribute('download', 'MyStakeIndia.apk');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      try {
+        window.location.assign(effectiveApkUrl);
+      } catch {
+        // Ignore
+      }
+      setConfirmOpen(false);
+    } finally {
+      setDownloadingApk(false);
+    }
   };
 
   return (
@@ -146,6 +188,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onClick={handleFabClick}
         onPointerCancel={() => {
           dragRef.current.active = false;
         }}
@@ -179,7 +222,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
           aria-modal="true"
           aria-label="Download Official App APK"
           onClick={() => setConfirmOpen(false)}
-          style={{ zIndex: 1300 }}
+          style={{ zIndex: 9999 }}
         >
           <div
             onClick={e => e.stopPropagation()}
@@ -222,9 +265,14 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
               </button>
             </div>
 
-            <p style={{ fontSize: '13.5px', color: '#9CA3AF', lineHeight: 1.5, marginBottom: '18px' }}>
+            <p style={{ fontSize: '13.5px', color: '#9CA3AF', lineHeight: 1.5, marginBottom: apkStatusMessage ? '10px' : '18px' }}>
               Install the official Android app package for faster streaming and direct access.
             </p>
+            {apkStatusMessage && (
+              <p style={{ fontSize: '12.5px', color: '#FBBF24', marginBottom: '14px', fontWeight: 600 }}>
+                {apkStatusMessage}
+              </p>
+            )}
 
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
               <button
@@ -244,6 +292,7 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
               </button>
               <button
                 type="button"
+                disabled={downloadingApk}
                 onClick={triggerDownload}
                 style={{
                   padding: '10px 18px',
@@ -252,10 +301,10 @@ export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
                   color: '#0B0B10',
                   fontSize: '13px',
                   fontWeight: 800,
-                  cursor: 'pointer',
+                  cursor: downloadingApk ? 'wait' : 'pointer',
                 }}
               >
-                Download Now
+                {downloadingApk ? 'Preparing…' : 'Download Now'}
               </button>
             </div>
           </div>

@@ -5,6 +5,7 @@ import { EpisodeCard } from '../components/cards/EpisodeCard';
 import { api } from '../services/api';
 import { AdPreroll } from '../components/player/AdPreroll';
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../utils/adSessionTracker';
+import { usePopupBlocker } from '../components/player/hooks/usePopupBlocker';
 import {
   DEFAULT_ACCENT_HEX,
   buildProviderChain,
@@ -365,6 +366,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const [showInlineAd, setShowInlineAd] = useState<boolean>(false);
   const pendingAdEpisodeRef = useRef<Episode | undefined>(undefined);
 
+  // Intercept any ad popups / window.open redirects while inline player or pre-roll ad is active
+  usePopupBlocker(Boolean(isInlineRevealed || showInlineAd));
+
   // Reset per-launch ad guard when navigating between titles
   useEffect(() => {
     setShowInlineAd(false);
@@ -673,17 +677,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   return (
     <div style={{ position: 'relative', width: '100%', minHeight: '100vh', overflowY: 'auto', backgroundColor: 'var(--bg-black, #07070A)' }}>
-      {/* Floating Back Navigation Button on top left */}
+      {/* Floating Back Navigation Button on top left (stays clickable at zIndex: 50 above inline pre-roll ad) */}
       <div
         style={{
           position: 'absolute',
           top: '16px',
           left: '20px',
-          zIndex: 30
+          zIndex: 50
         }}
       >
         <button
           onClick={() => {
+            setShowInlineAd(false);
+            pendingAdEpisodeRef.current = undefined;
             setIsInlineRevealed(false);
             setIsInlinePlayerActive(false);
             if (inlineIframeRef.current) {
@@ -762,6 +768,22 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               border: 0,
               zIndex: 1,
               backgroundColor: '#000000',
+            }}
+          />
+        )}
+
+        {/* First-Party Admin Pre-Roll Ad scoped strictly inside the video player box */}
+        {showInlineAd && adsConfig && (
+          <AdPreroll
+            adConfig={adsConfig}
+            onComplete={() => {
+              markFirstPartyAdPlayed(currentItem.id);
+              setShowInlineAd(false);
+              revealInlineEmbed(pendingAdEpisodeRef.current);
+            }}
+            onClose={() => {
+              setShowInlineAd(false);
+              pendingAdEpisodeRef.current = undefined;
             }}
           />
         )}
@@ -1774,22 +1796,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           }
         }
       `}</style>
-
-      {/* First-Party Admin Pre-Roll Ad before Inline Embed Movie / Episode Playback */}
-      {showInlineAd && adsConfig && (
-        <AdPreroll
-          adConfig={adsConfig}
-          onComplete={() => {
-            markFirstPartyAdPlayed(currentItem.id);
-            setShowInlineAd(false);
-            revealInlineEmbed(pendingAdEpisodeRef.current);
-          }}
-          onClose={() => {
-            setShowInlineAd(false);
-            pendingAdEpisodeRef.current = undefined;
-          }}
-        />
-      )}
     </div>
   );
 };

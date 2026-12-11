@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  ArrowLeft,
   FastForward,
   ExternalLink,
   Volume2,
@@ -24,13 +23,12 @@ export interface AdConfig {
 interface AdPrerollProps {
   adConfig: AdConfig;
   onComplete: () => void;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 export const AdPreroll: React.FC<AdPrerollProps> = ({
   adConfig,
   onComplete,
-  onClose
 }) => {
   const duration = Math.max(1, Number(adConfig.durationSeconds) || 10);
   const skipDelay = adConfig.skipEnabled ? Math.max(1, Number(adConfig.skipAfterSeconds) || 5) : duration;
@@ -101,9 +99,12 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
   return (
     <div
       style={{
-        position: 'fixed',
+        position: 'absolute',
         inset: 0,
-        zIndex: 5000,
+        width: '100%',
+        height: '100%',
+        zIndex: 40,
+        overflow: 'hidden',
         backgroundColor: '#07070A',
         display: 'flex',
         flexDirection: 'column',
@@ -112,58 +113,35 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
         userSelect: 'none'
       }}
     >
-      {/* Top Controls Bar */}
+      {/* Top Controls Bar (positioned right inside player box without blocking Back button at top-left) */}
       <div
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
           right: 0,
-          padding: '20px 24px',
+          padding: '12px 16px',
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          justifyContent: 'flex-end',
+          gap: '10px',
           zIndex: 10,
-          background: 'linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, transparent 100%)'
+          background: 'linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, transparent 100%)',
+          pointerEvents: 'none'
         }}
       >
-        {/* Close / Exit Button */}
-        <button
-          onClick={onClose}
-          title="Exit Player"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            background: 'rgba(0, 0, 0, 0.65)',
-            border: '1px solid rgba(255, 255, 255, 0.15)',
-            padding: '8px 14px',
-            borderRadius: '8px',
-            color: '#FFFFFF',
-            fontSize: '13px',
-            fontWeight: 700,
-            cursor: 'pointer',
-            backdropFilter: 'blur(8px)',
-            transition: 'all 0.15s ease'
-          }}
-          onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.15)')}
-          onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'rgba(0, 0, 0, 0.65)')}
-        >
-          <ArrowLeft size={16} />
-          <span>Exit</span>
-        </button>
-
         {/* Ad Title & Countdown Badge */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '10px',
-            backgroundColor: 'rgba(0, 0, 0, 0.75)',
-            padding: '8px 16px',
-            borderRadius: '10px',
-            border: '1px solid rgba(245, 197, 24, 0.3)',
-            backdropFilter: 'blur(8px)'
+            gap: '8px',
+            backgroundColor: 'rgba(0, 0, 0, 0.78)',
+            padding: '6px 12px',
+            borderRadius: '8px',
+            border: '1px solid rgba(245, 197, 24, 0.35)',
+            backdropFilter: 'blur(8px)',
+            pointerEvents: 'auto'
           }}
         >
           <span
@@ -200,9 +178,9 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
         {mediaError || !resolvedMediaUrl ? (
           <div
             style={{
-              maxWidth: '520px',
-              width: '88vw',
-              padding: '28px 24px',
+              maxWidth: '460px',
+              width: '86%',
+              padding: '20px 18px',
               borderRadius: '14px',
               background: 'linear-gradient(145deg, rgba(24,24,34,0.95), rgba(12,12,18,0.98))',
               border: '1px solid rgba(245, 197, 24, 0.35)',
@@ -210,13 +188,13 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
               boxShadow: '0 20px 50px rgba(0,0,0,0.8)',
             }}
           >
-            <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.1em', color: '#F5C518', textTransform: 'uppercase', marginBottom: '8px' }}>
+            <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.1em', color: '#F5C518', textTransform: 'uppercase', marginBottom: '6px' }}>
               Sponsored Advertisement
             </div>
-            <div style={{ fontSize: '20px', fontWeight: 800, color: '#FFFFFF', marginBottom: '8px' }}>
+            <div style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', marginBottom: '6px' }}>
               {adConfig.title || 'FLOPSHOW Sponsor'}
             </div>
-            <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.68)' }}>
+            <div style={{ fontSize: '12.5px', color: 'rgba(255,255,255,0.68)' }}>
               Your video will begin automatically in {remaining}s
             </div>
           </div>
@@ -225,11 +203,11 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
             src={resolvedMediaUrl}
             alt="Advertisement"
             style={{
-              maxWidth: '90vw',
-              maxHeight: '80vh',
-              objectFit: 'contain',
-              borderRadius: '12px',
-              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8)'
+              maxWidth: '100%',
+              maxHeight: '100%',
+              width: '100%',
+              height: '100%',
+              objectFit: 'contain'
             }}
             onError={() => {
               // Keep ad countdown running with sponsored fallback card instead of skipping
@@ -270,23 +248,24 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
               }}
               style={{
                 position: 'absolute',
-                bottom: '36px',
-                left: '24px',
+                bottom: '56px',
+                left: '14px',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '8px 14px',
+                padding: '6px 11px',
                 borderRadius: '8px',
-                backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                backgroundColor: 'rgba(0, 0, 0, 0.75)',
                 border: '1px solid rgba(255, 255, 255, 0.2)',
                 color: '#FFFFFF',
-                fontSize: '12px',
+                fontSize: '11.5px',
                 fontWeight: 700,
                 cursor: 'pointer',
-                backdropFilter: 'blur(8px)'
+                backdropFilter: 'blur(8px)',
+                zIndex: 15
               }}
             >
-              {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
               <span>{isMuted ? 'Unmute' : 'Mute'}</span>
             </button>
           </div>
@@ -300,7 +279,7 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
           bottom: 0,
           left: 0,
           right: 0,
-          padding: '24px',
+          padding: '12px 16px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -312,6 +291,7 @@ export const AdPreroll: React.FC<AdPrerollProps> = ({
         <div>
           {adConfig.clickUrl ? (
             <a
+              data-first-party-ad="true"
               href={adConfig.clickUrl}
               target="_blank"
               rel="noopener noreferrer"

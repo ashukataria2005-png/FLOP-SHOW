@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,12 +25,35 @@ import android.widget.FrameLayout
 class MainActivity : Activity() {
     companion object {
         private const val LIVE_APP_URL = "https://mystakeindia.com"
+        private val ALLOWED_HOST_SUFFIXES = listOf(
+            "mystakeindia.com",
+            "flop-show-1.onrender.com",
+            "flop-show.onrender.com",
+            "onrender.com",
+            "vidprime.top",
+            "vidnest.pro",
+            "vixsrc.to",
+            "vidfast.in",
+            "vidlink.pro",
+            "hakunaymatata.com",
+            "image.tmdb.org",
+            "res.cloudinary.com",
+            "youtube.com",
+            "youtu.be"
+        )
     }
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    private fun isHostAllowed(hostRaw: String?): Boolean {
+        val host = hostRaw?.lowercase()?.trim() ?: return false
+        return ALLOWED_HOST_SUFFIXES.any { suffix ->
+            host == suffix || host.endsWith(".$suffix")
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,24 +85,50 @@ class MainActivity : Activity() {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
+        // Block automatic popups & intercept target="_blank" / window.open cleanly in onCreateWindow
+        settings.setSupportMultipleWindows(true)
+        settings.javaScriptCanOpenWindowsAutomatically = false
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val url = request?.url?.toString() ?: return false
-                if (url.startsWith("upi://") || url.startsWith("mailto:") || url.startsWith("tel:")) {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase() ?: ""
+                val url = uri.toString()
+
+                if (scheme == "upi" || scheme == "mailto" || scheme == "tel") {
                     try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
                     } catch (_: Exception) {}
                     return true
                 }
-                return false
+
+                // Allow only first-party app domain & verified media/CDN hosts
+                if (scheme == "http" || scheme == "https") {
+                    if (isHostAllowed(uri.host)) {
+                        return false
+                    }
+                    // Block all third-party ad/redirect navigations instantaneously
+                    return true
+                }
+
+                return true
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            // Immediately drop all target="_blank" & window.open() popups without opening child tabs or Chrome
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                return false
+            }
+
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (customView != null) {
                     callback?.onCustomViewHidden()

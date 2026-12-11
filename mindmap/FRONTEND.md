@@ -19,9 +19,12 @@
 - `src/pages/BonusHubPage.tsx` — Promo Codes & Rewards (`Active`, `Expired`, `Used` tabs, compact Claimable Welcome Offers, Plan/Movie-Series selector → `Continue` → UPI Payment)
 
 ## Navigation & Home Components
-- `src/components/navigation/Header.tsx` — Desktop top bar & plan pill (`plansEnabled`-aware)
-- `src/components/navigation/BottomNav.tsx` — Mobile bottom nav (`Discover`, `Search`, `All Plans`, `My Library`, `Profile`)
-- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer
+- `src/components/common/Logo.tsx` — Always-active clickable brand logo (`z-index: 1200`, `pointer-events: auto !important`, animated sub-layers `pointer-events: none`), instantly dismisses open drawers/modals/player and jumps to `/` Home top
+- `src/components/navigation/Header.tsx` — Clean top bar (`z-index: 1100`) with always-active `Logo` on the left, desktop nav links, mobile search button, plan pill, and profile avatar (hamburger removed from top header)
+- `src/components/navigation/BottomNav.tsx` — Mobile bottom nav with **leftmost Hamburger `Menu` toggle** (`toggleMobileMenu`), followed by `Discover`, `Search`, `All Plans`, `My Library`, `Profile` (`touch-action: manipulation`, safe-area padding)
+- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer (`90ms`–`110ms` GPU `transform`/`opacity` transitions)
+- `src/index.css` — Global `touch-action: manipulation;` on `html, body, button, a, [role="button"]`, snappy `90ms`/`110ms` `--transition-fast` / `--transition-normal` (`cubic-bezier(0.2, 0, 0, 1)`)
+- `src/components/cards/ContentCard.tsx` — Catalog poster card with hover/touchstart `prefetchItemDetails(item.id)` and `110ms` GPU transform
 - `src/components/home/HeroBanner.tsx` — Multi-slide hero banner
 - `src/components/home/Top10Row.tsx` — Top 10 ranked poster carousel
 - `src/components/home/TelegramPromoCard.tsx` — Compact community Telegram banner

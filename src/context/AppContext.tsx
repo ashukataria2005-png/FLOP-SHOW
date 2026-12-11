@@ -199,6 +199,13 @@ interface AppContextType {
   closeSubscriptionModal: () => void;
   openWatchPassModal: (item?: ContentItem | null, defaultPlan?: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D', initialStep?: 'choose' | 'pay') => void;
   closeWatchPassModal: () => void;
+  isMobileMenuOpen: boolean;
+  setIsMobileMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  openMobileMenu: () => void;
+  closeMobileMenu: () => void;
+  toggleMobileMenu: () => void;
+  closeAllOverlays: () => void;
+  prefetchItemDetails: (itemId: string) => void;
   watchPassInitialPlan: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D';
   watchPassInitialStep: 'choose' | 'pay';
   subscriptionTargetPlan: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
@@ -273,6 +280,8 @@ interface AppContextType {
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
+
+const prefetchedItemIds = new Set<string>();
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // State initialization with localStorage persistence
@@ -366,6 +375,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [watchPassInitialPlan, setWatchPassInitialPlan] = useState<'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D'>('PASS_7D');
   const [watchPassInitialStep, setWatchPassInitialStep] = useState<'choose' | 'pay'>('choose');
   const [planSelectorTarget, setPlanSelectorTarget] = useState<ContentItem | null>(null);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  const openMobileMenu = () => setIsMobileMenuOpen(true);
+  const closeMobileMenu = () => setIsMobileMenuOpen(false);
+  const toggleMobileMenu = () => setIsMobileMenuOpen(prev => !prev);
+
+  const prefetchItemDetails = (itemId: string) => {
+    if (!itemId || prefetchedItemIds.has(itemId)) return;
+    prefetchedItemIds.add(itemId);
+    void api.content.getDetails(itemId).catch(() => {
+      prefetchedItemIds.delete(itemId);
+    });
+  };
 
   const openPlanSelector = (item?: ContentItem | null) => {
     if (!plansEnabled) return;
@@ -1681,6 +1703,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveModal(null);
   };
 
+  const closeAllOverlays = () => {
+    setIsMobileMenuOpen(false);
+    setActiveModal(null);
+    setPlanSelectorTarget(null);
+    setWatchPassTarget(null);
+    setPurchaseTarget(null);
+    if (activeMediaSource) {
+      closePlayer();
+    }
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -1725,6 +1758,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         closeSubscriptionModal,
         openWatchPassModal,
         closeWatchPassModal,
+        isMobileMenuOpen,
+        setIsMobileMenuOpen,
+        openMobileMenu,
+        closeMobileMenu,
+        toggleMobileMenu,
+        closeAllOverlays,
+        prefetchItemDetails,
         watchPassInitialPlan,
         watchPassInitialStep,
         subscriptionTargetPlan,

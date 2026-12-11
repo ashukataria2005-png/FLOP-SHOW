@@ -145,9 +145,9 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 200,
+        zIndex: 1020,
         display: 'flex',
-        animation: 'fadeIn 0.2s ease-out'
+        animation: 'fadeIn 90ms cubic-bezier(0.2, 0, 0, 1)'
       }}
     >
       {/* Backdrop */}
@@ -175,7 +175,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           flexDirection: 'column',
           zIndex: 1,
           boxShadow: '10px 0 40px rgba(0, 0, 0, 0.8)',
-          animation: 'slideFromLeft 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+          animation: 'slideFromLeft 110ms cubic-bezier(0.2, 0, 0, 1)',
           overflowY: 'auto'
         }}
       >

@@ -34,9 +34,13 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
   // Locked vertical alignment for camera + lens flare + beam (0.30px extra up from -2.50px)
   const cameraOffsetY = 2.80;
 
+  const WrapperTag = onClick ? 'button' : 'div';
+
   return (
-    <div
+    <WrapperTag
+      type={onClick ? 'button' : undefined}
       onClick={onClick}
+      aria-label={onClick ? 'FLOPSHOW Home' : undefined}
       className={`flopshow-logo-wrap ${animated ? 'is-animated' : ''}`}
       style={{
         display: 'inline-flex',
@@ -46,6 +50,13 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
         userSelect: 'none',
         position: 'relative',
         overflow: 'visible',
+        zIndex: 1200,
+        pointerEvents: 'auto',
+        touchAction: 'manipulation',
+        border: 'none',
+        background: 'transparent',
+        padding: 0,
+        textAlign: 'left',
         // Pass exact lens center delta coordinates to CSS keyframes
         ['--emerge-x' as string]: `${config.deltaX}px`,
         ['--emerge-y' as string]: `${config.deltaY}px`
@@ -58,7 +69,8 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
           height: config.box,
           position: 'relative',
           flexShrink: 0,
-          overflow: 'visible'
+          overflow: 'visible',
+          pointerEvents: 'none'
         }}
       >
         {animated && <div className="cinematic-magnetic-aura" />}
@@ -253,6 +265,16 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
           /* ========================================================================= */
           /* TIMING ARCHITECTURE (21.0s Total Loop: Animation + 10s+ Static Hold)      */
           /* ========================================================================= */
+
+          .flopshow-logo-wrap {
+            pointer-events: auto !important;
+            z-index: 1200 !important;
+            touch-action: manipulation;
+          }
+
+          .flopshow-logo-wrap * {
+            pointer-events: none;
+          }
 
           /* 1. ORIGINAL FILM FRAME LOGO */
           .cinematic-original-logo {
@@ -665,6 +687,6 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
           }
         `}</style>
       )}
-    </div>
+    </WrapperTag>
   );
 };

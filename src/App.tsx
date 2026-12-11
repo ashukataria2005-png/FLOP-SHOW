@@ -466,6 +466,7 @@ const AppContent: React.FC = () => {
     setInitialSeasonParam(undefined);
     setAdminParam(param);
     setCurrentTab(tab);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 
     const targetPath = tabToPath(tab, param);
     if (`${window.location.pathname}${window.location.search}` !== targetPath) {
@@ -627,7 +628,7 @@ const AppContent: React.FC = () => {
                   color: '#FFFFFF',
                   fontSize: '14px',
                   fontWeight: 600,
-                  animation: 'fadeIn 0.2s ease-out'
+                  animation: 'fadeIn 90ms cubic-bezier(0.2, 0, 0, 1)'
                 }}
               >
                 {toast.type === 'success' && <CheckCircle2 size={18} color="var(--brand-gold)" />}
@@ -780,7 +781,7 @@ const AppContent: React.FC = () => {
                 color: '#FFFFFF',
                 fontSize: '14px',
                 fontWeight: 600,
-                animation: 'fadeIn 0.2s ease-out'
+                animation: 'fadeIn 90ms cubic-bezier(0.2, 0, 0, 1)'
               }}
             >
               {toast.type === 'success' && <CheckCircle2 size={18} color="var(--brand-gold)" />}

@@ -12,13 +12,15 @@ interface ContentCardProps {
 }
 
 export const ContentCard: React.FC<ContentCardProps> = ({ item, onSelect, width, compact }) => {
-  const { isOwned, getProgress, monetizationMode, plansEnabled } = useApp();
+  const { isOwned, getProgress, monetizationMode, plansEnabled, prefetchItemDetails } = useApp();
   const owned = isOwned(item.id);
   const progress = getProgress(item.id);
 
   return (
     <div
       onClick={() => onSelect(item)}
+      onMouseEnter={() => prefetchItemDetails(item.id)}
+      onTouchStart={() => prefetchItemDetails(item.id)}
       className="content-card-wrapper"
       style={{
         width: width || '100%',
@@ -52,7 +54,7 @@ export const ContentCard: React.FC<ContentCardProps> = ({ item, onSelect, width,
             height: '100%',
             objectFit: 'cover',
             display: 'block',
-            transition: 'transform 0.4s ease'
+            transition: 'transform 110ms cubic-bezier(0.2, 0, 0, 1)'
           }}
         />
 

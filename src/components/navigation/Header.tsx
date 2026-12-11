@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Logo } from '../common/Logo';
 import { useApp } from '../../context/AppContext';
-import { Search, Compass, Bookmark, Crown, Zap, Gift, Sparkles, Menu } from 'lucide-react';
+import { Search, Compass, Bookmark, Crown, Zap, Gift, Sparkles } from 'lucide-react';
 import { MobileMenu } from './MobileMenu';
 
 interface HeaderProps {
@@ -17,17 +17,19 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
     hasActiveWatchPass,
     activeWatchPass,
     plansEnabled,
-    openPlanSelector
+    openPlanSelector,
+    isMobileMenuOpen,
+    closeMobileMenu,
+    closeAllOverlays
   } = useApp();
 
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-
   const handleHomeNavigation = () => {
+    closeAllOverlays();
     if (currentTab === 'discover') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     } else {
       onNavigate('discover');
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   };
 
@@ -37,7 +39,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
         style={{
           position: 'sticky',
           top: 0,
-          zIndex: 100,
+          zIndex: 1100,
           backgroundColor: 'rgba(9, 9, 14, 0.88)',
           backdropFilter: 'blur(16px)',
           WebkitBackdropFilter: 'blur(16px)',
@@ -47,33 +49,11 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           alignItems: 'center',
           padding: '0 20px',
           justifyContent: 'space-between',
-          transition: 'background-color 0.2s ease'
+          transition: 'background-color var(--transition-fast)'
         }}
       >
-        {/* Left Side: Hamburger (Mobile) + Brand Logo */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button
-            onClick={() => setIsMobileMenuOpen(true)}
-            className="header-mobile-hamburger-btn"
-            aria-label="Open mobile navigation menu"
-            title="Open Menu"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '38px',
-              height: '38px',
-              borderRadius: '10px',
-              backgroundColor: 'rgba(255, 255, 255, 0.06)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              color: '#FFFFFF',
-              cursor: 'pointer',
-              transition: 'all var(--transition-fast)'
-            }}
-          >
-            <Menu size={20} />
-          </button>
-
+        {/* Left Side: Always-Active Brand Logo */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', position: 'relative', zIndex: 1200 }}>
           <Logo size="md" animated onClick={handleHomeNavigation} />
         </div>
 
@@ -378,9 +358,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
       </div>
 
       <style>{`
-        .header-mobile-hamburger-btn {
-          display: flex !important;
-        }
         .header-mobile-search-btn {
           display: flex !important;
         }
@@ -390,10 +367,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
         @media (max-width: 430px) {
           header {
             padding: 0 12px !important;
-          }
-          .header-mobile-hamburger-btn {
-            width: 35px !important;
-            height: 35px !important;
           }
           .header-mobile-search-btn {
             min-width: 35px !important;
@@ -410,9 +383,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           }
         }
         @media (min-width: 900px) {
-          .header-mobile-hamburger-btn {
-            display: none !important;
-          }
           .desktop-nav-links {
             display: flex !important;
           }
@@ -423,7 +393,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
     {/* Mobile Navigation & Community Socials Drawer */}
     <MobileMenu
       isOpen={isMobileMenuOpen}
-      onClose={() => setIsMobileMenuOpen(false)}
+      onClose={closeMobileMenu}
       currentTab={currentTab}
       onNavigate={onNavigate}
     />

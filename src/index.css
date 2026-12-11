@@ -48,8 +48,8 @@
   --radius-pill: 9999px;
 
   /* Transitions */
-  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-normal: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-fast: 90ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-normal: 110ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* ==========================================================================
@@ -98,6 +98,10 @@ html, body, #root, button, a, nav, img, svg {
   -webkit-touch-callout: none;
 }
 
+html, body, button, a, [role="button"] {
+  touch-action: manipulation;
+}
+
 input, textarea, select, [contenteditable="true"], .selectable-text {
   user-select: text;
   -webkit-user-select: text;
@@ -111,7 +115,7 @@ html {
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   overflow-x: clip;
   width: 100%;
 }
@@ -382,7 +386,7 @@ body::-webkit-scrollbar,
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   box-sizing: border-box;
 }
@@ -416,7 +420,7 @@ body::-webkit-scrollbar,
   touch-action: auto;
   pointer-events: auto;
   overscroll-behavior: contain;
-  animation: fadeIn 0.2s ease-out;
+  animation: fadeIn 90ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .modal-dialog {

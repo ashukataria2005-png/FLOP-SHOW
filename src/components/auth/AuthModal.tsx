@@ -106,7 +106,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       if (typeof window !== 'undefined' && 'PasswordCredential' in window && (navigator as any).credentials?.store) {
         try { await (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
       }
-      await new Promise(r => setTimeout(r, 400));
       login(data.user.id, data.user.name, data.user.email, data.user.role, data.wallet?.balanceRupees ?? 0);
       afterAuth();
     } catch (err: any) {

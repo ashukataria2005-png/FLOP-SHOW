@@ -193,8 +193,8 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
         continue;
       }
       const msg = String(networkErr?.message || '');
-      if (!isAborted && /failed to fetch|networkerror|load failed/i.test(msg)) {
-        throw new Error('Server is waking up or temporarily unreachable. Please try again in a few seconds.');
+      if (!isAborted) {
+        throw new Error(`Network error reaching ${url}: ${msg || 'Connection failed'}`);
       }
       throw networkErr;
     }
@@ -212,21 +212,30 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const rawBody = await response.text().catch(() => '');
+  const bodySnippet = rawBody.replace(/\s+/g, ' ').trim().slice(0, 160);
+
   if (contentType.includes('text/html')) {
-    throw new Error(`API route returned HTML instead of JSON: ${url}`);
+    throw new Error(`API route returned HTML instead of JSON (${response.status} ${url}): ${bodySnippet || 'HTML response'}`);
   }
 
-  if (response.status === 502 || response.status === 503 || response.status === 504) {
-    throw new Error('Server is waking up or temporarily unreachable. Please try again in a few seconds.');
+  let data: any = {};
+  if (rawBody) {
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} from ${url}: ${bodySnippet || 'Invalid JSON response'}`);
+      }
+      throw new Error(`Invalid JSON response from ${url} (${response.status}): ${bodySnippet}`);
+    }
   }
-
-  const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
     // If 401 Unauthorized, attempt transparent token refresh ONCE before throwing or destroying session
     if (response.status === 401 && !options._isRetry && token) {
       try {
-        const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        const refreshResponse = await fetch(buildApiUrl('/auth/refresh'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -262,7 +271,10 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
       }
     }
 
-    const message = data?.error?.message || data?.message || `Request failed with status ${response.status}`;
+    const message =
+      data?.error?.message ||
+      data?.message ||
+      `HTTP ${response.status} from ${url}: ${bodySnippet || 'Request failed'}`;
     const error = new Error(message);
     (error as any).status = response.status;
     (error as any).code = data?.error?.code;

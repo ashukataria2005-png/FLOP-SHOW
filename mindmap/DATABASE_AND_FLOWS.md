@@ -9,7 +9,8 @@
   - `payment_upi_id`, `payment_upi_enabled`, `payment_upi_merchant_name`, `payment_approval_mode`
   - `moviebox_web_domains`, `moviebox_mobile_domains`, `moviebox_stream_referer`, `stream_proxy_url`, `vidlink_api_domain` — Dynamic MovieBox domain pools, CDN Referer, optional Cloudflare Worker relay URL, and H.264 JSON API domain configurable in Admin Settings
 - `users` — Accounts, hashed passwords, roles (`USER` / `ADMIN`), `is_super_admin`, `permissions`
-- `content`, `seasons`, `episodes`, `media_assets` — `2,000+` catalog titles (Indian + Global), TMDB IDs, real synced runtimes, real season/episode rows (fake 8-episode placeholders purged on sync), direct/HLS URLs, subtitles
+- `content`, `seasons`, `episodes`, `media_assets` — `2,000+` catalog titles (prioritizing 2022–2026 Indian Web Series & Bollywood hits + Global), TMDB IDs, real synced runtimes, real season/episode rows (fake 8-episode placeholders purged on sync), direct/HLS URLs, subtitles
+- `backend/logs/error_log.log` & root `error_log` — Internal-only server & client/player error log (`POST /api/logs/client-error` + `errorHandler.ts`)
 - `payment_requests` — Unified manual UPI requests (`MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION`, `DEPOSIT`), `utr`, `status` (`PENDING` / `APPROVED` / `REJECTED`)
 - `subscriptions`, `watch_passes`, `purchases` — Active user entitlements
 - `watch_progress` — Per-user/per-episode timestamp & completion percent

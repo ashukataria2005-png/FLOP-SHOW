@@ -580,6 +580,7 @@ export const api = {
       app_theme?: string;
       maintenance_mode?: boolean;
       allow_guest_browsing?: boolean;
+      apkDownloadUrl?: string;
     }> {
       try {
         const data = await request<any>('/settings');
@@ -588,9 +589,10 @@ export const api = {
           app_theme: data?.app_theme,
           maintenance_mode: Boolean(data?.maintenance_mode),
           allow_guest_browsing: data?.allow_guest_browsing !== false,
+          apkDownloadUrl: typeof data?.apkDownloadUrl === 'string' && data.apkDownloadUrl.trim() ? data.apkDownloadUrl.trim() : '/app-release.apk',
         };
       } catch {
-        return { plansEnabled: true };
+        return { plansEnabled: true, apkDownloadUrl: '/app-release.apk' };
       }
     },
 
@@ -2368,6 +2370,32 @@ export const api = {
           content_title?: string;
         }>;
       }>(`/promos/admin/redemptions?limit=${limit}`);
+    }
+  },
+
+  logs: {
+    reportClientError(payload: {
+      source?: 'client' | 'player';
+      context?: string;
+      route?: string;
+      tmdbId?: string | number;
+      provider?: string;
+      httpStatus?: number;
+      message: string;
+      stack?: string;
+      meta?: Record<string, unknown>;
+    }): void {
+      try {
+        void fetch(buildApiUrl('/logs/client-error'), {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // Silent background logging only
+      }
     }
   }
 };

@@ -175,6 +175,7 @@ contentRouter.get('/settings', async (_req, res, next) => {
       app_theme: settings.app_theme || 'flopshow-gold',
       maintenance_mode: settings.maintenance_mode === 'true',
       allow_guest_browsing: settings.allow_guest_browsing !== 'false',
+      apkDownloadUrl: settings.apk_download_url || '/app-release.apk',
     });
   } catch (err) {
     next(err);

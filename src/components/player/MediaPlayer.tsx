@@ -136,6 +136,19 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeSubtitleIndex, setActiveSubtitleIndex] = useState<number>(0);
 
+  useEffect(() => {
+    if (!errorMessage) return;
+    api.logs.reportClientError({
+      source: 'player',
+      context: 'MediaPlayerError',
+      route: typeof window !== 'undefined' ? window.location.pathname : undefined,
+      tmdbId: source?.tmdbId,
+      provider: activeServer?.provider || source?.title,
+      message: errorMessage,
+      meta: { url: activeUrl, contentId: source?.contentId, episodeId: source?.episodeId },
+    });
+  }, [errorMessage]);
+
   // Parent-window popup & click-hijack blocker guard
   usePopupBlocker(true);
 
@@ -1465,16 +1478,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             boxShadow: '0 16px 40px rgba(0,0,0,0.85)'
           }}
         >
-          <AlertCircle size={44} color="#EF4444" style={{ margin: '0 auto 12px' }} />
-          <h4 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '8px' }}>Playback Notice</h4>
-          <p style={{ fontSize: '14px', color: 'var(--text-secondary, #9CA3AF)', marginBottom: source?.tmdbId ? '8px' : '20px', lineHeight: 1.5 }}>
-            {errorMessage}
+          <AlertCircle size={36} color="#EF4444" style={{ margin: '0 auto 12px' }} />
+          <p style={{ fontSize: '14px', color: '#E5E7EB', marginBottom: '18px', lineHeight: 1.4 }}>
+            Network connection unstable. Please check your internet and tap Retry.
           </p>
-          {source?.tmdbId && (
-            <p style={{ fontSize: '12px', color: '#6B7280', fontFamily: 'monospace', marginBottom: '18px' }}>
-              TMDB ID: {source.tmdbId}
-            </p>
-          )}
           <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
               onClick={handleRetry}
@@ -1489,7 +1496,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 cursor: 'pointer'
               }}
             >
-              Retry Playback
+              Retry
             </button>
             <button
               onClick={handleClose}
@@ -1504,7 +1511,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 cursor: 'pointer'
               }}
             >
-              Back to Browse
+              Back
             </button>
           </div>
         </div>

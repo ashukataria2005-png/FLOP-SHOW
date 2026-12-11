@@ -20,6 +20,7 @@ import { metadataCron } from '../jobs/metadataCron.js';
 import { telegramService } from '../services/telegramService.js';
 import {
   expandCatalogTo2000,
+  expandLatestIndianCatalog,
   syncAllTmdbMetadata,
   getTmdbDirectory,
 } from '../services/catalogSyncService.js';
@@ -1556,6 +1557,16 @@ adminRouter.post('/expand-catalog', requirePermission('catalog'), async (req, re
   try {
     const targetTotal = Math.max(2000, Math.min(3500, Number(req.body?.targetTotal) || 2080));
     const result = await expandCatalogTo2000(targetTotal);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/expand-indian', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const addCount = Math.max(50, Math.min(500, Number(req.body?.addCount) || 220));
+    const result = await expandLatestIndianCatalog(addCount);
     res.json({ success: true, ...result });
   } catch (err) {
     next(err);

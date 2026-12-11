@@ -144,15 +144,25 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     return () => { mounted = false; };
   }, []);
 
-  // Hero Carousel: Admin manual selection first, then automatic featured/trending/top-rated fallback
-  // Ensures Hero Poster Carousel is ALWAYS visible at top of Home (mobile & desktop) above Continue Watching
-  const heroCarouselItems = React.useMemo(() => {
-    const selectedList: ContentItem[] = [];
-    const seen = new Set<string>();
+  // Hero Carousel: Deterministic 6-hour bucket rotation strictly across latest releases (year >= 2024)
+  // Excludes pre-2024 / 1900s titles and always stays visible at the top of Home on mobile & desktop
+  const sixHourBucket = Math.floor(Date.now() / (6 * 60 * 60 * 1000));
 
+  const heroCarouselItems = React.useMemo(() => {
+    const indianLangs = new Set(['hindi', 'telugu', 'tamil', 'malayalam', 'kannada', 'marathi', 'bengali', 'punjabi']);
+    const recentCatalog = activeCatalog.filter(
+      c => (c.releaseYear || 0) >= 2024 && Boolean(c.backdropUrl || c.posterUrl)
+    );
+    const fallbackPool = recentCatalog.length >= 6
+      ? recentCatalog
+      : activeCatalog.filter(c => (c.releaseYear || 0) >= 2020 && Boolean(c.backdropUrl || c.posterUrl));
+
+    // Manual admin overrides (only include recent >= 2020 titles)
     if (carouselIds.length > 0) {
+      const selectedList: ContentItem[] = [];
+      const seen = new Set<string>();
       for (const id of carouselIds) {
-        const found = activeCatalog.find(c => c.id === id);
+        const found = activeCatalog.find(c => c.id === id && (c.releaseYear || 0) >= 2020);
         if (found && !seen.has(found.id)) {
           seen.add(found.id);
           selectedList.push(found);
@@ -163,23 +173,27 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       }
     }
 
-    const candidates = [
-      ...activeCatalog.filter(c => c.isHero || c.isFeatured),
-      ...activeCatalog.filter(c => typeof c.trendingPosition === 'number'),
-      ...spotlights,
-      ...activeCatalog.filter(c => Boolean(c.backdropUrl || c.posterUrl)),
-    ];
-
-    for (const item of candidates) {
-      if (item && item.id && !seen.has(item.id) && (item.backdropUrl || item.posterUrl)) {
-        seen.add(item.id);
-        selectedList.push(item);
-        if (selectedList.length >= 6) break;
+    const sortedRecent = [...fallbackPool].sort((a, b) => {
+      if ((b.releaseYear || 0) !== (a.releaseYear || 0)) {
+        return (b.releaseYear || 0) - (a.releaseYear || 0);
       }
-    }
+      const aIndian = indianLangs.has((a.language || '').toLowerCase()) ? 1 : 0;
+      const bIndian = indianLangs.has((b.language || '').toLowerCase()) ? 1 : 0;
+      if (bIndian !== aIndian) return bIndian - aIndian;
+      return (b.rating || 0) - (a.rating || 0);
+    });
 
-    return selectedList;
-  }, [activeCatalog, carouselIds, spotlights]);
+    const pool = sortedRecent.slice(0, 30);
+    if (pool.length === 0) return [];
+
+    const slideCount = Math.min(6, pool.length);
+    const startOffset = (sixHourBucket * slideCount) % pool.length;
+    const rotated: ContentItem[] = [];
+    for (let i = 0; i < slideCount; i++) {
+      rotated.push(pool[(startOffset + i) % pool.length]);
+    }
+    return rotated;
+  }, [activeCatalog, carouselIds, sixHourBucket]);
 
   // ── In-progress: items currently being watched (with completion threshold & deduplication) ───
   const inProgressItems = React.useMemo(() => {
@@ -214,9 +228,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     startPlaying(item, savedEp);
   };
 
-  // Memoize all category & genre slices for instant smooth rendering
+  // Memoize all Home slices (excluding pre-2000 clutter & prioritizing 2022-2026 Indian content first)
   const {
     trendingItems,
+    latestIndianSeries,
+    latestIndianMovies,
     topRated,
     actionItems,
     comedyItems,
@@ -244,60 +260,74 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     intlItems,
     freeItems
   } = React.useMemo(() => {
-    const trending1 = activeCatalog.find(c => c.trendingPosition === 1);
+    const indianLanguages = ['hindi', 'telugu', 'tamil', 'malayalam', 'marathi', 'punjabi', 'kannada', 'bengali'];
+    const isIndianItem = (c: ContentItem) => indianLanguages.includes((c.language || '').toLowerCase());
+
+    // Keep Home feeds focused on modern cinema (>= 2000) so pre-2000 titles don't clutter carousels
+    const homeCatalog = activeCatalog.filter(c => (c.releaseYear || 0) >= 2000);
+    const prioritizedHome = [...homeCatalog].sort((a, b) => {
+      const aRecentIndian = ((a.releaseYear || 0) >= 2022 && isIndianItem(a)) ? 1 : 0;
+      const bRecentIndian = ((b.releaseYear || 0) >= 2022 && isIndianItem(b)) ? 1 : 0;
+      if (bRecentIndian !== aRecentIndian) return bRecentIndian - aRecentIndian;
+      if ((b.releaseYear || 0) !== (a.releaseYear || 0)) return (b.releaseYear || 0) - (a.releaseYear || 0);
+      return (b.rating || 0) - (a.rating || 0);
+    });
+
+    const trending1 = prioritizedHome.find(c => c.trendingPosition === 1);
     const trending = [
       ...(trending1 ? [trending1] : []),
-      ...activeCatalog.filter(c => c.id !== trending1?.id).slice(0, 7)
+      ...prioritizedHome.filter(c => c.id !== trending1?.id).slice(0, 20)
     ];
 
-    const rated = [...activeCatalog]
-      .filter(c => typeof c.rating === 'number' && c.rating >= 8.0)
+    const rated = [...prioritizedHome]
+      .filter(c => typeof c.rating === 'number' && c.rating >= 7.8)
       .sort((a, b) => (b.rating || 0) - (a.rating || 0));
 
-    const indianLanguages = ['hindi', 'telugu', 'tamil', 'malayalam', 'marathi', 'punjabi', 'kannada', 'bengali'];
-    const indian = activeCatalog.filter(c =>
-      indianLanguages.includes((c.language || '').toLowerCase())
-    );
+    const indian = prioritizedHome.filter(isIndianItem);
+    const recentIndianSeries = indian.filter(c => c.type === 'series' && (c.releaseYear || 0) >= 2022);
+    const recentIndianMovies = indian.filter(c => c.type === 'movie' && (c.releaseYear || 0) >= 2022);
 
-    const intl = activeCatalog.filter(c => {
+    const intl = prioritizedHome.filter(c => {
       const lang = (c.language || '').toLowerCase();
       return !indianLanguages.includes(lang) && lang !== 'english' && lang !== '';
     });
 
     return {
       trendingItems: trending,
+      latestIndianSeries: recentIndianSeries.length > 0 ? recentIndianSeries : indian.filter(c => c.type === 'series'),
+      latestIndianMovies: recentIndianMovies.length > 0 ? recentIndianMovies : indian.filter(c => c.type === 'movie'),
       topRated: rated,
-      actionItems: byGenre(activeCatalog, 'Action'),
-      comedyItems: byGenre(activeCatalog, 'Comedy'),
-      thrillerItems: byGenre(activeCatalog, 'Thriller'),
-      crimeItems: byGenre(activeCatalog, 'Crime'),
-      dramaItems: byGenre(activeCatalog, 'Drama'),
-      sciFiItems: byGenre(activeCatalog, 'Sci-Fi', 'Science Fiction', 'Sci Fi'),
-      romanceItems: byGenre(activeCatalog, 'Romance'),
-      horrorItems: byGenre(activeCatalog, 'Horror'),
-      fantasyItems: byGenre(activeCatalog, 'Fantasy', 'Adventure'),
-      mysteryItems: byGenre(activeCatalog, 'Mystery'),
-      movieItems: activeCatalog.filter(c => c.type === 'movie'),
-      seriesItems: activeCatalog.filter(c => c.type === 'series'),
-      spidermanItems: byGenre(activeCatalog, 'Spider-Man'),
-      marvelItems: byGenre(activeCatalog, 'Marvel'),
-      dcItems: byGenre(activeCatalog, 'DC'),
-      hboItems: byGenre(activeCatalog, 'HBO'),
-      warnerBrosItems: byGenre(activeCatalog, 'Warner Bros.'),
-      universalItems: byGenre(activeCatalog, 'Universal Pictures'),
-      sonyItems: byGenre(activeCatalog, 'Sony Pictures'),
-      paramountItems: byGenre(activeCatalog, 'Paramount Pictures'),
-      disneyItems: byGenre(activeCatalog, 'Disney'),
-      newReleases: [...activeCatalog]
+      actionItems: byGenre(prioritizedHome, 'Action'),
+      comedyItems: byGenre(prioritizedHome, 'Comedy'),
+      thrillerItems: byGenre(prioritizedHome, 'Thriller'),
+      crimeItems: byGenre(prioritizedHome, 'Crime'),
+      dramaItems: byGenre(prioritizedHome, 'Drama'),
+      sciFiItems: byGenre(prioritizedHome, 'Sci-Fi', 'Science Fiction', 'Sci Fi'),
+      romanceItems: byGenre(prioritizedHome, 'Romance'),
+      horrorItems: byGenre(prioritizedHome, 'Horror'),
+      fantasyItems: byGenre(prioritizedHome, 'Fantasy', 'Adventure'),
+      mysteryItems: byGenre(prioritizedHome, 'Mystery'),
+      movieItems: prioritizedHome.filter(c => c.type === 'movie'),
+      seriesItems: prioritizedHome.filter(c => c.type === 'series'),
+      spidermanItems: byGenre(prioritizedHome, 'Spider-Man'),
+      marvelItems: byGenre(prioritizedHome, 'Marvel'),
+      dcItems: byGenre(prioritizedHome, 'DC'),
+      hboItems: byGenre(prioritizedHome, 'HBO'),
+      warnerBrosItems: byGenre(prioritizedHome, 'Warner Bros.'),
+      universalItems: byGenre(prioritizedHome, 'Universal Pictures'),
+      sonyItems: byGenre(prioritizedHome, 'Sony Pictures'),
+      paramountItems: byGenre(prioritizedHome, 'Paramount Pictures'),
+      disneyItems: byGenre(prioritizedHome, 'Disney'),
+      newReleases: [...prioritizedHome]
         .filter(c => (c.releaseYear || 0) >= 2024)
         .sort((a, b) => (b.releaseYear || 0) - (a.releaseYear || 0)),
       indianItems: indian,
       intlItems: intl,
-      freeItems: activeCatalog.filter(c => c.isFree || c.price === 0)
+      freeItems: prioritizedHome.filter(c => c.isFree || c.price === 0)
     };
   }, [activeCatalog]);
 
-  // Collect all active catalog content rows in order
+  // Collect all active catalog content rows in order (Latest Indian Content prioritized at top)
   const contentRows: React.ReactNode[] = [];
 
   if (inProgressItems.length > 0) {
@@ -309,6 +339,32 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         items={inProgressItems}
         onSelect={handleResumeContinueWatching}
         onSeeAll={() => onNavigate('library')}
+      />
+    );
+  }
+
+  if (latestIndianSeries.length > 0) {
+    contentRows.push(
+      <ContentSection
+        key="latest-indian-series"
+        categoryLabel="TRENDING IN INDIA • 2022–2026"
+        title="Latest Indian Web Series"
+        items={latestIndianSeries}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('series')}
+      />
+    );
+  }
+
+  if (latestIndianMovies.length > 0) {
+    contentRows.push(
+      <ContentSection
+        key="latest-indian-movies"
+        categoryLabel="NEW BOLLYWOOD & REGIONAL • 2022–2026"
+        title="New Indian Releases"
+        items={latestIndianMovies}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('movies')}
       />
     );
   }

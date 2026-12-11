@@ -1,0 +1,256 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { Download, X } from 'lucide-react';
+
+interface ApkDownloadFabProps {
+  apkDownloadUrl?: string;
+  hidden?: boolean;
+}
+
+const FAB_POS_KEY = 'flopshow_apk_fab_pos_v1';
+const FAB_SIZE = 54;
+
+interface FabPos {
+  x: number;
+  y: number;
+}
+
+function getDefaultPos(): FabPos {
+  if (typeof window === 'undefined') return { x: 300, y: 500 };
+  return {
+    x: Math.max(8, window.innerWidth - FAB_SIZE - 16),
+    y: Math.max(76, window.innerHeight - FAB_SIZE - 84),
+  };
+}
+
+function clampPos(x: number, y: number): FabPos {
+  if (typeof window === 'undefined') return { x, y };
+  const maxX = Math.max(8, window.innerWidth - FAB_SIZE - 8);
+  const maxY = Math.max(76, window.innerHeight - FAB_SIZE - 16);
+  return {
+    x: Math.min(Math.max(8, x), maxX),
+    y: Math.min(Math.max(76, y), maxY),
+  };
+}
+
+function readStoredPos(): FabPos {
+  if (typeof window === 'undefined') return getDefaultPos();
+  try {
+    const raw = localStorage.getItem(FAB_POS_KEY);
+    if (!raw) return getDefaultPos();
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+      return clampPos(parsed.x, parsed.y);
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return getDefaultPos();
+}
+
+export const ApkDownloadFab: React.FC<ApkDownloadFabProps> = ({
+  apkDownloadUrl = '/app-release.apk',
+  hidden = false,
+}) => {
+  const [pos, setPos] = useState<FabPos>(readStoredPos);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    movedDist: number;
+  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, movedDist: 0 });
+
+  useEffect(() => {
+    const onResize = () => {
+      setPos(prev => clampPos(prev.x, prev.y));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Automatically close confirmation if hidden becomes true (player/payment opened)
+  useEffect(() => {
+    if (hidden && confirmOpen) {
+      setConfirmOpen(false);
+    }
+  }, [hidden, confirmOpen]);
+
+  if (hidden) return null;
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pos.x,
+      origY: pos.y,
+      movedDist: 0,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    dragRef.current.movedDist = Math.max(dragRef.current.movedDist, Math.hypot(dx, dy));
+    setPos(clampPos(dragRef.current.origX + dx, dragRef.current.origY + dy));
+  };
+
+  const handlePointerUp = () => {
+    if (!dragRef.current.active) return;
+    const wasTap = dragRef.current.movedDist < 6;
+    dragRef.current.active = false;
+    try {
+      localStorage.setItem(FAB_POS_KEY, JSON.stringify(pos));
+    } catch {
+      // Ignore storage write error
+    }
+    if (wasTap) {
+      setConfirmOpen(true);
+    }
+  };
+
+  const triggerDownload = () => {
+    const targetUrl = (apkDownloadUrl || '/app-release.apk').trim();
+    const link = document.createElement('a');
+    link.href = targetUrl;
+    link.setAttribute('download', 'FLOPSHOW.apk');
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setConfirmOpen(false);
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="apk-download-fab"
+        aria-label="Download Official App APK"
+        title="Download Official App APK"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          dragRef.current.active = false;
+        }}
+        style={{
+          position: 'fixed',
+          left: `${pos.x}px`,
+          top: `${pos.y}px`,
+          width: `${FAB_SIZE}px`,
+          height: `${FAB_SIZE}px`,
+          borderRadius: '50%',
+          background: 'linear-gradient(135deg, var(--brand-gold-light, #FFBF52) 0%, var(--brand-gold, #F5A623) 100%)',
+          color: '#0B0B10',
+          border: '2px solid rgba(255, 255, 255, 0.28)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 166, 35, 0.35)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 950,
+          cursor: 'grab',
+          touchAction: 'none',
+          userSelect: 'none',
+        }}
+      >
+        <Download size={22} strokeWidth={2.4} />
+      </button>
+
+      {confirmOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download Official App APK"
+          onClick={() => setConfirmOpen(false)}
+          style={{ zIndex: 1300 }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '360px',
+              backgroundColor: '#12121A',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              borderRadius: '18px',
+              padding: '22px',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.85)',
+              color: '#FFFFFF',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '10px',
+                    backgroundColor: 'rgba(245, 166, 35, 0.16)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--brand-gold, #F5A623)',
+                  }}
+                >
+                  <Download size={18} />
+                </div>
+                <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0 }}>Download Official App APK?</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                aria-label="Cancel"
+                style={{ color: '#9CA3AF', padding: '4px', cursor: 'pointer' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: '13.5px', color: '#9CA3AF', lineHeight: 1.5, marginBottom: '18px' }}>
+              Install the official Android app package for faster streaming and direct access.
+            </p>
+
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                  color: '#E5E7EB',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={triggerDownload}
+                style={{
+                  padding: '10px 18px',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--brand-gold, #F5A623)',
+                  color: '#0B0B10',
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Download Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

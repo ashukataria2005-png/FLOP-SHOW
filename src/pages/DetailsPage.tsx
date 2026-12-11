@@ -22,7 +22,6 @@ import {
   Loader2,
   Volume2,
   Maximize2,
-  Server,
   AlertCircle,
   RotateCcw
 } from 'lucide-react';
@@ -61,7 +60,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     openWatchPassModal,
     isAuthenticated,
     showToast,
-    theme
+    theme,
+    setIsInlinePlayerActive
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
@@ -224,11 +224,21 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const [selectedLanguage, setSelectedLanguage] = useState<string>(() => currentItem.language || 'Hindi');
 
-  // Related titles (More Like This) in same genre or category
+  // Related titles (More Like This): prioritize recent (2022-2026) & Indian titles, avoid pre-2000 clutter
   const relatedTitles = useMemo(() => {
-    return (catalog || []).filter(
-      c => c.id !== currentItem.id && c.genres.some(g => currentItem.genres.includes(g))
-    ).slice(0, 12);
+    const indianLangs = new Set(['hindi', 'telugu', 'tamil', 'malayalam', 'kannada', 'marathi', 'bengali', 'punjabi']);
+    const pool = (catalog || []).filter(c => c.id !== currentItem.id && (c.releaseYear || 0) >= 2000);
+    const matches = pool.filter(c => c.genres.some(g => currentItem.genres.includes(g)));
+    const source = matches.length >= 6 ? matches : pool;
+    return [...source]
+      .sort((a, b) => {
+        const aRecentIndian = ((a.releaseYear || 0) >= 2022 && indianLangs.has((a.language || '').toLowerCase())) ? 1 : 0;
+        const bRecentIndian = ((b.releaseYear || 0) >= 2022 && indianLangs.has((b.language || '').toLowerCase())) ? 1 : 0;
+        if (bRecentIndian !== aRecentIndian) return bRecentIndian - aRecentIndian;
+        if ((b.releaseYear || 0) !== (a.releaseYear || 0)) return (b.releaseYear || 0) - (a.releaseYear || 0);
+        return (b.rating || 0) - (a.rating || 0);
+      })
+      .slice(0, 12);
   }, [catalog, currentItem]);
 
   const isFreeItem = Boolean(currentItem.isFree || currentItem.price === 0);
@@ -294,12 +304,18 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
 
   const advanceToNextProvider = useCallback(() => {
+    const failedProvider = activeProviderChain[providerIndex]?.provider || 'unknown';
     const nextIdx = providerIndex + 1;
     if (nextIdx < activeProviderChain.length) {
       const nextProvider = activeProviderChain[nextIdx];
-      console.warn(
-        `[id-trace] advancing provider (${providerIndex} -> ${nextIdx}: ${nextProvider.provider})`
-      );
+      api.logs.reportClientError({
+        source: 'player',
+        context: 'ProviderFailover',
+        route: typeof window !== 'undefined' ? window.location.pathname : undefined,
+        tmdbId: resolvedTmdbId || currentItem.id,
+        provider: failedProvider,
+        message: 'Provider failed or timed out; advancing to next source',
+      });
       setProviderIndex(nextIdx);
       setInlineEmbedUrl(nextProvider.url);
       iframeLoadedRef.current = false;
@@ -308,13 +324,22 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         inlineIframeRef.current.src = nextProvider.url;
       }
     } else {
+      api.logs.reportClientError({
+        source: 'player',
+        context: 'AllSourcesFailed',
+        route: typeof window !== 'undefined' ? window.location.pathname : undefined,
+        tmdbId: resolvedTmdbId || currentItem.id,
+        provider: failedProvider,
+        message: `All playback sources failed for title "${currentItem.title}"`,
+      });
       setAllProvidersFailed(true);
     }
-  }, [providerIndex, activeProviderChain]);
+  }, [providerIndex, activeProviderChain, resolvedTmdbId, currentItem.id, currentItem.title]);
 
   // Reset inline player state when navigating to a different title
   useEffect(() => {
     setIsInlineRevealed(false);
+    setIsInlinePlayerActive(false);
     setInlineEpisode(undefined);
     setInlineEmbedUrl('');
     setProviderIndex(0);
@@ -323,7 +348,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     iframeErroredRef.current = false;
     ttffRecordedRef.current = false;
     playStartPerfRef.current = null;
-  }, [item.id]);
+    return () => {
+      setIsInlinePlayerActive(false);
+    };
+  }, [item.id, setIsInlinePlayerActive]);
+
+  useEffect(() => {
+    setIsInlinePlayerActive(isInlineRevealed);
+  }, [isInlineRevealed, setIsInlinePlayerActive]);
 
   const emitInlineTtff = useCallback(
     (modeLabel: string) => {
@@ -504,7 +536,16 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         }}
       >
         <button
-          onClick={onBack}
+          onClick={() => {
+            setIsInlineRevealed(false);
+            setIsInlinePlayerActive(false);
+            if (inlineIframeRef.current) {
+              try {
+                inlineIframeRef.current.src = 'about:blank';
+              } catch {}
+            }
+            onBack();
+          }}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -519,14 +560,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             fontSize: '14px',
             fontWeight: 700,
             cursor: 'pointer',
-            transition: 'all 0.2s ease',
+            transition: 'background-color var(--transition-fast)',
             boxShadow: '0 4px 16px rgba(0, 0, 0, 0.6)'
           }}
           onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'rgba(245, 197, 24, 0.25)')}
           onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'rgba(10, 10, 15, 0.75)')}
         >
           <ArrowLeft size={16} />
-          <span>Back to browse</span>
+          <span>Back</span>
         </button>
       </div>
 
@@ -578,49 +619,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           />
         )}
 
-        {/* Quick manual server switcher pill when player is revealed */}
-        {isInlineRevealed && !allProvidersFailed && activeProviderChain.length > 1 && (
-          <button
-            type="button"
-            data-testid="switch-server-btn"
-            onClick={() => {
-              const nextIdx = (providerIndex + 1) % activeProviderChain.length;
-              const nextProvider = activeProviderChain[nextIdx];
-              if (!nextProvider) return;
-              setProviderIndex(nextIdx);
-              setInlineEmbedUrl(nextProvider.url);
-              iframeLoadedRef.current = false;
-              iframeErroredRef.current = false;
-              if (inlineIframeRef.current) {
-                inlineIframeRef.current.src = nextProvider.url;
-              }
-              showToast(`Switched server to ${nextProvider.label}`, 'info');
-            }}
-            style={{
-              position: 'absolute',
-              top: 12,
-              right: 12,
-              zIndex: 5,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '9999px',
-              backgroundColor: 'rgba(10, 10, 15, 0.78)',
-              border: '1px solid rgba(255, 255, 255, 0.18)',
-              color: '#FFFFFF',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              backdropFilter: 'blur(8px)',
-            }}
-          >
-            <Server size={13} />
-            <span>{activeProvider?.label || 'server'} • Switch</span>
-          </button>
-        )}
-
-        {/* Retry panel if all 5 providers fail */}
+        {/* Retry panel with clean 1-line network notice (technical details written only to backend error_log) */}
         {isInlineRevealed && allProvidersFailed && (
           <div
             data-testid="retry-panel"
@@ -633,17 +632,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '12px',
+              gap: '14px',
               padding: '20px',
               textAlign: 'center',
             }}
           >
-            <AlertCircle size={36} color="#EF4444" />
-            <div style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>
-              All 5 playback servers timed out
-            </div>
-            <div style={{ fontSize: '12px', color: '#9CA3AF', fontFamily: 'monospace' }}>
-              TMDB ID: {resolvedTmdbId || currentItem.id}
+            <AlertCircle size={32} color="#EF4444" />
+            <div style={{ fontSize: '14.5px', fontWeight: 600, color: '#E5E7EB' }}>
+              Network connection unstable. Please check your internet and tap Retry.
             </div>
             <button
               type="button"
@@ -662,7 +658,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               }}
             >
               <RotateCcw size={14} />
-              <span>Retry Playback</span>
+              <span>Retry</span>
             </button>
           </div>
         )}
@@ -707,7 +703,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Revealed player top-right controls (single collapsed vidsrc pill + fullscreen) */}
+        {/* Revealed player top-right fullscreen control (zero provider branding) */}
         {isInlineRevealed && (
           <div
             style={{
@@ -720,23 +716,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               gap: '8px',
             }}
           >
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '5px 10px',
-                borderRadius: '10px',
-                backgroundColor: 'rgba(12, 12, 18, 0.78)',
-                border: '1px solid rgba(255, 255, 255, 0.14)',
-                color: '#D1D5DB',
-                fontSize: '11px',
-                fontWeight: 700,
-              }}
-            >
-              <Server size={12} style={{ color: '#F5C518' }} />
-              <span>{activeProvider?.label || 'vidprime'}</span>
-            </span>
             <button
               type="button"
               onClick={() => {
@@ -744,7 +723,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               }}
               aria-label="Fullscreen"
               style={{
-                padding: '6px',
+                padding: '8px',
                 borderRadius: '8px',
                 backgroundColor: 'rgba(12, 12, 18, 0.78)',
                 border: '1px solid rgba(255, 255, 255, 0.14)',

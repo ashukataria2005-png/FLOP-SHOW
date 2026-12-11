@@ -242,8 +242,18 @@ export async function expandCatalogTo2000(targetTotal = 2080): Promise<ExpandCat
   // Build strong Indian + Global TMDB endpoint list
   const endpoints: Array<{ type: 'MOVIE' | 'SERIES'; path: string }> = [];
 
-  // 1. Heavy Indian Catalog: Hindi (Bollywood & OTT), Telugu, Tamil, Malayalam, Kannada
-  for (let p = 1; p <= 22; p++) {
+  // 1. Priority Latest Indian Web Series & Bollywood / Regional Movies (2022–2026)
+  for (let p = 1; p <= 12; p++) {
+    endpoints.push({
+      type: 'SERIES',
+      path: `/discover/tv?with_origin_country=IN&first_air_date.gte=2022-01-01&sort_by=popularity.desc&page=${p}`,
+    });
+    endpoints.push({
+      type: 'MOVIE',
+      path: `/discover/movie?with_origin_country=IN&primary_release_date.gte=2022-01-01&sort_by=popularity.desc&vote_count.gte=5&page=${p}`,
+    });
+  }
+  for (let p = 1; p <= 18; p++) {
     endpoints.push({
       type: 'MOVIE',
       path: `/discover/movie?with_original_language=hi&region=IN&sort_by=popularity.desc&vote_count.gte=10&page=${p}`,
@@ -798,6 +808,13 @@ export async function getTmdbDirectory(
 }
 
 let bootCatalogSyncStarted = false;
+
+export async function expandLatestIndianCatalog(minAddedOrTarget = 240): Promise<ExpandCatalogResult> {
+  const db = getAdapter();
+  const { rows } = await db.query(`SELECT COUNT(*) as cnt FROM content;`);
+  const currentTotal = Number((rows[0] as any)?.cnt || 0);
+  return expandCatalogTo2000(currentTotal + Math.max(50, minAddedOrTarget));
+}
 
 export async function ensureMinimumCatalogOnBoot(): Promise<void> {
   if (bootCatalogSyncStarted) return;

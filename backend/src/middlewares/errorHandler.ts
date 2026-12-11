@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { config } from '../config/env.js';
+import { writeInternalErrorLog } from '../services/errorLogService.js';
 
 export function errorHandler(
   err: any,
@@ -38,6 +39,15 @@ export function errorHandler(
   } else {
     console.warn(`[CLIENT ERROR ${statusCode}] ${err.message}`);
   }
+
+  writeInternalErrorLog({
+    source: 'server',
+    context: err.name || 'Error',
+    route: _req?.originalUrl || _req?.url,
+    httpStatus: statusCode,
+    message: String(err.message || 'Internal error'),
+    stack: typeof err.stack === 'string' ? err.stack : undefined,
+  });
 
   // Map common HTTP status codes to clean error codes, preserving specific domain codes (e.g. SUBSCRIPTION_REQUIRED)
   let code = err.code || 'INTERNAL_ERROR';

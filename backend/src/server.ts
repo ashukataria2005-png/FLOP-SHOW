@@ -17,6 +17,7 @@ import { watchPassRouter } from './routes/watchPassRoutes.js';
 import { sourcesRouter } from './routes/sourcesRoutes.js';
 import { promoRouter } from './routes/promoRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
+import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
 
@@ -282,6 +283,27 @@ export function createServer(): Express {
   app.use('/api/watch-passes', watchPassRouter);
   app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
+
+  // Silent internal client/player error logger (writes exclusively to server error_log)
+  app.post('/api/logs/client-error', (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      writeInternalErrorLog({
+        source: body.source === 'player' ? 'player' : 'client',
+        context: typeof body.context === 'string' ? body.context.slice(0, 120) : undefined,
+        route: typeof body.route === 'string' ? body.route.slice(0, 240) : undefined,
+        tmdbId: typeof body.tmdbId === 'string' || typeof body.tmdbId === 'number' ? String(body.tmdbId) : undefined,
+        provider: typeof body.provider === 'string' ? body.provider.slice(0, 64) : undefined,
+        httpStatus: typeof body.httpStatus === 'number' ? body.httpStatus : undefined,
+        message: typeof body.message === 'string' ? body.message.slice(0, 600) : 'Unknown client error',
+        stack: typeof body.stack === 'string' ? body.stack.slice(0, 1200) : undefined,
+        meta: body.meta && typeof body.meta === 'object' ? body.meta : undefined,
+      });
+    } catch {
+      // Never fail response on log write
+    }
+    res.status(204).end();
+  });
 
   // 404 Not Found Handler for unknown API routes
   app.use((req: Request, res: Response) => {

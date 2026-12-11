@@ -11,7 +11,7 @@ interface ContentSectionProps {
   onSeeAll?: () => void;
 }
 
-export const ContentSection: React.FC<ContentSectionProps> = ({
+export const ContentSection: React.FC<ContentSectionProps> = React.memo(({
   categoryLabel,
   title,
   items,
@@ -19,8 +19,9 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
   onSeeAll
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const visibleItems = React.useMemo(() => items.slice(0, 24), [items]);
 
-  if (items.length === 0) return null;
+  if (visibleItems.length === 0) return null;
 
   const handleScroll = (direction: 'left' | 'right') => {
     if (!scrollRef.current) return;
@@ -115,7 +116,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             msOverflowStyle: 'none'
           }}
         >
-          {items.map(item => (
+          {visibleItems.map(item => (
             <div
               key={item.id}
               className="content-card-rail-item"
@@ -191,4 +192,4 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
       `}</style>
     </section>
   );
-};
+});

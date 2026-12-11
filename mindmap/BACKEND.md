@@ -2,7 +2,7 @@
 
 ## Server & Middleware
 - `backend/src/index.ts` — Runs `runMigrationsAsync()`, `seedDatabase()`, starts Express server, invokes `telegramService.initDefaultTelegramSettings()` and `metadataCron.start()`
-- `backend/src/server.ts` — Configures CORS (`https://mystakeindia.com`, `https://www.mystakeindia.com`, `https://flop-show.onrender.com`, `*.mystakeindia.com`, `*.onrender.com`, `*.netlify.app`, `localhost` with `optionsSuccessStatus: 204` preflight & `credentials: true`), `compression()`, static `/uploads` range streaming, public `/api/settings` & `/api/spotlights` aliases, unauthenticated `/api/telegram/webhook`, and mounts all `/api/*` routers
+- `backend/src/server.ts` — Configures CORS (`https://mystakeindia.com`, `https://www.mystakeindia.com`, `https://flop-show.onrender.com`, `*.mystakeindia.com`, `*.onrender.com`, `*.netlify.app`, `localhost` with `optionsSuccessStatus: 204` preflight & `credentials: true`), `compression()`, static `/uploads` range streaming, public `/api/settings` & `/api/spotlights` aliases, unauthenticated `/api/telegram/webhook`, silent `POST /api/logs/client-error`, and mounts all `/api/*` routers
 - `backend/src/middlewares/authMiddleware.ts` — `requireAuth`, `optionalAuth`
 - `backend/src/middlewares/adminMiddleware.ts` — `requireAdmin`, `requireSuperAdmin`, `requirePermission`, `requireAnyPermission`
 
@@ -25,5 +25,6 @@
 - `streamExtractorService.ts` — Ad-free live stream resolver running `vidlinkApiService.ts` + `movieBoxService.ts` in parallel, strictly prioritizing H.264/HLS streams over HEVC and returning direct CDN URLs cleanly
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
-- `catalogSyncService.ts` — TMDB-driven `expandCatalogTo2000` (strong Indian Hindi/Telugu/Tamil/Malayalam/Kannada + Global catalog upsert to `2,000+`), `syncAllTmdbMetadata` (backfills missing `tmdb_id`, real movie runtimes, real TV `number_of_seasons` & `seasons/{n}` episodes, removes stale placeholder episodes), and `getTmdbDirectory`
+- `catalogSyncService.ts` — TMDB-driven `expandCatalogTo2000`, `expandLatestIndianCatalog` (2022–2026 Indian Web Series & Bollywood/Regional movies), `syncAllTmdbMetadata`, and `getTmdbDirectory`
+- `errorLogService.ts` — Private developer-only internal error logger writing server & player/client failures to `backend/logs/error_log.log` and root `error_log` (never exposed publicly)
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

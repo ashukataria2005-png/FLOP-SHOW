@@ -11,7 +11,7 @@ interface ContentCardProps {
   compact?: boolean;
 }
 
-export const ContentCard: React.FC<ContentCardProps> = ({ item, onSelect, width, compact }) => {
+export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSelect, width, compact }) => {
   const { isOwned, getProgress, monetizationMode, plansEnabled, prefetchItemDetails } = useApp();
   const owned = isOwned(item.id);
   const progress = getProgress(item.id);
@@ -208,4 +208,4 @@ export const ContentCard: React.FC<ContentCardProps> = ({ item, onSelect, width,
       `}</style>
     </div>
   );
-};
+});

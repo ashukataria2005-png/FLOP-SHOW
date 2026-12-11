@@ -46,6 +46,7 @@ import { MediaPlayer } from './components/player/MediaPlayer';
 import { PlayerShowcase } from './components/player/PlayerShowcase';
 import { ContentItem } from './types/content';
 import { CheckCircle2, AlertCircle, Info, Crown } from 'lucide-react';
+import { ApkDownloadFab } from './components/common/ApkDownloadFab';
 
 /**
  * Map browser pathname to app tab state
@@ -314,7 +315,11 @@ const AppContent: React.FC = () => {
     hasNextEpisode,
     hasPrevEpisode,
     playNextEpisode,
-    playPrevEpisode
+    playPrevEpisode,
+    apkDownloadUrl,
+    isInlinePlayerActive,
+    activeModal,
+    closeAllOverlays
   } = useApp();
 
   const initialParsed = pathToTab(window.location.pathname);
@@ -465,6 +470,7 @@ const AppContent: React.FC = () => {
 
   const handleNavigate = (tab: string, param?: string) => {
     if (tab === 'details' && !param) return;
+    closeAllOverlays();
     pendingPlayRef.current = { play: false };
     setPendingTitleParam(null);
     setSelectedItem(null);
@@ -668,8 +674,11 @@ const AppContent: React.FC = () => {
       {/* Top Header */}
       <Header currentTab={currentTab} onNavigate={handleNavigate} />
 
-      {/* Main Content Area */}
+      {/* Main Content Area — DiscoverPage stays mounted so Back/Home completes in <16ms */}
       <main className="main-content">
+        <div style={{ display: !selectedItem && !pendingTitleParam && currentTab === 'discover' ? 'block' : 'none' }}>
+          <DiscoverPage onSelectItem={handleSelectItem} onNavigate={handleNavigate} />
+        </div>
         {pendingTitleParam && !selectedItem ? (
           <div style={{
             minHeight: '75vh',
@@ -697,9 +706,6 @@ const AppContent: React.FC = () => {
           />
         ) : (
           <>
-            <div style={{ display: currentTab === 'discover' ? 'block' : 'none' }}>
-              <DiscoverPage onSelectItem={handleSelectItem} onNavigate={handleNavigate} />
-            </div>
             {(currentTab === 'search' || currentTab === 'movies' || currentTab === 'series') && (
               <SearchPage
                 onSelectItem={handleSelectItem}
@@ -763,6 +769,18 @@ const AppContent: React.FC = () => {
           />
         </PlayerErrorBoundary>
       )}
+
+      {/* Draggable Official App APK Download FAB (hidden during Player, Checkout/Payment/WatchPass/Plans modals) */}
+      <ApkDownloadFab
+        apkDownloadUrl={apkDownloadUrl}
+        hidden={Boolean(
+          activeMediaSource ||
+          isInlinePlayerActive ||
+          activeModal !== null ||
+          currentTab === 'plans' ||
+          currentTab === 'bonus'
+        )}
+      />
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (

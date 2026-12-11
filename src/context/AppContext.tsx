@@ -206,6 +206,9 @@ interface AppContextType {
   toggleMobileMenu: () => void;
   closeAllOverlays: () => void;
   prefetchItemDetails: (itemId: string) => void;
+  apkDownloadUrl: string;
+  isInlinePlayerActive: boolean;
+  setIsInlinePlayerActive: React.Dispatch<React.SetStateAction<boolean>>;
   watchPassInitialPlan: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D';
   watchPassInitialStep: 'choose' | 'pay';
   subscriptionTargetPlan: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
@@ -376,6 +379,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [watchPassInitialStep, setWatchPassInitialStep] = useState<'choose' | 'pay'>('choose');
   const [planSelectorTarget, setPlanSelectorTarget] = useState<ContentItem | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [apkDownloadUrl, setApkDownloadUrl] = useState('/app-release.apk');
+  const [isInlinePlayerActive, setIsInlinePlayerActive] = useState(false);
 
   const openMobileMenu = () => setIsMobileMenuOpen(true);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
@@ -722,6 +727,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       withStartupTimeout(
         api.content.getPublicSettings().then(pub => {
           setPlansEnabled(pub.plansEnabled);
+          if (pub.apkDownloadUrl) {
+            setApkDownloadUrl(pub.apkDownloadUrl);
+          }
           if (pub.app_theme === 'netflix-red' || pub.app_theme === 'flopshow-gold') {
             setTheme(pub.app_theme as AppTheme);
           }
@@ -1709,6 +1717,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPlanSelectorTarget(null);
     setWatchPassTarget(null);
     setPurchaseTarget(null);
+    setIsInlinePlayerActive(false);
     if (activeMediaSource) {
       closePlayer();
     }
@@ -1765,6 +1774,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         toggleMobileMenu,
         closeAllOverlays,
         prefetchItemDetails,
+        apkDownloadUrl,
+        isInlinePlayerActive,
+        setIsInlinePlayerActive,
         watchPassInitialPlan,
         watchPassInitialStep,
         subscriptionTargetPlan,

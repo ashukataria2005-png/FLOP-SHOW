@@ -16,7 +16,7 @@
 - `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission
 - `watchPassRoutes.ts` (`/api/watch-passes`) — Time-based Watch Pass plans, status, request submission
 - `monetizationRoutes.ts` (`/api/monetization`) — Public & admin monetization config
-- `adminRoutes.ts` (`/api/admin`) — Settings, catalog CRUD, ads library, spotlights, `/api/admin/telegram/*` (`GET/POST/DELETE /config`, `POST /test`)
+- `adminRoutes.ts` (`/api/admin`) — Settings, catalog CRUD (limit up to `5000`), `GET /tmdb-directory`, `POST /expand-catalog`, `POST /sync-tmdb-metadata`, ads library, spotlights, `/api/admin/telegram/*` (`GET/POST/DELETE /config`, `POST /test`)
 - `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
 
 ## Services (`backend/src/services/`)
@@ -25,4 +25,5 @@
 - `streamExtractorService.ts` — Ad-free live stream resolver running `vidlinkApiService.ts` + `movieBoxService.ts` in parallel, strictly prioritizing H.264/HLS streams over HEVC and returning direct CDN URLs cleanly
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
+- `catalogSyncService.ts` — TMDB-driven `expandCatalogTo2000` (strong Indian Hindi/Telugu/Tamil/Malayalam/Kannada + Global catalog upsert to `2,000+`), `syncAllTmdbMetadata` (backfills missing `tmdb_id`, real movie runtimes, real TV `number_of_seasons` & `seasons/{n}` episodes, removes stale placeholder episodes), and `getTmdbDirectory`
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

@@ -42,6 +42,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
   } = useApp();
 
   const [socials, setSocials] = useState<SocialLinks>(() => getSavedSocials());
+  const [drawerSearch, setDrawerSearch] = useState('');
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -55,23 +56,36 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     };
   }, []);
 
-  // Prevent background scroll when drawer is open
+  // Lock background html/body scroll & touch completely when hamburger drawer is open
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
+    if (!isOpen || typeof document === 'undefined') return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyTouchAction = document.body.style.touchAction;
+
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.touchAction = 'none';
+
     return () => {
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.touchAction = prevBodyTouchAction;
     };
   }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleNavClick = (tab: string, param?: string) => {
-    onNavigate(tab, param);
     onClose();
+    onNavigate(tab, param);
+  };
+
+  const handleDrawerSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = drawerSearch.trim();
+    onClose();
+    onNavigate('search', trimmed ? `q:${encodeURIComponent(trimmed)}` : undefined);
   };
 
   const navItems = [
@@ -147,18 +161,22 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
         inset: 0,
         zIndex: 1020,
         display: 'flex',
+        touchAction: 'none',
         animation: 'fadeIn 90ms cubic-bezier(0.2, 0, 0, 1)'
       }}
     >
       {/* Backdrop */}
       <div
         onClick={onClose}
+        onTouchMove={e => e.preventDefault()}
+        onWheel={e => e.preventDefault()}
         style={{
           position: 'absolute',
           inset: 0,
           backgroundColor: 'rgba(0, 0, 0, 0.75)',
           backdropFilter: 'blur(8px)',
-          WebkitBackdropFilter: 'blur(8px)'
+          WebkitBackdropFilter: 'blur(8px)',
+          touchAction: 'none'
         }}
       />
 
@@ -176,7 +194,10 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           zIndex: 1,
           boxShadow: '10px 0 40px rgba(0, 0, 0, 0.8)',
           animation: 'slideFromLeft 110ms cubic-bezier(0.2, 0, 0, 1)',
-          overflowY: 'auto'
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+          WebkitOverflowScrolling: 'touch',
+          touchAction: 'pan-y'
         }}
       >
         {/* Header Bar inside Drawer */}
@@ -287,6 +308,61 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
               <span>Upgrade to VIP or Buy Pass</span>
             </button>
           )}
+        </div>
+
+        {/* Search Section: Strictly below Account/Gmail card and above Navigation */}
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
+          <form onSubmit={handleDrawerSearchSubmit} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ position: 'relative', flex: 1 }}>
+              <Search
+                size={15}
+                style={{
+                  position: 'absolute',
+                  left: '11px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--brand-gold, #F5C518)',
+                  pointerEvents: 'none'
+                }}
+              />
+              <input
+                type="text"
+                value={drawerSearch}
+                onChange={e => setDrawerSearch(e.target.value)}
+                placeholder="Search movies, series..."
+                aria-label="Search movies and series"
+                style={{
+                  width: '100%',
+                  padding: '9px 10px 9px 33px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  color: '#FFFFFF',
+                  fontSize: '13px',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+            <button
+              type="submit"
+              aria-label="Go to search"
+              style={{
+                padding: '9px 12px',
+                borderRadius: '10px',
+                backgroundColor: 'var(--brand-gold, #F5C518)',
+                color: '#0E0E12',
+                fontSize: '12px',
+                fontWeight: 800,
+                border: 'none',
+                cursor: 'pointer',
+                flexShrink: 0,
+                touchAction: 'manipulation'
+              }}
+            >
+              Search
+            </button>
+          </form>
         </div>
 
         {/* Navigation List */}

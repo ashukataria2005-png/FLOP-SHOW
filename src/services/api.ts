@@ -1069,11 +1069,68 @@ export const api = {
       if (filters.sortBy) params.set('sortBy', filters.sortBy);
       if (filters.limit) params.set('limit', String(filters.limit));
       if (filters.offset) params.set('offset', String(filters.offset));
-      if (filters.all) params.set('all', 'true');
+      if (filters.all !== false && !filters.limit) params.set('all', 'true');
+      else if (filters.all) params.set('all', 'true');
 
       const query = params.toString() ? `?${params.toString()}` : '';
       const res = await request<{ count: number; items: any[] }>(`/admin/content${query}`);
       return res.items.map(adaptDbContentToFrontend);
+    },
+
+    async getTmdbDirectory(params?: { search?: string; type?: 'MOVIE' | 'SERIES'; filter?: 'ALL' | 'MISSING_TMDB' }) {
+      const qs = new URLSearchParams();
+      if (params?.search) qs.set('search', params.search);
+      if (params?.type) qs.set('type', params.type);
+      if (params?.filter) qs.set('filter', params.filter);
+      const q = qs.toString() ? `?${qs.toString()}` : '';
+      return request<{
+        count: number;
+        items: Array<{
+          id: string;
+          title: string;
+          slug: string;
+          type: 'MOVIE' | 'SERIES';
+          mediaType: 'movie' | 'tv';
+          tmdbId: string | null;
+          releaseYear: number;
+          language: string;
+          duration: string | null;
+          status: string;
+          seasonCount: number;
+          episodeCount: number;
+        }>;
+      }>(`/admin/tmdb-directory${q}`);
+    },
+
+    async expandCatalog(targetTotal = 2080) {
+      return request<{
+        success: boolean;
+        beforeCount: number;
+        afterCount: number;
+        addedCount: number;
+        backfilledExistingTmdb: number;
+        moviesTotal: number;
+        seriesTotal: number;
+      }>('/admin/expand-catalog', {
+        method: 'POST',
+        body: JSON.stringify({ targetTotal }),
+      });
+    },
+
+    async syncTmdbMetadata(options?: { onlyIncomplete?: boolean; limit?: number }) {
+      return request<{
+        success: boolean;
+        totalChecked: number;
+        tmdbIdsBackfilled: number;
+        moviesUpdated: number;
+        seriesUpdated: number;
+        seasonsSynced: number;
+        episodesSynced: number;
+        staleEpisodesRemoved: number;
+      }>('/admin/sync-tmdb-metadata', {
+        method: 'POST',
+        body: JSON.stringify(options || {}),
+      });
     },
 
     async getUsers() {

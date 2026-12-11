@@ -23,24 +23,59 @@ import {
   Sparkles,
   MoreVertical,
   Crown,
-  Gift
+  Gift,
+  Copy,
+  Check,
+  Database,
+  RefreshCw
 } from 'lucide-react';
 
 interface AdminContentPageProps {
   onNavigateTab: (tab: string, param?: string) => void;
   initialTypeFilter?: 'ALL' | 'MOVIE' | 'SERIES';
   initialTrendingFilter?: 'ALL' | 'TRENDING';
+  initialViewMode?: 'catalog' | 'tmdb_directory';
 }
 
 export const AdminContentPage: React.FC<AdminContentPageProps> = ({
   onNavigateTab,
   initialTypeFilter = 'ALL',
-  initialTrendingFilter = 'ALL'
+  initialTrendingFilter = 'ALL',
+  initialViewMode = 'catalog'
 }) => {
   const { showToast, refreshCatalog } = useApp();
   const [contentList, setContentList] = useState<ContentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [genresList, setGenresList] = useState<Array<{ id: string; name: string; slug: string }>>([]);
+
+  // View Mode: Catalog Table vs Dedicated TMDB ID Directory
+  const [viewMode, setViewMode] = useState<'catalog' | 'tmdb_directory'>(initialViewMode);
+  useEffect(() => {
+    setViewMode(initialViewMode);
+  }, [initialViewMode]);
+
+  // TMDB ID Directory & Bulk Sync States
+  const [tmdbDirItems, setTmdbDirItems] = useState<Array<{
+    id: string;
+    title: string;
+    slug: string;
+    type: 'MOVIE' | 'SERIES';
+    mediaType: 'movie' | 'tv';
+    tmdbId: string | null;
+    releaseYear: number;
+    language: string;
+    duration: string | null;
+    status: string;
+    seasonCount: number;
+    episodeCount: number;
+  }>>([]);
+  const [tmdbDirLoading, setTmdbDirLoading] = useState(false);
+  const [tmdbDirSearch, setTmdbDirSearch] = useState('');
+  const [tmdbDirType, setTmdbDirType] = useState<'ALL' | 'MOVIE' | 'SERIES'>('ALL');
+  const [tmdbDirFilter, setTmdbDirFilter] = useState<'ALL' | 'MISSING_TMDB'>('ALL');
+  const [copiedTmdbKey, setCopiedTmdbKey] = useState<string | null>(null);
+  const [isExpandingCatalog, setIsExpandingCatalog] = useState(false);
+  const [isSyncingMetadata, setIsSyncingMetadata] = useState(false);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,6 +170,78 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
     }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+
+  const fetchTmdbDirectory = async () => {
+    try {
+      setTmdbDirLoading(true);
+      const res = await api.admin.getTmdbDirectory({
+        type: tmdbDirType === 'ALL' ? undefined : tmdbDirType,
+        filter: tmdbDirFilter,
+      });
+      setTmdbDirItems(res.items || []);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to load TMDB ID Directory.', 'error');
+    } finally {
+      setTmdbDirLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (viewMode === 'tmdb_directory') {
+      fetchTmdbDirectory();
+    }
+  }, [viewMode, tmdbDirType, tmdbDirFilter]);
+
+  const handleExpandCatalog2000 = async () => {
+    if (isExpandingCatalog) return;
+    setIsExpandingCatalog(true);
+    try {
+      const res = await api.admin.expandCatalog(2080);
+      showToast(
+        `Catalog ready: ${res.afterCount} total titles (${res.moviesTotal} Movies, ${res.seriesTotal} Series). Added ${res.addedCount}.`,
+        'success'
+      );
+      await Promise.all([fetchContent(), refreshCatalog(), viewMode === 'tmdb_directory' ? fetchTmdbDirectory() : Promise.resolve()]);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to expand catalog.', 'error');
+    } finally {
+      setIsExpandingCatalog(false);
+    }
+  };
+
+  const handleSyncTmdbMetadata = async () => {
+    if (isSyncingMetadata) return;
+    setIsSyncingMetadata(true);
+    try {
+      const res = await api.admin.syncTmdbMetadata({ onlyIncomplete: true });
+      showToast(
+        `Synced ${res.moviesUpdated} movies & ${res.seriesUpdated} series (${res.seasonsSynced} seasons, ${res.episodesSynced} episodes).`,
+        'success'
+      );
+      await Promise.all([fetchContent(), refreshCatalog(), viewMode === 'tmdb_directory' ? fetchTmdbDirectory() : Promise.resolve()]);
+    } catch (err: any) {
+      showToast(err.message || 'TMDB metadata sync failed.', 'error');
+    } finally {
+      setIsSyncingMetadata(false);
+    }
+  };
+
+  const handleCopyTmdbId = (rowId: string, tmdbId: string) => {
+    navigator.clipboard?.writeText(tmdbId).catch(() => {});
+    setCopiedTmdbKey(rowId);
+    setTimeout(() => setCopiedTmdbKey(prev => (prev === rowId ? null : prev)), 1500);
+  };
+
+  const filteredTmdbDirItems = tmdbDirItems.filter(row => {
+    const q = tmdbDirSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      row.title.toLowerCase().includes(q) ||
+      row.slug.toLowerCase().includes(q) ||
+      (row.tmdbId && row.tmdbId.toLowerCase().includes(q)) ||
+      row.id.toLowerCase().includes(q)
+    );
+  });
 
   // Handle Quick Trending #1 Assignment
   const handleToggleTrending = async (item: ContentItem) => {
@@ -278,6 +385,68 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
+            onClick={() => setViewMode(viewMode === 'catalog' ? 'tmdb_directory' : 'catalog')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 18px',
+              backgroundColor: viewMode === 'tmdb_directory' ? 'rgba(59, 130, 246, 0.22)' : 'rgba(255, 255, 255, 0.08)',
+              color: viewMode === 'tmdb_directory' ? '#60A5FA' : '#FFFFFF',
+              border: viewMode === 'tmdb_directory' ? '1px solid rgba(59, 130, 246, 0.5)' : '1px solid rgba(255, 255, 255, 0.16)',
+              fontWeight: 700,
+              fontSize: '14px',
+              borderRadius: '10px',
+              cursor: 'pointer'
+            }}
+          >
+            <Database size={17} />
+            <span>{viewMode === 'tmdb_directory' ? 'Back to Catalog Table' : 'TMDB ID Directory'}</span>
+          </button>
+
+          <button
+            onClick={handleExpandCatalog2000}
+            disabled={isExpandingCatalog}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 18px',
+              backgroundColor: 'rgba(139, 92, 246, 0.16)',
+              color: '#C4B5FD',
+              border: '1px solid rgba(139, 92, 246, 0.4)',
+              fontWeight: 700,
+              fontSize: '14px',
+              borderRadius: '10px',
+              cursor: isExpandingCatalog ? 'wait' : 'pointer'
+            }}
+          >
+            {isExpandingCatalog ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+            <span>{isExpandingCatalog ? 'Importing 2000+...' : 'Import 2000+ Catalog'}</span>
+          </button>
+
+          <button
+            onClick={handleSyncTmdbMetadata}
+            disabled={isSyncingMetadata}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 18px',
+              backgroundColor: 'rgba(16, 185, 129, 0.16)',
+              color: '#34D399',
+              border: '1px solid rgba(16, 185, 129, 0.4)',
+              fontWeight: 700,
+              fontSize: '14px',
+              borderRadius: '10px',
+              cursor: isSyncingMetadata ? 'wait' : 'pointer'
+            }}
+          >
+            {isSyncingMetadata ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+            <span>{isSyncingMetadata ? 'Syncing TMDB...' : 'Sync Real TMDB Metadata'}</span>
+          </button>
+
+          <button
             onClick={() => onNavigateTab('admin-hero')}
             style={{
               display: 'inline-flex',
@@ -363,6 +532,167 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
         </div>
       </div>
 
+      {viewMode === 'tmdb_directory' ? (
+        <div
+          style={{
+            backgroundColor: 'var(--bg-surface, #12121A)',
+            borderRadius: '16px',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            padding: '20px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+            <div>
+              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', marginBottom: '4px' }}>
+                TMDB ID Directory ({filteredTmdbDirItems.length} Titles)
+              </h2>
+              <p style={{ fontSize: '13px', color: '#9CA3AF' }}>
+                Search every movie and series TMDB ID, media type, real runtime, and synced season/episode counts.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {(['ALL', 'MOVIE', 'SERIES'] as const).map(t => (
+                <button
+                  key={t}
+                  onClick={() => setTmdbDirType(t)}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    backgroundColor: tmdbDirType === t ? 'var(--brand-gold, #F5C518)' : 'rgba(255,255,255,0.06)',
+                    color: tmdbDirType === t ? '#0E0E12' : '#D1D5DB',
+                    border: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+              <button
+                onClick={() => setTmdbDirFilter(tmdbDirFilter === 'ALL' ? 'MISSING_TMDB' : 'ALL')}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  backgroundColor: tmdbDirFilter === 'MISSING_TMDB' ? 'rgba(244,63,94,0.2)' : 'rgba(255,255,255,0.06)',
+                  color: tmdbDirFilter === 'MISSING_TMDB' ? '#FDA4AF' : '#D1D5DB',
+                  border: tmdbDirFilter === 'MISSING_TMDB' ? '1px solid rgba(244,63,94,0.45)' : '1px solid transparent',
+                  cursor: 'pointer',
+                }}
+              >
+                {tmdbDirFilter === 'MISSING_TMDB' ? 'Showing Missing TMDB IDs' : 'Filter: Missing TMDB ID'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ position: 'relative', marginBottom: '16px' }}>
+            <Search size={17} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#6B7280' }} />
+            <input
+              type="text"
+              value={tmdbDirSearch}
+              onChange={e => setTmdbDirSearch(e.target.value)}
+              placeholder="Search TMDB ID Directory by title, slug, or numeric tmdb_id..."
+              style={{
+                width: '100%',
+                padding: '11px 14px 11px 40px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(255,255,255,0.05)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                color: '#FFFFFF',
+                fontSize: '14px',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+
+          {tmdbDirLoading ? (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0', gap: '10px', color: '#9CA3AF' }}>
+              <Loader2 size={22} className="animate-spin" style={{ color: 'var(--brand-gold, #F5C518)' }} />
+              <span>Loading TMDB ID Directory...</span>
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto', maxHeight: '640px', overflowY: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '820px' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.03)' }}>
+                    <th style={{ padding: '12px 14px', fontSize: '11.5px', color: '#9CA3AF', textTransform: 'uppercase' }}>Title</th>
+                    <th style={{ padding: '12px 14px', fontSize: '11.5px', color: '#9CA3AF', textTransform: 'uppercase' }}>Media</th>
+                    <th style={{ padding: '12px 14px', fontSize: '11.5px', color: '#9CA3AF', textTransform: 'uppercase' }}>TMDB ID</th>
+                    <th style={{ padding: '12px 14px', fontSize: '11.5px', color: '#9CA3AF', textTransform: 'uppercase' }}>Year</th>
+                    <th style={{ padding: '12px 14px', fontSize: '11.5px', color: '#9CA3AF', textTransform: 'uppercase' }}>Runtime / Duration</th>
+                    <th style={{ padding: '12px 14px', fontSize: '11.5px', color: '#9CA3AF', textTransform: 'uppercase' }}>Seasons / Episodes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTmdbDirItems.map(row => (
+                    <tr key={row.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                      <td style={{ padding: '12px 14px' }}>
+                        <div style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF' }}>{row.title}</div>
+                        <div style={{ fontSize: '11.5px', color: '#6B7280' }}>{row.language} • {row.slug}</div>
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        <span
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            textTransform: 'uppercase',
+                            backgroundColor: row.mediaType === 'movie' ? 'rgba(245,158,11,0.16)' : 'rgba(139,92,246,0.18)',
+                            color: row.mediaType === 'movie' ? '#FBBF24' : '#C4B5FD',
+                          }}
+                        >
+                          {row.mediaType}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        {row.tmdbId ? (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                            <code style={{ padding: '3px 8px', borderRadius: '6px', backgroundColor: 'rgba(16,185,129,0.14)', color: '#34D399', fontWeight: 700, fontSize: '12.5px' }}>
+                              {row.tmdbId}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyTmdbId(row.id, row.tmdbId!)}
+                              title="Copy TMDB ID"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '4px 8px',
+                                borderRadius: '6px',
+                                backgroundColor: 'rgba(255,255,255,0.07)',
+                                border: '1px solid rgba(255,255,255,0.12)',
+                                color: '#E5E7EB',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {copiedTmdbKey === row.id ? <Check size={12} color="#10B981" /> : <Copy size={12} />}
+                              <span>{copiedTmdbKey === row.id ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '12px', color: '#F87171', fontWeight: 600 }}>NULL</span>
+                        )}
+                      </td>
+                      <td style={{ padding: '12px 14px', fontSize: '13px', color: '#D1D5DB' }}>{row.releaseYear || '—'}</td>
+                      <td style={{ padding: '12px 14px', fontSize: '13px', color: '#D1D5DB' }}>{row.duration || '—'}</td>
+                      <td style={{ padding: '12px 14px', fontSize: '13px', color: '#D1D5DB' }}>
+                        {row.type === 'SERIES' ? `${row.seasonCount} S • ${row.episodeCount} Ep` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Filter and Search Bar */}
       <div
         style={{
@@ -1161,6 +1491,8 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
 
       {/* Delete Confirmation Modal */}

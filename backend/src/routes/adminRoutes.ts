@@ -18,6 +18,11 @@ import { getAdapter } from '../db/adapter.js';
 import { ingestionService } from '../services/ingestionService.js';
 import { metadataCron } from '../jobs/metadataCron.js';
 import { telegramService } from '../services/telegramService.js';
+import {
+  expandCatalogTo2000,
+  syncAllTmdbMetadata,
+  getTmdbDirectory,
+} from '../services/catalogSyncService.js';
 
 export const adminRouter = Router();
 
@@ -274,7 +279,7 @@ adminRouter.get('/content', requirePermission('catalog'), async (req, res, next)
   try {
     const { status, type, genre, featured, trending, search, sortBy, limit, offset, all } = req.query;
     const isAll = all === 'true' || all === '1';
-    const parsedLimit = isAll ? 2000 : (limit ? parseInt(limit as string, 10) : 1000);
+    const parsedLimit = isAll ? 5000 : (limit ? parseInt(limit as string, 10) : 5000);
 
     const items = await adminService.listAllContent({
       status: status as any,
@@ -1534,6 +1539,39 @@ adminRouter.put('/security/credentials', requireSuperAdmin, async (req: Authenti
   }
 });
 
+
+adminRouter.get('/tmdb-directory', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const type = req.query.type === 'MOVIE' || req.query.type === 'SERIES' ? req.query.type : undefined;
+    const filter = req.query.filter === 'MISSING_TMDB' ? 'MISSING_TMDB' : 'ALL';
+    const items = await getTmdbDirectory({ search, type, filter });
+    res.json({ count: items.length, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/expand-catalog', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const targetTotal = Math.max(2000, Math.min(3500, Number(req.body?.targetTotal) || 2080));
+    const result = await expandCatalogTo2000(targetTotal);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/sync-tmdb-metadata', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const onlyIncomplete = Boolean(req.body?.onlyIncomplete);
+    const limit = typeof req.body?.limit === 'number' ? req.body.limit : undefined;
+    const result = await syncAllTmdbMetadata({ onlyIncomplete, limit, concurrency: 8 });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
 
 async function uploadSingleMediaFile(file: Express.Multer.File): Promise<{
   url: string;

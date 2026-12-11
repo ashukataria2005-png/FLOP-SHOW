@@ -53,12 +53,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
     setCurrentIndex(idx);
   };
 
-  // Auto-slide every 5 seconds (5000ms), paused on hover or touch hold
+  // Auto-slide every 4.5 seconds (4500ms), paused on hover or touch hold
   useEffect(() => {
     if (slides.length <= 1 || isPaused) return;
     const interval = window.setInterval(() => {
       nextSlide();
-    }, 5000);
+    }, 4500);
     return () => clearInterval(interval);
   }, [slides.length, isPaused, nextSlide]);
 
@@ -118,7 +118,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
           minHeight: '480px',
           maxHeight: '620px',
           transform: `translateX(-${currentIndex * 100}%)`,
-          transition: 'transform 700ms cubic-bezier(0.25, 1, 0.5, 1)',
+          transition: 'transform 220ms cubic-bezier(0.2, 0, 0, 1)',
           willChange: 'transform'
         }}
       >
@@ -441,7 +441,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
           .hero-banner-container,
           .hero-carousel-track,
           .hero-slide-item {
-            min-height: 450px !important;
+            display: flex !important;
+            min-height: 410px !important;
+            visibility: visible !important;
           }
           .hero-slide-item {
             padding: 20px 16px 28px !important;

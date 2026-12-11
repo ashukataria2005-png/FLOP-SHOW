@@ -62,6 +62,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/admin/content') {
     return { tab: 'admin-content' };
   }
+  if (cleanPath === '/admin/tmdb-directory' || cleanPath === '/tmdb-directory') {
+    return { tab: 'admin-tmdb-directory' };
+  }
   if (cleanPath === '/admin/free-content') {
     return { tab: 'admin-free-content' };
   }
@@ -214,6 +217,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/dashboard';
     case 'admin-content':
       return '/admin/content';
+    case 'admin-tmdb-directory':
+      return '/admin/tmdb-directory';
     case 'admin-free-content':
       return '/admin/free-content';
     case 'admin-hero':
@@ -536,10 +541,11 @@ const AppContent: React.FC = () => {
           onExitAdmin={() => handleNavigate('discover')}
         >
           {currentTab === 'admin-dashboard' && <AdminDashboardPage onNavigateTab={handleNavigate} />}
-          {(currentTab === 'admin-content' || currentTab === 'admin-trending') && (
+          {(currentTab === 'admin-content' || currentTab === 'admin-trending' || currentTab === 'admin-tmdb-directory') && (
             <AdminContentPage
               initialTypeFilter={adminParam === 'movie' ? 'MOVIE' : adminParam === 'series' ? 'SERIES' : 'ALL'}
               initialTrendingFilter={currentTab === 'admin-trending' || adminParam === 'trending' ? 'TRENDING' : 'ALL'}
+              initialViewMode={currentTab === 'admin-tmdb-directory' ? 'tmdb_directory' : 'catalog'}
               onNavigateTab={handleNavigate}
             />
           )}
@@ -580,7 +586,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-free-content', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
         </AdminLayout>
@@ -697,7 +703,13 @@ const AppContent: React.FC = () => {
             {(currentTab === 'search' || currentTab === 'movies' || currentTab === 'series') && (
               <SearchPage
                 onSelectItem={handleSelectItem}
-                initialFilter={currentTab === 'movies' ? 'movie' : currentTab === 'series' ? 'series' : undefined}
+                initialFilter={
+                  currentTab === 'movies'
+                    ? 'movie'
+                    : currentTab === 'series'
+                    ? 'series'
+                    : adminParam
+                }
               />
             )}
             {currentTab === 'plans' && (

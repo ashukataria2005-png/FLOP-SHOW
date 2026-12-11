@@ -701,7 +701,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Fetch central catalog from backend (and persist stale-while-revalidate cache)
   const refreshCatalog = async () => {
     try {
-      const items = await api.content.list({ limit: 1000 });
+      const items = await api.content.list({ all: true, limit: 5000 });
       const normalized = Array.isArray(items) ? items : [];
       setCatalog(normalized);
       writeCatalogCache(normalized);

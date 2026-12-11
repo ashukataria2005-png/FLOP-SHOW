@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, Compass, Search, Crown, Bookmark, User } from 'lucide-react';
+import { Menu, Compass, Crown, Bookmark, User } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
 interface BottomNavProps {
@@ -12,7 +12,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
 
   const tabs = [
     { id: 'discover', label: 'Discover', icon: Compass },
-    { id: 'search', label: 'Search', icon: Search },
     ...(plansEnabled ? [{ id: 'plans', label: 'All Plans', icon: Crown }] : []),
     { id: 'library', label: 'My Library', icon: Bookmark },
     { id: 'profile', label: 'Profile', icon: User }

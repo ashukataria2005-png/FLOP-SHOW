@@ -4,6 +4,7 @@ import { seedDatabase } from './db/seed.js';
 import { config } from './config/env.js';
 import { telegramService } from './services/telegramService.js';
 import { metadataCron } from './jobs/metadataCron.js';
+import { ensureMinimumCatalogOnBoot } from './services/catalogSyncService.js';
 
 async function start() {
   try {
@@ -41,6 +42,11 @@ async function start() {
       metadataCron.start().catch(cronErr => {
         console.warn('[MetadataCron] Auto-start warning:', (cronErr as Error)?.message || cronErr);
       });
+
+      // Non-blocking boot check: populate >= 2000 titles & sync incomplete TMDB metadata
+      setTimeout(() => {
+        ensureMinimumCatalogOnBoot().catch(() => {});
+      }, 8000);
     });
 
     // Graceful shutdown

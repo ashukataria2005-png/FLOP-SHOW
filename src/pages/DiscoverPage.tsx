@@ -55,7 +55,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   const { watchProgress, catalog, catalogLoading, startPlaying, getProgress } = useApp();
   const activeCatalog = catalog || [];
   const [spotlights, setSpotlights] = useState<ContentItem[]>(() => cachedSpotlights);
-  const [spotlightsLoaded, setSpotlightsLoaded] = useState<boolean>(() => cachedSpotlights.length > 0);
 
   // Hero Carousel multi-selection IDs persisted in localStorage and synced via events
   const [carouselIds, setCarouselIds] = useState<string[]>(() => {
@@ -141,19 +140,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         } catch {
           // Ignore
         }
-      })
-      .finally(() => {
-        if (mounted) setSpotlightsLoaded(true);
       });
     return () => { mounted = false; };
   }, []);
 
-  // Multi-Banner Hero Carousel: STRICT MANUAL ADMIN SELECTION ONLY
-  // No automatic fallback/auto-fill when admin wants specific curation
+  // Hero Carousel: Admin manual selection first, then automatic featured/trending/top-rated fallback
+  // Ensures Hero Poster Carousel is ALWAYS visible at top of Home (mobile & desktop) above Continue Watching
   const heroCarouselItems = React.useMemo(() => {
+    const selectedList: ContentItem[] = [];
+    const seen = new Set<string>();
+
     if (carouselIds.length > 0) {
-      const selectedList: ContentItem[] = [];
-      const seen = new Set<string>();
       for (const id of carouselIds) {
         const found = activeCatalog.find(c => c.id === id);
         if (found && !seen.has(found.id)) {
@@ -161,11 +158,28 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           selectedList.push(found);
         }
       }
-      return selectedList;
+      if (selectedList.length > 0) {
+        return selectedList;
+      }
     }
-    // Return empty list if admin selection is empty (eliminates auto-selection)
-    return [];
-  }, [activeCatalog, carouselIds]);
+
+    const candidates = [
+      ...activeCatalog.filter(c => c.isHero || c.isFeatured),
+      ...activeCatalog.filter(c => typeof c.trendingPosition === 'number'),
+      ...spotlights,
+      ...activeCatalog.filter(c => Boolean(c.backdropUrl || c.posterUrl)),
+    ];
+
+    for (const item of candidates) {
+      if (item && item.id && !seen.has(item.id) && (item.backdropUrl || item.posterUrl)) {
+        seen.add(item.id);
+        selectedList.push(item);
+        if (selectedList.length >= 6) break;
+      }
+    }
+
+    return selectedList;
+  }, [activeCatalog, carouselIds, spotlights]);
 
   // ── In-progress: items currently being watched (with completion threshold & deduplication) ───
   const inProgressItems = React.useMemo(() => {
@@ -736,8 +750,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     spotlightIndex++;
   }
 
-  // Render clean dark #0a0a0c shimmer placeholder until live backend catalog & spotlights settle
-  if (catalogLoading || !spotlightsLoaded) {
+  // Render clean dark #0a0a0c shimmer placeholder only when initial catalog is empty and still loading
+  if (catalogLoading && activeCatalog.length === 0) {
     return (
       <div
         className="discover-page-container"
@@ -810,7 +824,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   return (
     <div
       className="discover-page-container"
-      style={{ animation: 'flopshowFadeIn 0.25s ease-out' }}
+      style={{ animation: 'flopshowFadeIn 90ms cubic-bezier(0.2, 0, 0, 1)' }}
     >
       <style>{`
         @keyframes flopshowFadeIn {
@@ -818,8 +832,15 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           to { opacity: 1; }
         }
       `}</style>
-      {/* Multi-Banner Hero Carousel */}
-      {heroCarouselItems.length > 0 && <HeroBanner items={heroCarouselItems} onViewDetails={onSelectItem} />}
+      {/* Multi-Banner Hero Carousel — Always visible on mobile & desktop above Continue Watching */}
+      {heroCarouselItems.length > 0 && (
+        <div
+          data-testid="home-hero-carousel"
+          style={{ display: 'block', width: '100%', position: 'relative' }}
+        >
+          <HeroBanner items={heroCarouselItems} onViewDetails={onSelectItem} />
+        </div>
+      )}
 
       {/* Dynamic Interleaved Rows and Unlimited Spotlights */}
       {interleavedSections}

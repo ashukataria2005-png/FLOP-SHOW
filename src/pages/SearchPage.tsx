@@ -38,6 +38,16 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
       setPriceFilter('free');
     } else if (initialFilter === 'movie' || initialFilter === 'series') {
       setTypeFilter(initialFilter);
+    } else if (initialFilter.startsWith('q:')) {
+      try {
+        setQuery(decodeURIComponent(initialFilter.slice(2)));
+      } catch {
+        setQuery(initialFilter.slice(2));
+      }
+      setTimeout(() => {
+        const inputEl = searchWrapperRef.current?.querySelector('input');
+        inputEl?.focus();
+      }, 0);
     } else if (initialFilter.startsWith('genre:')) {
       const g = initialFilter.replace('genre:', '');
       const matched = GENRE_LIST.find(item => item.toLowerCase() === g.toLowerCase());
@@ -55,6 +65,8 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
       const matchesQuery =
         query.trim() === '' ||
         item.title.toLowerCase().includes(query.toLowerCase()) ||
+        (item.tmdbId && String(item.tmdbId) === query.trim()) ||
+        (item.tmdb_id && String(item.tmdb_id) === query.trim()) ||
         (item.cast && item.cast.some(c => c.toLowerCase().includes(query.toLowerCase()))) ||
         (item.director && item.director.toLowerCase().includes(query.toLowerCase()));
 

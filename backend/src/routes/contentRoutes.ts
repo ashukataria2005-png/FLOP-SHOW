@@ -35,7 +35,7 @@ contentRouter.get('/movies', async (req, res, next) => {
   try {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
-    const limit = isAll ? 2000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : undefined);
+    const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
     const items = await contentService.listPublished({
       type: 'MOVIE',
       genreSlug: genre,
@@ -54,7 +54,7 @@ contentRouter.get('/series', async (req, res, next) => {
   try {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
-    const limit = isAll ? 2000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : undefined);
+    const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
     const items = await contentService.listPublished({
       type: 'SERIES',
       genreSlug: genre,
@@ -89,7 +89,7 @@ contentRouter.get('/', async (req, res, next) => {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
     const featured = req.query.featured !== undefined ? req.query.featured === 'true' : undefined;
-    const limit = isAll ? 2000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : undefined);
+    const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
     const offset = req.query.offset ? parseInt(req.query.offset as string, 10) : undefined;
 
     const items = await contentService.listPublished({

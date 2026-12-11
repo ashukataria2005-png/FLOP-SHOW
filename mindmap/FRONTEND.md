@@ -10,9 +10,9 @@
 - `src/services/api.ts` — Typed REST client routing production directly to `https://flop-show-1.onrender.com/api` (avoiding static-site `/api` rewrite failures, `/api/api` deduplication, `credentials: 'omit'` with JWT Bearer tokens, HTML fallback detection, exact HTTP error surfacing) (`api.auth`, `api.content`, `api.media`, `api.stream`, `api.library`, `api.payments`, `api.subscriptions`, `api.watchPasses`, `api.admin.*`, `api.admin.telegram.*`)
 
 ## Viewer Pages (`src/pages/`)
-- `src/pages/DiscoverPage.tsx` — Homepage hero carousel, Continue Watching row, Top 10 row, Spotlights (`flopshow_spotlights_cache_v1`), Telegram promo card
-- `src/pages/DetailsPage.tsx` — Movie/Series details, genre metadata, Audio & Language pills, Episodes drawer, Watch/Download/Watch Pass CTAs
-- `src/pages/SearchPage.tsx` — Search bar, filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
+- `src/pages/DiscoverPage.tsx` — Homepage with always-visible auto-advancing (`4.5s`) Hero Poster Carousel on mobile & desktop (admin selection + automatic featured/trending/catalog fallback) strictly above Continue Watching, Top 10 row, Spotlights (`flopshow_spotlights_cache_v1`), Telegram promo card
+- `src/pages/DetailsPage.tsx` — Movie/Series details, genre metadata, Audio & Language pills, full real synced Seasons/Episodes list & movie runtimes, Watch/Download/Watch Pass CTAs
+- `src/pages/SearchPage.tsx` — Search bar (supports `?q=` / drawer `q:` prefill + `tmdb_id` match), filters, and unified catalog suggestions (purchased & Continue Watching prioritized first)
 - `src/pages/PlansPage.tsx` — 3 exclusive accordions (`Single Title` split Movies/Series, `Watch Pass`, `VIP Plans`) with compact cards
 - `src/pages/LibraryPage.tsx` — My Library (`All`, `My Purchases`, `My Passes`) with `Renew` actions and clean live remaining-time pills (`2d 14h left`, `5h 25m left`, `42m left`) with final-hours red alert (`<= 6h` for 24H, `<= 24h` for 3D, `<= 48h` for 7D+/VIP, pulsing when `<= 1h`)
 - `src/pages/ProfilePage.tsx` — Account profile, Saved List, `Promo Codes` shortcut (`bonus`), Preferences & Password Settings
@@ -21,8 +21,8 @@
 ## Navigation & Home Components
 - `src/components/common/Logo.tsx` — Always-active clickable brand logo (`z-index: 1200`, `pointer-events: auto !important`, animated sub-layers `pointer-events: none`), instantly dismisses open drawers/modals/player and jumps to `/` Home top
 - `src/components/navigation/Header.tsx` — Clean top bar (`z-index: 1100`) with always-active `Logo` on the left, desktop nav links, mobile search button, plan pill, and profile avatar (hamburger removed from top header)
-- `src/components/navigation/BottomNav.tsx` — Mobile bottom nav with **leftmost Hamburger `Menu` toggle** (`toggleMobileMenu`), followed by `Discover`, `Search`, `All Plans`, `My Library`, `Profile` (`touch-action: manipulation`, safe-area padding)
-- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer (`90ms`–`110ms` GPU `transform`/`opacity` transitions)
+- `src/components/navigation/BottomNav.tsx` — Mobile bottom nav with **leftmost Hamburger `Menu` toggle** (`toggleMobileMenu`), followed by `Discover`, `All Plans`, `My Library`, `Profile` (`Search` removed; `touch-action: manipulation`, safe-area padding)
+- `src/components/navigation/MobileMenu.tsx` — Slide-out mobile drawer (`90ms`–`110ms` GPU `transform`/`opacity` transitions) with full background body/html scroll & touch lock and **Search Bar** between Account/Gmail card and Navigation links
 - `src/index.css` — Global `touch-action: manipulation;` on `html, body, button, a, [role="button"]`, snappy `90ms`/`110ms` `--transition-fast` / `--transition-normal` (`cubic-bezier(0.2, 0, 0, 1)`)
 - `src/components/cards/ContentCard.tsx` — Catalog poster card with hover/touchstart `prefetchItemDetails(item.id)` and `110ms` GPU transform
 - `src/components/home/HeroBanner.tsx` — Multi-slide hero banner
@@ -49,4 +49,4 @@
 - `src/pages/admin/AdminTelegramBotPage.tsx` — DB-driven Telegram Bot credentials, webhook health, test alert & disconnect
 - `src/pages/admin/AdminSettingsPage.tsx` — General settings, **Plans & Monetization System (ON/OFF)** toggle, Theme, and **MovieBox & Stream Domains (Dynamic Control)**
 - `src/pages/admin/AdminPlansPricingPage.tsx`, `AdminWatchPassPage.tsx`, `AdminMonetizationPage.tsx` — Pricing & pass management
-- `src/pages/admin/AdminContentPage.tsx`, `AdminContentEditorPage.tsx`, `AdminQuickAddPage.tsx`, `AdminIngestionPage.tsx`, `AdminAdsPage.tsx` — Catalog, ingestion & ads management
+- `src/pages/admin/AdminContentPage.tsx` — Catalog table + dedicated searchable/filterable **`TMDB ID Directory`** view + **`Import 2000+ Catalog`** & **`Sync Real TMDB Metadata`** triggers (`AdminContentEditorPage.tsx`, `AdminQuickAddPage.tsx`, `AdminIngestionPage.tsx`, `AdminAdsPage.tsx`)

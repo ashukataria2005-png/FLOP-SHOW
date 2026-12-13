@@ -6,9 +6,16 @@ import { api } from '../services/api';
 import { AdPreroll } from '../components/player/AdPreroll';
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../utils/adSessionTracker';
 import { usePopupBlocker } from '../components/player/hooks/usePopupBlocker';
+import { ServerSwitcherBar } from '../components/player/core/ServerSwitcherBar';
+import {
+  isDirectMediaStreamUrl,
+  sourceItemToServerOption,
+} from '../utils/mediaUrl';
 import {
   DEFAULT_ACCENT_HEX,
+  ProviderConfig,
   buildProviderChain,
+  getStoredPublicProviders,
   sendVidnestCommand,
 } from '../../lib/sources/providers';
 import { recordTtffMeasurement } from '../utils/ttff';
@@ -134,11 +141,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const ttffRecordedRef = useRef<boolean>(false);
   const playStartPerfRef = useRef<number | null>(null);
 
+  const [hasStartedPlayback, setHasStartedPlayback] = useState<boolean>(false);
   const [isInlineRevealed, setIsInlineRevealed] = useState<boolean>(false);
   const [inlineEpisode, setInlineEpisode] = useState<Episode | undefined>(undefined);
   const [inlineEmbedUrl, setInlineEmbedUrl] = useState<string>('');
   const [providerIndex, setProviderIndex] = useState<number>(0);
   const [allProvidersFailed, setAllProvidersFailed] = useState<boolean>(false);
+  const [customProviders, setCustomProviders] = useState<ProviderConfig[]>(() => getStoredPublicProviders());
+
+  useEffect(() => {
+    const syncProviders = () => setCustomProviders(getStoredPublicProviders());
+    window.addEventListener('flopshow_source_config_updated', syncProviders);
+    return () => window.removeEventListener('flopshow_source_config_updated', syncProviders);
+  }, []);
 
   // Ensure html/body never retain overflow:hidden on detail pages
   useEffect(() => {
@@ -280,10 +295,22 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   getProgressRef.current = getProgress;
   const [slowServerBanner, setSlowServerBanner] = useState(false);
 
+  const getCustomStreamUrlFor = useCallback(
+    (ep?: Episode): string => {
+      const candidate = (ep?.videoUrl || currentItem.videoUrl || '').trim();
+      if (!candidate || candidate === currentItem.trailerUrl) return '';
+      if (/commondatastorage\.googleapis\.com/i.test(candidate)) return '';
+      return candidate;
+    },
+    [currentItem.videoUrl, currentItem.trailerUrl]
+  );
+
   const activeProviderChain = useMemo(() => {
-    if (!resolvedTmdbId) return [];
-    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const ep = inlineEpisode || defaultSeriesEpisode;
+    const customUrl = getCustomStreamUrlFor(ep);
+    const customEmbedUrl = customUrl && !isDirectMediaStreamUrl(customUrl) ? customUrl : undefined;
+    if (!resolvedTmdbId && !customEmbedUrl) return [];
+    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const saved = getProgressRef.current(currentItem.id, ep?.id);
     const resumeSec =
       saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
@@ -292,7 +319,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       mediaType,
       ep?.seasonNumber || 1,
       ep?.episodeNumber || 1,
-      { themeHex: accentHex, startAt: resumeSec }
+      {
+        themeHex: accentHex,
+        startAt: resumeSec,
+        customProviders,
+        customStreamUrl: customEmbedUrl,
+      }
     );
   }, [
     resolvedTmdbId,
@@ -301,18 +333,22 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     inlineEpisode?.id,
     inlineEpisode?.seasonNumber,
     inlineEpisode?.episodeNumber,
+    inlineEpisode?.videoUrl,
     defaultSeriesEpisode?.id,
+    defaultSeriesEpisode?.videoUrl,
     accentHex,
+    customProviders,
+    getCustomStreamUrlFor,
   ]);
 
   const activeProviderChainRef = useRef(activeProviderChain);
   activeProviderChainRef.current = activeProviderChain;
 
   const activeProvider = activeProviderChain[providerIndex] || activeProviderChain[0];
-  const prefetchUrl = activeProviderChain[0]?.url || '';
-  const finalResolvedIframeSrc = inlineEmbedUrl || prefetchUrl || '';
+  const finalResolvedIframeSrc = hasStartedPlayback ? (inlineEmbedUrl || activeProvider?.url || '') : '';
 
   useEffect(() => {
+    if (!hasStartedPlayback) return;
     const routeParam =
       typeof window !== 'undefined' ? window.location.pathname : currentItem.id;
     const dbMatchLabel = currentItem?.id ? `matched(${currentItem.id})` : 'none';
@@ -324,7 +360,25 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     console.log(`[id-trace] content.tmdb_id: ${rawTmdb}`);
     console.log(`[id-trace] content.media_type: ${mediaTypeLabel}`);
     console.log(`[id-trace] final iframe src: ${finalResolvedIframeSrc}`);
-  }, [currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
+  }, [hasStartedPlayback, currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
+
+  const selectInlineServer = useCallback((serverId: string) => {
+    const chain = activeProviderChainRef.current;
+    const idx = chain.findIndex((s) => s.id === serverId);
+    if (idx < 0) return;
+    const target = chain[idx];
+    setSlowServerBanner(false);
+    setAllProvidersFailed(false);
+    setProviderIndex(idx);
+    setInlineEmbedUrl(target.url);
+    iframeLoadedRef.current = false;
+    iframeErroredRef.current = false;
+    playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+    ttffRecordedRef.current = false;
+    if (inlineIframeRef.current) {
+      inlineIframeRef.current.src = target.url;
+    }
+  }, []);
 
   const advanceToNextProvider = useCallback(() => {
     const chain = activeProviderChainRef.current;
@@ -362,8 +416,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     }
   }, [providerIndex, resolvedTmdbId, currentItem.id, currentItem.title]);
 
-  // Reset inline player state when navigating to a different title
+  // Reset inline player state when navigating to a different title (strictly click-to-play)
   useEffect(() => {
+    setHasStartedPlayback(false);
     setIsInlineRevealed(false);
     setIsInlinePlayerActive(false);
     setInlineEpisode(undefined);
@@ -462,51 +517,26 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     };
   }, [isInlineRevealed, allProvidersFailed, currentItem.id, inlineEpisode?.id]);
 
-  // Auto-resume playback directly inside DetailsPage when opened from Continue Watching (?resume=1 or autoResume=true)
-  useEffect(() => {
-    const urlWantsResume =
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('resume') === '1';
-    if ((!autoResume && !urlWantsResume) || autoResumeTriggeredRef.current) return;
-    if (checkingAccess || !canWatch || isInlineRevealed) return;
-    if (!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) return;
+  // Detect whether user has saved Continue Watching progress or ?resume=1 (never auto-plays without a click)
+  const savedTitleProgress = getProgressRef.current(currentItem.id, defaultSeriesEpisode?.id) || getProgressRef.current(currentItem.id);
+  const hasSavedProgress = Boolean(
+    (autoResume ||
+      (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('resume') === '1') ||
+      (savedTitleProgress && !savedTitleProgress.completed && (savedTitleProgress.percent || 0) >= 5))
+  );
 
+  // If opened on a series with saved episode progress, pre-select its season tab without auto-playing
+  useEffect(() => {
+    if (autoResumeTriggeredRef.current) return;
     const saved = getProgressRef.current(currentItem.id);
-    let targetEp = defaultSeriesEpisode;
-    if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
-      if (saved?.episodeId) {
-        const matched = currentItem.seasons.flatMap(s => s.episodes).find(e => e.id === saved.episodeId);
-        if (matched) {
-          targetEp = matched;
-          setSelectedSeasonNumber(matched.seasonNumber);
-        }
+    if (currentItem.type === 'series' && Array.isArray(currentItem.seasons) && saved?.episodeId) {
+      const matched = currentItem.seasons.flatMap(s => s.episodes).find(e => e.id === saved.episodeId);
+      if (matched) {
+        setSelectedSeasonNumber(matched.seasonNumber);
       }
     }
-
     autoResumeTriggeredRef.current = true;
-    const directUrl = (targetEp?.videoUrl || currentItem.videoUrl || '').trim();
-    const hasDirect =
-      Boolean(directUrl) &&
-      directUrl !== currentItem.trailerUrl &&
-      /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
-
-    if (hasDirect) {
-      startPlaying(currentItem, targetEp);
-    } else if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
-      pendingAdEpisodeRef.current = targetEp;
-      setShowInlineAd(true);
-    } else {
-      revealInlineEmbed(targetEp);
-    }
-  }, [
-    autoResume,
-    checkingAccess,
-    canWatch,
-    isInlineRevealed,
-    resolvedTmdbId,
-    currentItem.id,
-    defaultSeriesEpisode?.id,
-  ]);
+  }, [currentItem.id, currentItem.type]);
 
   useEffect(() => {
     setIsInlinePlayerActive(isInlineRevealed);
@@ -550,12 +580,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [isInlineRevealed, providerIndex, allProvidersFailed, advanceToNextProvider]);
 
   const revealInlineEmbed = (episode?: Episode, resetIndex = false) => {
-    if (!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) {
+    const targetEp = episode || defaultSeriesEpisode;
+    const customUrl = getCustomStreamUrlFor(targetEp);
+    const customEmbedUrl = customUrl && !isDirectMediaStreamUrl(customUrl) ? customUrl : undefined;
+    if ((!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) && !customEmbedUrl) {
       console.warn(`[id-trace] guard blocked playback: non-numeric resolvedTmdbId="${resolvedTmdbId}"`);
       return false;
     }
     const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
-    const targetEp = episode || defaultSeriesEpisode;
     const saved = getProgress(currentItem.id, targetEp?.id);
     const resumeSec =
       saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
@@ -564,15 +596,22 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       mediaType,
       targetEp?.seasonNumber || 1,
       targetEp?.episodeNumber || 1,
-      { themeHex: accentHex, startAt: resumeSec }
+      {
+        themeHex: accentHex,
+        startAt: resumeSec,
+        customProviders,
+        customStreamUrl: customEmbedUrl,
+      }
     );
     const startIdx = resetIndex ? 0 : providerIndex;
     let chosenIdx = startIdx;
     let chosen = chain[chosenIdx] || chain[0];
     while (chosen) {
+      const isDirectCustom = chosen.id === 'custom-direct';
       const urlMismatch =
-        (mediaType === 'movie' && chosen.url.includes('/tv/')) ||
-        (mediaType === 'tv' && chosen.url.includes('/movie/'));
+        !isDirectCustom &&
+        ((mediaType === 'movie' && chosen.url.includes('/tv/')) ||
+          (mediaType === 'tv' && chosen.url.includes('/movie/')));
       if (!urlMismatch && chosen.url) break;
       console.warn(`[id-trace] guard skipping mismatched provider ${chosen.provider}: ${chosen.url}`);
       chosenIdx += 1;
@@ -580,6 +619,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     }
     if (!chosen) return false;
 
+    setHasStartedPlayback(true);
     playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
     ttffRecordedRef.current = false;
     setAllProvidersFailed(false);
@@ -596,7 +636,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         iframeErroredRef.current = false;
         el.src = chosen.url;
       } else if (iframeLoadedRef.current) {
-        emitInlineTtff(`${chosen.provider}-prefetched`);
+        emitInlineTtff(`${chosen.provider}-loaded`);
         if (chosen.provider === 'vidnest') {
           sendVidnestCommand(el, 'play');
         }
@@ -612,14 +652,20 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const handlePrimaryAction = async () => {
     if (launchingPlay || checkingAccess) return;
     if (canWatch) {
-      const targetEp = currentItem.type === 'series' ? defaultSeriesEpisode : undefined;
-      const directUrl = (targetEp?.videoUrl || currentItem.videoUrl || '').trim();
-      const hasDirect =
-        Boolean(directUrl) &&
-        directUrl !== currentItem.trailerUrl &&
-        /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
+      let targetEp = currentItem.type === 'series' ? defaultSeriesEpisode : undefined;
+      if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
+        const saved = getProgressRef.current(currentItem.id);
+        if (saved?.episodeId) {
+          const matched = currentItem.seasons.flatMap(s => s.episodes).find(e => e.id === saved.episodeId);
+          if (matched) targetEp = matched;
+        }
+      }
 
-      if (!hasDirect) {
+      setHasStartedPlayback(true);
+      const customUrl = getCustomStreamUrlFor(targetEp);
+      const hasDirectMedia = Boolean(customUrl) && isDirectMediaStreamUrl(customUrl);
+
+      if (!hasDirectMedia) {
         if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
           pendingAdEpisodeRef.current = targetEp;
           setShowInlineAd(true);
@@ -650,11 +696,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const handlePlayEpisode = async (episode: Episode) => {
     if (launchingPlay) return;
     if (canWatch) {
-      const directUrl = (episode.videoUrl || '').trim();
-      const hasDirect =
-        Boolean(directUrl) && /\.(m3u8|mp4|webm|mkv)(\?|$)/i.test(directUrl);
+      setHasStartedPlayback(true);
+      const customUrl = getCustomStreamUrlFor(episode);
+      const hasDirectMedia = Boolean(customUrl) && isDirectMediaStreamUrl(customUrl);
 
-      if (!hasDirect) {
+      if (!hasDirectMedia) {
         if (shouldPlayFirstPartyAd(adsConfig, currentItem.id)) {
           pendingAdEpisodeRef.current = episode;
           setShowInlineAd(true);
@@ -705,6 +751,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           onClick={() => {
             setShowInlineAd(false);
             pendingAdEpisodeRef.current = undefined;
+            setHasStartedPlayback(false);
             setIsInlineRevealed(false);
             setIsInlinePlayerActive(false);
             if (inlineIframeRef.current) {
@@ -751,12 +798,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           backgroundColor: '#0A0A10'
         }}
       >
-        {/* Permanent inline prefetch iframe sized strictly to the hero box */}
-        {(inlineEmbedUrl || prefetchUrl) && !showInlineAd && (
+        {/* Inline player iframe mounts ONLY after explicit user Play/Watch/Episode click */}
+        {hasStartedPlayback && (inlineEmbedUrl || activeProvider?.url) && !showInlineAd && (
           <iframe
-            key="vidlink-inline-frame"
+            key="stream-inline-frame"
             ref={inlineIframeRef}
-            src={inlineEmbedUrl || prefetchUrl}
+            src={inlineEmbedUrl || activeProvider?.url}
             title={currentItem.title}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
@@ -765,7 +812,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             onLoad={() => {
               iframeLoadedRef.current = true;
               iframeErroredRef.current = false;
-              const pName = activeProvider?.provider || 'vidprime';
+              const pName = activeProvider?.provider || 'autoembed';
               emitInlineTtff(pName);
               if (pName === 'vidnest') {
                 sendVidnestCommand(inlineIframeRef.current, 'play');
@@ -788,7 +835,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         )}
 
         {/* First-Party Admin Pre-Roll Ad scoped strictly inside the video player box */}
-        {showInlineAd && adsConfig && (
+        {hasStartedPlayback && showInlineAd && adsConfig && (
           <AdPreroll
             adConfig={adsConfig}
             onComplete={() => {
@@ -798,13 +845,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             }}
             onClose={() => {
               setShowInlineAd(false);
+              setHasStartedPlayback(false);
               pendingAdEpisodeRef.current = undefined;
             }}
           />
         )}
 
         {/* Retry panel with clean 1-line network notice (technical details written only to backend error_log) */}
-        {isInlineRevealed && allProvidersFailed && (
+        {hasStartedPlayback && isInlineRevealed && allProvidersFailed && (
           <div
             data-testid="retry-panel"
             style={{
@@ -847,8 +895,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Poster overlay removed from DOM entirely once revealed */}
-        {!isInlineRevealed && (
+        {/* Poster/Banner + Center Play Button (stays visible until user clicks Play / Watch Now / Episode) */}
+        {(!hasStartedPlayback || !isInlineRevealed) && !showInlineAd && (
           <div
             data-testid="poster-overlay"
             style={{
@@ -875,31 +923,105 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               }}
             />
 
-            {/* Clean bottom gradient vignette fading into body background black */}
+            {/* Subtle dark gradient overlay so center Play button pops cleanly */}
             <div
               style={{
                 position: 'absolute',
                 inset: 0,
-                background: 'linear-gradient(to top, #07070A 0%, rgba(7, 7, 10, 0.5) 35%, transparent 70%)',
+                background:
+                  'linear-gradient(to top, #07070A 0%, rgba(7, 7, 10, 0.55) 45%, rgba(7, 7, 10, 0.35) 100%)',
                 pointerEvents: 'none',
               }}
             />
+
+            {/* Prominent Center Play Icon Button */}
+            <button
+              type="button"
+              onClick={handlePrimaryAction}
+              disabled={launchingPlay || checkingAccess}
+              aria-label={hasSavedProgress ? `Resume ${currentItem.title}` : `Play ${currentItem.title}`}
+              style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '10px',
+                background: 'none',
+                border: 'none',
+                cursor: launchingPlay || checkingAccess ? 'wait' : 'pointer',
+                zIndex: 10,
+                padding: '12px',
+                touchAction: 'manipulation',
+              }}
+            >
+              <span
+                style={{
+                  width: '72px',
+                  height: '72px',
+                  borderRadius: '50%',
+                  backgroundColor: 'rgba(14, 14, 22, 0.78)',
+                  backdropFilter: 'blur(10px)',
+                  WebkitBackdropFilter: 'blur(10px)',
+                  border: '2px solid rgba(245, 197, 24, 0.9)',
+                  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.65), 0 0 24px rgba(245, 197, 24, 0.25)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#F5C518',
+                  transition: 'transform 110ms cubic-bezier(0.2, 0, 0, 1)',
+                }}
+              >
+                {launchingPlay || checkingAccess ? (
+                  <Loader2 size={30} className="animate-spin" />
+                ) : (
+                  <Play size={30} fill="#F5C518" style={{ marginLeft: '3px' }} />
+                )}
+              </span>
+              <span
+                style={{
+                  padding: '4px 12px',
+                  borderRadius: '9999px',
+                  backgroundColor: 'rgba(10, 10, 16, 0.78)',
+                  border: '1px solid rgba(255, 255, 255, 0.16)',
+                  color: '#FFFFFF',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  letterSpacing: '0.03em',
+                }}
+              >
+                {launchingPlay ? 'Starting…' : hasSavedProgress ? 'Resume' : 'Tap to Play'}
+              </span>
+            </button>
           </div>
         )}
 
-        {/* Revealed player top-right controls: slow-server switch pill + fullscreen (zero provider branding) */}
-        {isInlineRevealed && (
+        {/* Revealed player top bar: 4-Tier Server Selector pills + slow-server pill + fullscreen */}
+        {hasStartedPlayback && isInlineRevealed && (
           <div
             style={{
               position: 'absolute',
-              top: '16px',
-              right: '20px',
-              zIndex: 5,
+              top: '14px',
+              left: '108px',
+              right: '16px',
+              zIndex: 45,
               display: 'flex',
               alignItems: 'center',
+              justifyContent: 'flex-end',
               gap: '8px',
+              pointerEvents: 'none',
             }}
           >
+            <div style={{ flex: 1, minWidth: 0, pointerEvents: 'auto' }}>
+              <ServerSwitcherBar
+                servers={activeProviderChain.map(sourceItemToServerOption)}
+                activeServerId={activeProvider?.id || ''}
+                onSelectServer={(srv) => selectInlineServer(srv.id)}
+                compact
+              />
+            </div>
             {slowServerBanner && (
               <button
                 type="button"
@@ -914,9 +1036,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   fontWeight: 700,
                   cursor: 'pointer',
                   backdropFilter: 'blur(8px)',
+                  pointerEvents: 'auto',
+                  flexShrink: 0,
                 }}
               >
-                Server slow — Switch server
+                Server slow — Switch
               </button>
             )}
             <button
@@ -932,6 +1056,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 border: '1px solid rgba(255, 255, 255, 0.14)',
                 color: '#FFFFFF',
                 cursor: 'pointer',
+                pointerEvents: 'auto',
+                flexShrink: 0,
               }}
             >
               <Maximize2 size={14} />
@@ -1152,7 +1278,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 : checkingAccess
                 ? 'Checking access...'
                 : canWatch
-                ? 'Watch now'
+                ? hasSavedProgress
+                  ? 'Resume'
+                  : 'Watch now'
                 : 'Subscribe to Watch'}
             </span>
           </button>

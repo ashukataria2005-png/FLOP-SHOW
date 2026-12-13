@@ -324,6 +324,118 @@ export function createServer(): Express {
   app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
 
+  // Native Android OTA version check endpoint (reads apk-version.json or falls back cleanly)
+  app.get('/api/app/version', async (_req: Request, res: Response) => {
+    const fallbackDownloadUrl = 'https://mystakeindia.com/api/app/download-apk';
+    try {
+      const versionCandidates = [
+        path.resolve(process.cwd(), 'public/downloads/apk-version.json'),
+        path.resolve(process.cwd(), '../public/downloads/apk-version.json'),
+        path.resolve(process.cwd(), 'backend/public/downloads/apk-version.json'),
+        path.resolve(__dirname, '../public/downloads/apk-version.json'),
+        path.resolve(__dirname, '../../public/downloads/apk-version.json'),
+        path.resolve(process.cwd(), 'dist/downloads/apk-version.json'),
+        path.resolve(process.cwd(), '../dist/downloads/apk-version.json'),
+      ];
+
+      for (const candidate of versionCandidates) {
+        if (fs.existsSync(candidate)) {
+          try {
+            const raw = fs.readFileSync(candidate, 'utf8');
+            const parsed = JSON.parse(raw) as {
+              versionCode?: unknown;
+              versionName?: unknown;
+              apkUrl?: unknown;
+              downloadUrl?: unknown;
+              updatedAt?: unknown;
+            };
+            const versionCode = Number(parsed.versionCode) || 1;
+            const versionName =
+              typeof parsed.versionName === 'string' && parsed.versionName.trim()
+                ? parsed.versionName.trim()
+                : `1.0.${versionCode}`;
+            const downloadUrl =
+              typeof parsed.downloadUrl === 'string' && /^https?:\/\//i.test(parsed.downloadUrl.trim())
+                ? parsed.downloadUrl.trim()
+                : typeof parsed.apkUrl === 'string' && /^https?:\/\//i.test(parsed.apkUrl.trim())
+                  ? parsed.apkUrl.trim()
+                  : fallbackDownloadUrl;
+            const updatedAt =
+              typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
+                ? parsed.updatedAt.trim()
+                : new Date().toISOString();
+
+            res.setHeader('Cache-Control', 'no-store');
+            res.json({ versionCode, versionName, downloadUrl, updatedAt });
+            return;
+          } catch {
+            // Try next candidate
+          }
+        }
+      }
+
+      const repoSlug = resolveGitHubRepoSlug();
+      const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+      try {
+        const ghRes = await fetch(`https://api.github.com/repos/${repoSlug}/releases/tags/apk-latest`, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'FlopShow-App',
+            ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+          },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (ghRes.ok) {
+          const release = (await ghRes.json()) as {
+            assets?: Array<{ name?: string; browser_download_url?: string }>;
+          };
+          const jsonAsset = (release.assets || []).find(
+            (a) => String(a.name || '').toLowerCase() === 'apk-version.json'
+          );
+          if (jsonAsset?.browser_download_url) {
+            const metaRes = await fetch(jsonAsset.browser_download_url, {
+              headers: { 'User-Agent': 'FlopShow-App' },
+              redirect: 'follow',
+              signal: AbortSignal.timeout(3500),
+            });
+            if (metaRes.ok) {
+              const meta = (await metaRes.json()) as {
+                versionCode?: unknown;
+                versionName?: unknown;
+                apkUrl?: unknown;
+                downloadUrl?: unknown;
+                updatedAt?: unknown;
+              };
+              const versionCode = Number(meta.versionCode) || 1;
+              res.setHeader('Cache-Control', 'no-store');
+              res.json({
+                versionCode,
+                versionName:
+                  typeof meta.versionName === 'string' ? meta.versionName : `1.0.${versionCode}`,
+                downloadUrl: fallbackDownloadUrl,
+                updatedAt:
+                  typeof meta.updatedAt === 'string' ? meta.updatedAt : new Date().toISOString(),
+              });
+              return;
+            }
+          }
+        }
+      } catch {
+        // Fallback cleanly below
+      }
+    } catch {
+      // Safe fallback
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      versionCode: 1,
+      versionName: '1.0.0',
+      downloadUrl: fallbackDownloadUrl,
+      updatedAt: new Date().toISOString(),
+    });
+  });
+
   // Direct APK File Download endpoint (GET & HEAD): streams binary directly as attachment ("MyStakeIndia.apk")
   // Resolves across Render / local runtime dirs first, with authenticated dynamic GitHub Release fallback.
   let cachedApkBuffer: { data: Buffer; fetchedAt: number } | null = null;

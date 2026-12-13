@@ -109,6 +109,29 @@ sourcesRouter.get('/', optionalAuth, async (req: AuthenticatedRequest, res: Resp
 });
 
 /**
+ * GET /api/sources/public-config
+ * Public read-only server chain (strategy + enabled/reordered provider baseUrls) for instant player init.
+ */
+sourcesRouter.get(
+  '/public-config',
+  async (_req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const cfg = await getSourceEngineConfig();
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      res.json({
+        success: true,
+        config: {
+          strategy: cfg.strategy,
+          providers: cfg.providers,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
  * GET /api/sources/config
  * Admin-authenticated configuration read.
  */

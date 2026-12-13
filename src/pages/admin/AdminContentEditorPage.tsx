@@ -1472,16 +1472,16 @@ export const AdminContentEditorPage: React.FC<AdminContentEditorPageProps> = ({
                 <div style={{ padding: '20px', borderRadius: '14px', backgroundColor: 'rgba(245, 197, 24, 0.03)', border: '1px solid rgba(245, 197, 24, 0.18)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', flexWrap: 'wrap', gap: '8px' }}>
                     <label style={{ fontSize: '15px', fontWeight: 700, color: 'var(--brand-gold, #F5C518)' }}>
-                      2. Main Feature Movie Video (Paid Playback Stream)
+                      2. Custom Direct Stream URL (.m3u8 / .mp4 / Embed — Priority 0)
                     </label>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       {mainVideoUrl ? (
                         <span style={{ fontSize: '11px', color: '#10B981', fontWeight: 700, backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: '3px 10px', borderRadius: '6px' }}>
-                          ● STREAM CONFIGURED & READY
+                          ● PRIORITY 0 OVERRIDE ACTIVE
                         </span>
                       ) : (
                         <span style={{ fontSize: '11px', color: '#F59E0B', fontWeight: 700, backgroundColor: 'rgba(245, 158, 11, 0.15)', padding: '3px 10px', borderRadius: '6px' }}>
-                          ○ UNCONFIGURED (NO STREAM)
+                          ○ OPTIONAL (USES 4-TIER HINDI SERVERS)
                         </span>
                       )}
                       <span style={{ fontSize: '11px', color: 'var(--brand-gold, #F5C518)', fontWeight: 700, backgroundColor: 'rgba(245, 197, 24, 0.12)', padding: '3px 10px', borderRadius: '6px' }}>
@@ -1490,14 +1490,14 @@ export const AdminContentEditorPage: React.FC<AdminContentEditorPageProps> = ({
                     </div>
                   </div>
                   <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '0 0 12px' }}>
-                    This is the full paid movie stream delivered only to authorized buyers. Trailer and Main Movie Video remain strictly separated. Supports MP4, WebM, HLS URLs, or local file uploads.
+                    Optional Priority 0 custom direct stream (.m3u8, .mp4, or custom Hindi-dubbed embed URL). When set, plays first before the 4-tier streaming server chain.
                   </p>
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     <input
                       type="text"
                       value={mainVideoUrl}
                       onChange={e => setMainVideoUrl(e.target.value)}
-                      placeholder="/uploads/videos/... or https://domain.com/movie.mp4"
+                      placeholder="https://cdn.example.com/movie.m3u8, .mp4, or custom embed URL"
                       style={{
                         flex: 1,
                         minWidth: '240px',
@@ -1946,27 +1946,27 @@ export const AdminContentEditorPage: React.FC<AdminContentEditorPageProps> = ({
               <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: 'rgba(245, 197, 24, 0.03)', border: '1px solid rgba(245, 197, 24, 0.15)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
                   <label style={{ fontSize: '13px', fontWeight: 700, color: 'var(--brand-gold, #F5C518)' }}>
-                    Main Episode Video (Protected Playback Stream)
+                    Custom Direct Stream URL (.m3u8 / .mp4 / Embed — Priority 0)
                   </label>
                   {episodeVideoUrl ? (
                     <span style={{ fontSize: '11px', color: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: '2px 8px', borderRadius: '4px', fontWeight: 700 }}>
-                      ● VIDEO CONFIGURED
+                      ● PRIORITY 0 CONFIGURED
                     </span>
                   ) : (
                     <span style={{ fontSize: '11px', color: '#F59E0B', backgroundColor: 'rgba(245, 158, 11, 0.15)', padding: '2px 8px', borderRadius: '4px', fontWeight: 700 }}>
-                      ○ UNCONFIGURED
+                      ○ OPTIONAL (USES 4-TIER HINDI SERVERS)
                     </span>
                   )}
                 </div>
                 <p style={{ fontSize: '11px', color: '#9CA3AF', margin: '0 0 8px' }}>
-                  The streaming source for this episode. Only authorized/purchased users can play it. Supports MP4, WebM, HLS URLs, or file uploads.
+                  Optional Priority 0 stream (.m3u8, .mp4, custom embed URL, or uploaded file) for this episode.
                 </p>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <input
                     type="text"
                     value={episodeVideoUrl}
                     onChange={e => setEpisodeVideoUrl(e.target.value)}
-                    placeholder="/uploads/videos/... or https://domain.com/ep.mp4"
+                    placeholder="https://cdn.example.com/episode.m3u8, .mp4, or custom embed URL"
                     style={{
                       flex: 1,
                       minWidth: '200px',

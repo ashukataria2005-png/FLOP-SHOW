@@ -6,7 +6,15 @@ export type SourceKind = 'hls' | 'mp4' | 'iframe';
 
 export type ProviderHealthState = 'healthy' | 'degraded' | 'offline' | 'unknown';
 
-export type ProviderId = 'vidsrc' | 'vidprime' | 'vidnest' | 'vixsrc' | 'vidfast' | 'vidlink';
+export type ProviderId =
+  | 'autoembed'
+  | 'embedsu'
+  | 'vidlink'
+  | 'vidsrc'
+  | 'vidprime'
+  | 'vidnest'
+  | 'vixsrc'
+  | 'vidfast';
 
 export type VidnestCommand =
   | 'play'
@@ -84,16 +92,80 @@ export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'vidlink',
-    label: 'vidlink',
-    baseUrl: 'https://vidlink.pro',
-    fallbackHosts: ['https://vidlink.pro'],
+    id: 'autoembed',
+    label: 'Server 1 (Hindi / Multi)',
+    baseUrl: 'https://player.autoembed.cc',
+    fallbackHosts: ['https://player.autoembed.cc', 'https://autoembed.cc'],
     priority: 1,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
   },
+  {
+    id: 'embedsu',
+    label: 'Server 2 (Hindi Backup)',
+    baseUrl: 'https://embed.su',
+    fallbackHosts: ['https://embed.su'],
+    priority: 2,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'vidlink',
+    label: 'Server 3 (VidLink Fast)',
+    baseUrl: 'https://vidlink.pro',
+    fallbackHosts: ['https://vidlink.pro'],
+    priority: 3,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
+  {
+    id: 'vidsrc',
+    label: 'Server 4 (VidSrc)',
+    baseUrl: 'https://vidsrc.cc',
+    fallbackHosts: ['https://vidsrc.cc'],
+    priority: 4,
+    enabled: true,
+    supportsDirect: false,
+    supportsIframe: true,
+  },
 ];
+
+export const PUBLIC_SOURCE_CONFIG_STORAGE_KEY = 'flopshow_public_source_config_v1';
+
+export function getStoredPublicProviders(): ProviderConfig[] {
+  try {
+    const storage = (globalThis as { localStorage?: { getItem(key: string): string | null } }).localStorage;
+    if (storage) {
+      const raw = storage.getItem(PUBLIC_SOURCE_CONFIG_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { providers?: Partial<ProviderConfig>[] };
+        if (parsed && Array.isArray(parsed.providers) && parsed.providers.length > 0) {
+          return mergeWithDefaultProviders(parsed.providers);
+        }
+      }
+    }
+  } catch {
+    // ignore storage parse failures
+  }
+  return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
+}
+
+export function saveStoredPublicProviders(providers: readonly ProviderConfig[]): void {
+  try {
+    const storage = (globalThis as { localStorage?: { setItem(key: string, value: string): void } }).localStorage;
+    if (storage) {
+      storage.setItem(
+        PUBLIC_SOURCE_CONFIG_STORAGE_KEY,
+        JSON.stringify({ providers })
+      );
+    }
+  } catch {
+    // ignore quota errors
+  }
+}
 
 export function buildProviderEmbedUrl(
   providerId: ProviderId | string,
@@ -101,7 +173,7 @@ export function buildProviderEmbedUrl(
   type: 'movie' | 'tv',
   season = 1,
   episode = 1,
-  options?: { themeHex?: string; startAt?: number }
+  options?: { themeHex?: string; startAt?: number; baseUrl?: string }
 ): string {
   const rawTrimmed = String(tmdbId ?? '').trim();
   if (!/^\d+$/.test(rawTrimmed)) {
@@ -117,6 +189,10 @@ export function buildProviderEmbedUrl(
   const s = Math.max(1, season);
   const e = Math.max(1, episode);
   const theme = (options?.themeHex || DEFAULT_ACCENT_HEX).replace(/^#/, '');
+  const customBase =
+    typeof options?.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim())
+      ? options.baseUrl.trim().replace(/\/+$/, '')
+      : '';
   const startAt =
     typeof options?.startAt === 'number' && Number.isFinite(options.startAt) && options.startAt > 5
       ? Math.floor(options.startAt)
@@ -124,18 +200,36 @@ export function buildProviderEmbedUrl(
 
   let builtUrl = '';
   switch (providerId) {
-    case 'vidsrc': {
+    case 'autoembed': {
+      const origin = customBase || 'https://player.autoembed.cc';
       builtUrl =
         type === 'tv'
-          ? `https://vidsrc.mov/embed/tv/${cleanId}/${s}/${e}`
-          : `https://vidsrc.mov/embed/movie/${cleanId}`;
+          ? `${origin}/embed/tv/${cleanId}/${s}/${e}`
+          : `${origin}/embed/movie/${cleanId}`;
+      break;
+    }
+    case 'embedsu': {
+      const origin = customBase || 'https://embed.su';
+      builtUrl =
+        type === 'tv'
+          ? `${origin}/embed/tv/${cleanId}/${s}/${e}`
+          : `${origin}/embed/movie/${cleanId}`;
+      break;
+    }
+    case 'vidsrc': {
+      const origin = customBase || 'https://vidsrc.cc';
+      builtUrl =
+        type === 'tv'
+          ? `${origin}/v2/embed/tv/${cleanId}/${s}/${e}`
+          : `${origin}/v2/embed/movie/${cleanId}`;
       break;
     }
     case 'vidprime': {
+      const origin = customBase || 'https://vidprime.top';
       const base =
         type === 'tv'
-          ? `https://vidprime.top/tv/${cleanId}/${s}/${e}`
-          : `https://vidprime.top/movie/${cleanId}`;
+          ? `${origin}/tv/${cleanId}/${s}/${e}`
+          : `${origin}/movie/${cleanId}`;
       const qs = new URLSearchParams({ autoplay: '1', theme });
       if (type === 'tv') {
         qs.set('episodes', '1');
@@ -145,10 +239,11 @@ export function buildProviderEmbedUrl(
       break;
     }
     case 'vidnest': {
+      const origin = customBase || 'https://vidnest.pro';
       const base =
         type === 'tv'
-          ? `https://vidnest.pro/tv/${cleanId}/${s}/${e}`
-          : `https://vidnest.pro/movie/${cleanId}`;
+          ? `${origin}/tv/${cleanId}/${s}/${e}`
+          : `${origin}/movie/${cleanId}`;
       const qs = new URLSearchParams({ autoplay: '1', theme });
       if (type === 'tv') {
         qs.set('episodes', '1');
@@ -161,25 +256,29 @@ export function buildProviderEmbedUrl(
       break;
     }
     case 'vixsrc': {
+      const origin = customBase || 'https://vixsrc.to';
       const base =
         type === 'tv'
-          ? `https://vixsrc.to/tv/${cleanId}/${s}/${e}`
-          : `https://vixsrc.to/movie/${cleanId}`;
+          ? `${origin}/tv/${cleanId}/${s}/${e}`
+          : `${origin}/movie/${cleanId}`;
       builtUrl = `${base}?autoplay=true`;
       break;
     }
-    case 'vidfast':
+    case 'vidfast': {
+      const origin = customBase || 'https://vidfast.in';
       builtUrl =
         type === 'tv'
-          ? `https://vidfast.in/tv/${cleanId}/${s}/${e}`
-          : `https://vidfast.in/movie/${cleanId}`;
+          ? `${origin}/tv/${cleanId}/${s}/${e}`
+          : `${origin}/movie/${cleanId}`;
       break;
+    }
     case 'vidlink':
     default: {
+      const origin = customBase || 'https://vidlink.pro';
       const base =
         type === 'tv'
-          ? `https://vidlink.pro/tv/${cleanId}/${s}/${e}`
-          : `https://vidlink.pro/movie/${cleanId}`;
+          ? `${origin}/tv/${cleanId}/${s}/${e}`
+          : `${origin}/movie/${cleanId}`;
       const qs = new URLSearchParams({ primaryColor: theme, autoplay: 'true' });
       builtUrl = `${base}?${qs.toString()}`;
       break;
@@ -202,22 +301,71 @@ export function buildProviderChain(
   type: 'movie' | 'tv',
   season = 1,
   episode = 1,
-  options?: { themeHex?: string; startAt?: number }
+  options?: {
+    themeHex?: string;
+    startAt?: number;
+    customProviders?: readonly ProviderConfig[];
+    customStreamUrl?: string;
+  }
 ): NormalizedSourceItem[] {
+  const results: NormalizedSourceItem[] = [];
+
+  const customUrl = typeof options?.customStreamUrl === 'string' ? options.customStreamUrl.trim() : '';
+  if (customUrl) {
+    const lower = customUrl.toLowerCase();
+    const kind: SourceKind = lower.includes('.m3u8') || lower.includes('mpegurl')
+      ? 'hls'
+      : /\.(mp4|webm|mkv|mov|m4v)(\?|$)/i.test(lower) || lower.includes('/uploads/')
+        ? 'mp4'
+        : 'iframe';
+    results.push({
+      id: 'custom-direct',
+      label: 'Direct HD',
+      provider: 'direct',
+      quality: 'HD',
+      kind,
+      url: customUrl,
+      isFallback: false,
+    });
+  }
+
   const rawTrimmed = String(tmdbId ?? '').trim();
   if (!/^\d+$/.test(rawTrimmed)) {
-    return [];
+    return results;
   }
+
   const cleanId = encodeURIComponent(rawTrimmed);
-  return DEFAULT_PROVIDERS.map((p, idx) => ({
-    id: `${p.id}-${type}-${cleanId}`,
-    label: p.label,
-    provider: p.id,
-    quality: '1080p',
-    kind: 'iframe' as const,
-    url: buildProviderEmbedUrl(p.id, rawTrimmed, type, season, episode, options),
-    isFallback: idx > 0,
-  })).filter((entry) => Boolean(entry.url));
+  const configured =
+    options?.customProviders && options.customProviders.length > 0
+      ? mergeWithDefaultProviders(options.customProviders)
+      : getStoredPublicProviders();
+
+  const activeProviders = configured
+    .filter((p) => p.enabled)
+    .sort((a, b) => a.priority - b.priority);
+
+  const effectiveProviders =
+    activeProviders.length > 0 ? activeProviders : DEFAULT_PROVIDERS;
+
+  effectiveProviders.forEach((p, idx) => {
+    const url = buildProviderEmbedUrl(p.id, rawTrimmed, type, season, episode, {
+      themeHex: options?.themeHex,
+      startAt: options?.startAt,
+      baseUrl: p.baseUrl,
+    });
+    if (!url) return;
+    results.push({
+      id: `${p.id}-${type}-${cleanId}`,
+      label: p.label,
+      provider: p.id,
+      quality: '1080p',
+      kind: 'iframe' as const,
+      url,
+      isFallback: results.length > 0 && idx > 0,
+    });
+  });
+
+  return results;
 }
 
 export function buildGuaranteedFallbackIframes(
@@ -253,7 +401,7 @@ export function sendVidnestCommand(
 }
 
 export const DEFAULT_SOURCE_ENGINE_CONFIG: SourceEngineConfig = {
-  strategy: 'iframe-only',
+  strategy: 'direct-then-iframe',
   providers: DEFAULT_PROVIDERS.map((p) => ({ ...p })),
   testTmdbId: DEFAULT_TEST_TMDB_ID,
 };
@@ -280,6 +428,15 @@ export function mergeWithDefaultProviders(
   overrideProviders?: readonly Partial<ProviderConfig>[]
 ): ProviderConfig[] {
   if (!overrideProviders || overrideProviders.length === 0) {
+    return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
+  }
+
+  // Upgrade legacy single-provider saved configs (without autoembed/embedsu) to the 4-tier Hindi chain
+  const hasNewHindiTier = overrideProviders.some((p) => {
+    const id = typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '';
+    return id === 'autoembed' || id === 'embedsu';
+  });
+  if (!hasNewHindiTier) {
     return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
   }
 

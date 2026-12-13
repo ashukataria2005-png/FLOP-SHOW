@@ -17,9 +17,10 @@ import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
+  isDirectMediaStreamUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
-import { buildProviderChain } from '../../lib/sources/providers';
+import { buildProviderChain, saveStoredPublicProviders } from '../../lib/sources/providers';
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -482,6 +483,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const lastAdsSigRef = useRef<string>('');
   const lastCurationSigRef = useRef<string>('');
   const lastCatalogSigRef = useRef<string>('');
+  const lastSourceConfigSigRef = useRef<string>('');
 
   // Monetization Mode & Subscription states
   const [plansEnabled, setPlansEnabledState] = useState<boolean>(() => {
@@ -796,6 +798,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }),
         4000
       ),
+      withStartupTimeout(
+        api.sources.getPublicConfig().then(res => {
+          if (res?.config?.providers?.length) {
+            lastSourceConfigSigRef.current = JSON.stringify(res.config.providers);
+            saveStoredPublicProviders(res.config.providers);
+            window.dispatchEvent(new Event('flopshow_source_config_updated'));
+          }
+        }),
+        4000
+      ),
     ];
 
     if (token) {
@@ -867,14 +879,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (now - lastRunAt < 12_000 || cancelled) return;
       lastRunAt = now;
 
-      const [pubRes, adsRes, curRes, catRes] = await Promise.allSettled([
+      const [pubRes, adsRes, curRes, catRes, srcRes] = await Promise.allSettled([
         withStartupTimeout(api.content.getPublicSettings(), 5000),
         withStartupTimeout(api.content.getAdsConfig(), 5000),
         withStartupTimeout(api.content.getHomeCuration(), 5000),
         withStartupTimeout(api.content.list({ all: true, limit: 5000 }), 8000),
+        withStartupTimeout(api.sources.getPublicConfig(), 5000),
       ]);
 
       if (cancelled) return;
+
+      if (srcRes.status === 'fulfilled' && srcRes.value?.config?.providers?.length) {
+        const sig = JSON.stringify(srcRes.value.config.providers);
+        if (sig !== lastSourceConfigSigRef.current) {
+          lastSourceConfigSigRef.current = sig;
+          saveStoredPublicProviders(srcRes.value.config.providers);
+          window.dispatchEvent(new Event('flopshow_source_config_updated'));
+        }
+      }
 
       if (pubRes.status === 'fulfilled' && pubRes.value) {
         const sig = JSON.stringify(pubRes.value);
@@ -1637,15 +1659,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           preferredServerId = resolvedStream.selectedId;
         }
       } else {
-        const directAdminFmt: 'hls' | 'mp4' = sourceUrl.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+        const resolvedDirect = resolveMediaUrl(sourceUrl, API_BASE_URL);
+        const directAdminFmt: 'hls' | 'mp4' | 'iframe' = resolvedDirect.toLowerCase().includes('.m3u8')
+          ? 'hls'
+          : isDirectMediaStreamUrl(resolvedDirect)
+            ? 'mp4'
+            : 'iframe';
         extractedServers = [
           {
             id: 'direct',
-            label: 'FLOPSHOW Direct',
+            label: 'Direct HD',
             provider: 'direct',
             quality: activeMaxResolution || '1080p',
             kind: directAdminFmt,
-            url: resolveMediaUrl(sourceUrl, API_BASE_URL),
+            url: resolvedDirect,
           },
           ...extractedServers,
         ];
@@ -1723,15 +1750,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           preferredServerId = resolvedStream.selectedId;
         }
       } else {
-        const directAdminFmt: 'hls' | 'mp4' = sourceUrl.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+        const resolvedDirect = resolveMediaUrl(sourceUrl, API_BASE_URL);
+        const directAdminFmt: 'hls' | 'mp4' | 'iframe' = resolvedDirect.toLowerCase().includes('.m3u8')
+          ? 'hls'
+          : isDirectMediaStreamUrl(resolvedDirect)
+            ? 'mp4'
+            : 'iframe';
         extractedServers = [
           {
             id: 'direct',
-            label: 'FLOPSHOW Direct',
+            label: 'Direct HD',
             provider: 'direct',
             quality: activeMaxResolution || '1080p',
             kind: directAdminFmt,
-            url: resolveMediaUrl(sourceUrl, API_BASE_URL),
+            url: resolvedDirect,
           },
           ...extractedServers,
         ];

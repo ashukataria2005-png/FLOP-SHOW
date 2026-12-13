@@ -698,6 +698,16 @@ export const api = {
   // UPI PAYMENTS & UTR VERIFICATION
   // --------------------------------------------------------------------------
   payments: {
+    async getPublicConfig() {
+      return request<{
+        success: boolean;
+        config: {
+          strategy: SourceStrategy;
+          providers: ProviderConfig[];
+        };
+      }>('/sources/public-config');
+    },
+
     async getConfig() {
       return request<{ upiId: string; upiEnabled: boolean; merchantName: string; approvalMode?: 'MANUAL' | 'AUTOMATIC' }>('/payments/config');
     },
@@ -959,6 +969,16 @@ export const api = {
             }))
           : [],
       };
+    },
+
+    async getPublicConfig() {
+      return request<{
+        success: boolean;
+        config: {
+          strategy: SourceStrategy;
+          providers: ProviderConfig[];
+        };
+      }>('/sources/public-config');
     },
 
     async getConfig() {
@@ -1967,7 +1987,17 @@ export const api = {
     },
 
     telegram: {
-      async getConfig() {
+      async getPublicConfig() {
+      return request<{
+        success: boolean;
+        config: {
+          strategy: SourceStrategy;
+          providers: ProviderConfig[];
+        };
+      }>('/sources/public-config');
+    },
+
+    async getConfig() {
         return request<{
           success: boolean;
           connected: boolean;
@@ -2033,6 +2063,16 @@ export const api = {
   // MONETIZATION (DUAL MODE: PER-CONTENT VS SUBSCRIPTION)
   // --------------------------------------------------------------------------
   monetization: {
+    async getPublicConfig() {
+      return request<{
+        success: boolean;
+        config: {
+          strategy: SourceStrategy;
+          providers: ProviderConfig[];
+        };
+      }>('/sources/public-config');
+    },
+
     async getConfig() {
       return request<{
         mode: 'PER_CONTENT' | 'SUBSCRIPTION';

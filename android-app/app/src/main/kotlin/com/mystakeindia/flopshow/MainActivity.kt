@@ -2,16 +2,20 @@ package com.mystakeindia.flopshow
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DownloadManager
+import android.app.ProgressDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,11 +28,21 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : Activity() {
     companion object {
         private const val LIVE_APP_URL = "https://mystakeindia.com"
+        private const val PRIMARY_VERSION_URL = "https://mystakeindia.com/api/app/version"
+        private const val FALLBACK_VERSION_URL = "https://flop-show-1.onrender.com/api/app/version"
+        private const val FALLBACK_APK_URL = "https://flop-show-1.onrender.com/api/app/download-apk"
         private val ALLOWED_TOP_LEVEL_HOST_SUFFIXES = listOf(
             "mystakeindia.com",
             "flop-show-1.onrender.com",
@@ -48,6 +62,9 @@ class MainActivity : Activity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var refreshFallbackRunnable: Runnable? = null
+    private var pendingOtaApkUrl: String? = null
+    private var updatePromptShown = false
+    private var otaDownloading = false
 
     private fun isTopLevelHostAllowed(hostRaw: String?): Boolean {
         val host = hostRaw?.lowercase()?.trim() ?: return false
@@ -247,6 +264,206 @@ class MainActivity : Activity() {
             webView.restoreState(savedInstanceState)
         } else {
             webView.loadUrl(LIVE_APP_URL)
+        }
+
+        checkForAppUpdateOnLaunch()
+    }
+
+    private fun checkForAppUpdateOnLaunch() {
+        if (updatePromptShown) return
+        Thread {
+            for (versionUrl in listOf(PRIMARY_VERSION_URL, FALLBACK_VERSION_URL)) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(versionUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                        setRequestProperty("Accept", "application/json")
+                        setRequestProperty("User-Agent", "MyStakeIndia-Android/${BuildConfig.VERSION_NAME}")
+                    }
+                    if (conn.responseCode in 200..299) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val json = JSONObject(body)
+                        val serverVersionCode = json.optInt("versionCode", 0)
+                        val serverVersionName = json.optString("versionName", "1.0.$serverVersionCode")
+                        val downloadUrl = json.optString("downloadUrl", "").ifBlank { FALLBACK_APK_URL }
+
+                        if (serverVersionCode > BuildConfig.VERSION_CODE) {
+                            mainHandler.post {
+                                if (!isFinishing && !isDestroyed && !updatePromptShown) {
+                                    updatePromptShown = true
+                                    showOtaUpdateDialog(serverVersionName, downloadUrl)
+                                }
+                            }
+                        }
+                        return@Thread
+                    }
+                } catch (_: Exception) {
+                    // Try fallback endpoint
+                } finally {
+                    try {
+                        conn?.disconnect()
+                    } catch (_: Exception) {}
+                }
+            }
+        }.start()
+    }
+
+    private fun showOtaUpdateDialog(versionName: String, downloadUrl: String) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("New Update Available (v$versionName)")
+            .setMessage("A newer version of MyStakeIndia is ready with improvements and fixes. Install directly inside the app.")
+            .setCancelable(true)
+            .setPositiveButton("Update Now") { _, _ ->
+                startOtaUpdateFlow(downloadUrl)
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun startOtaUpdateFlow(downloadUrl: String) {
+        if (otaDownloading) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingOtaApkUrl = downloadUrl
+            Toast.makeText(
+                this,
+                "Allow 'Install unknown apps' for MyStakeIndia, then return to finish the update.",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(permIntent)
+            } catch (_: Exception) {
+                pendingOtaApkUrl = null
+            }
+            return
+        }
+        downloadAndInstallApk(downloadUrl)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun downloadAndInstallApk(primaryUrl: String) {
+        if (otaDownloading) return
+        otaDownloading = true
+
+        val progressDialog = ProgressDialog(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).apply {
+            setTitle("Updating MyStakeIndia")
+            setMessage("Downloading latest version...")
+            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            isIndeterminate = true
+            max = 100
+            setCancelable(false)
+            show()
+        }
+
+        Thread {
+            val updatesDir = File(cacheDir, "updates").apply { if (!exists()) mkdirs() }
+            val targetApk = File(updatesDir, "MyStakeIndia.apk")
+            if (targetApk.exists()) {
+                try { targetApk.delete() } catch (_: Exception) {}
+            }
+
+            val candidates = listOf(primaryUrl, FALLBACK_APK_URL).distinct()
+            var downloaded = false
+            for (apkUrl in candidates) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = true
+                        connectTimeout = 10000
+                        readTimeout = 30000
+                        setRequestProperty("User-Agent", "MyStakeIndia-Android/${BuildConfig.VERSION_NAME}")
+                    }
+                    if (conn.responseCode in 200..299) {
+                        val totalBytes = conn.contentLengthLong
+                        if (totalBytes > 0) {
+                            mainHandler.post {
+                                if (progressDialog.isShowing) {
+                                    progressDialog.isIndeterminate = false
+                                }
+                            }
+                        }
+                        conn.inputStream.use { input ->
+                            FileOutputStream(targetApk).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                var read: Int
+                                var bytesCopied = 0L
+                                while (input.read(buffer).also { read = it } != -1) {
+                                    output.write(buffer, 0, read)
+                                    bytesCopied += read
+                                    if (totalBytes > 0) {
+                                        val pct = ((bytesCopied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                        mainHandler.post {
+                                            if (progressDialog.isShowing) {
+                                                progressDialog.progress = pct
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (targetApk.exists() && targetApk.length() > 100_000L) {
+                            downloaded = true
+                            break
+                        }
+                    }
+                } catch (_: Exception) {
+                    // try fallback URL
+                } finally {
+                    try {
+                        conn?.disconnect()
+                    } catch (_: Exception) {}
+                }
+            }
+
+            mainHandler.post {
+                otaDownloading = false
+                try {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                } catch (_: Exception) {}
+
+                if (!downloaded || !targetApk.exists()) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Update download failed. Please try again shortly.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@post
+                }
+
+                try {
+                    val contentUri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "${packageName}.fileprovider",
+                        targetApk
+                    )
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(installIntent)
+                } catch (_: Exception) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Unable to open package installer automatically.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pendingUrl = pendingOtaApkUrl
+        if (pendingUrl != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+            pendingOtaApkUrl = null
+            downloadAndInstallApk(pendingUrl)
         }
     }
 

@@ -23,6 +23,7 @@ import {
   ProviderHealthState,
   SourceEngineConfig,
   SourceStrategy,
+  saveStoredPublicProviders,
 } from '../../../lib/sources/providers';
 import { api } from '../../services/api';
 import { isHlsStreamUrl } from '../../utils/mediaUrl';
@@ -212,12 +213,26 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
     );
   };
 
+  const handleUpdateProviderBaseUrl = (providerId: string, nextUrl: string) => {
+    setProviders((prev) =>
+      prev.map((p) => (p.id === providerId ? { ...p, baseUrl: nextUrl } : p))
+    );
+  };
+
+  const handleUpdateProviderLabel = (providerId: string, nextLabel: string) => {
+    setProviders((prev) =>
+      prev.map((p) => (p.id === providerId ? { ...p, label: nextLabel } : p))
+    );
+  };
+
   const handleSaveSourceConfig = async () => {
     const cleanTmdb = /^\d+$/.test(testTmdbId.trim())
       ? testTmdbId.trim()
       : DEFAULT_TEST_TMDB_ID;
     const normalizedProviders = providers.map((p, idx) => ({
       ...p,
+      baseUrl: (p.baseUrl || '').trim().replace(/\/+$/, ''),
+      label: (p.label || p.id).trim(),
       priority: idx + 1,
     }));
     const nextConfig: SourceEngineConfig = {
@@ -227,16 +242,23 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
     };
 
     saveLocalOverride(nextConfig);
+    saveStoredPublicProviders(normalizedProviders);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('flopshow_source_config_updated'));
+    }
     try {
       setSavingConfig(true);
       const res = await api.sources.updateConfig(nextConfig);
       setUpstreamConfigured(res.upstreamConfigured);
       if (res.config?.providers) {
-        setProviders(
-          [...res.config.providers]
-            .sort((a, b) => a.priority - b.priority)
-            .map((p, idx) => ({ ...p, priority: idx + 1 }))
-        );
+        const synced = [...res.config.providers]
+          .sort((a, b) => a.priority - b.priority)
+          .map((p, idx) => ({ ...p, priority: idx + 1 }));
+        setProviders(synced);
+        saveStoredPublicProviders(synced);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('flopshow_source_config_updated'));
+        }
       }
       onToast('Source Engine v2 config saved & applied live!', 'success');
     } catch (err: unknown) {
@@ -707,11 +729,25 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
                     }}
                   />
 
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#FFFFFF' }}>
-                        {provider.label}
-                      </span>
+                  <div style={{ flex: 1, minWidth: '220px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                      <input
+                        type="text"
+                        value={provider.label}
+                        onChange={(e) => handleUpdateProviderLabel(provider.id, e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`${provider.id} display label`}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                          border: '1px solid rgba(255, 255, 255, 0.14)',
+                          color: '#FFFFFF',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          minWidth: '175px',
+                        }}
+                      />
                       <span
                         style={{
                           fontSize: '10.5px',
@@ -749,13 +785,31 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
                             fontWeight: 700,
                           }}
                         >
-                          SANDBOX IFRAME
+                          EMBED SERVER
                         </span>
                       )}
                     </div>
-                    <div style={{ fontSize: '11.5px', color: '#9CA3AF', fontFamily: 'monospace' }}>
-                      {provider.baseUrl}
-                    </div>
+                    <input
+                      type="url"
+                      value={provider.baseUrl}
+                      onChange={(e) => handleUpdateProviderBaseUrl(provider.id, e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      placeholder="https://..."
+                      aria-label={`${provider.label} base URL`}
+                      className="selectable-text"
+                      style={{
+                        width: '100%',
+                        maxWidth: '340px',
+                        padding: '5px 9px',
+                        borderRadius: '6px',
+                        backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                        border: '1px solid rgba(255, 255, 255, 0.12)',
+                        color: '#93C5FD',
+                        fontSize: '11.5px',
+                        fontFamily: 'monospace',
+                        boxSizing: 'border-box',
+                      }}
+                    />
                   </div>
                 </div>
 

@@ -508,13 +508,13 @@ function normalizeUpstreamSources(
 
 function buildDirectProviderEmbedUrl(
   providerId: string,
-  _host: string,
+  host: string,
   tmdbId: string,
   type: 'movie' | 'tv',
   season: number,
   episode: number
 ): string | null {
-  return buildProviderEmbedUrl(providerId, tmdbId, type, season, episode);
+  return buildProviderEmbedUrl(providerId, tmdbId, type, season, episode, { baseUrl: host });
 }
 
 async function probeDirectProvidersWithBudget(
@@ -612,12 +612,11 @@ function appendGuaranteedFallbacks(
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'vidprime') return 2;
-    if (s.provider === 'vidnest') return 3;
-    if (s.provider === 'vixsrc') return 4;
-    if (s.provider === 'vidfast') return 5;
-    if (s.provider === 'vidlink') return 6;
-    return 7;
+    if (s.provider === 'autoembed') return 2;
+    if (s.provider === 'embedsu') return 3;
+    if (s.provider === 'vidlink') return 4;
+    if (s.provider === 'vidsrc') return 5;
+    return 6;
   };
 
   const merged = [

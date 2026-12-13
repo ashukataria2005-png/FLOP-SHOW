@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, X } from 'lucide-react';
+import { Download, ShieldCheck, X } from 'lucide-react';
 import { API_BASE_URL } from '../../services/api';
 
 interface HeaderApkDownloadButtonProps {
@@ -124,9 +124,39 @@ export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = (
               </button>
             </div>
 
-            <p style={{ fontSize: '13.5px', color: '#9CA3AF', lineHeight: 1.5, marginBottom: apkStatusMessage ? '10px' : '18px' }}>
-              Install the official Android app package for faster streaming and direct access.
+            <p style={{ fontSize: '13.5px', color: '#9CA3AF', lineHeight: 1.5, marginBottom: '12px' }}>
+              Install the official signed Android app package for faster streaming, in-app auto-updates, and zero browser popups.
             </p>
+
+            {/* 2-Step Install Trust Guide */}
+            <div
+              style={{
+                padding: '12px',
+                borderRadius: '12px',
+                backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                border: '1px solid rgba(16, 185, 129, 0.28)',
+                marginBottom: apkStatusMessage ? '12px' : '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#34D399', marginBottom: '6px' }}>
+                <ShieldCheck size={15} />
+                <span>Quick 2-Step Safe Install Guide</span>
+              </div>
+              <p style={{ fontSize: '11.5px', color: '#D1D5DB', lineHeight: 1.45, margin: '0 0 6px' }}>
+                Because this official app is distributed directly outside the Play Store, Android may display a standard Play Protect scan prompt:
+              </p>
+              <ol style={{ margin: 0, paddingLeft: '18px', fontSize: '11.5px', color: '#E5E7EB', lineHeight: 1.5 }}>
+                <li>
+                  Tap <strong style={{ color: '#FFFFFF' }}>Settings / Allow</strong> once if asked for{' '}
+                  <strong style={{ color: '#FFFFFF' }}>Install unknown apps</strong>.
+                </li>
+                <li>
+                  If Play Protect asks, tap{' '}
+                  <strong style={{ color: '#F5C518' }}>More details &rarr; Install anyway</strong> to finish installing safely.
+                </li>
+              </ol>
+            </div>
+
             {apkStatusMessage && (
               <p style={{ fontSize: '12.5px', color: '#FBBF24', marginBottom: '14px', fontWeight: 600 }}>
                 {apkStatusMessage}

@@ -3,6 +3,13 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def resolvedVersionCode = project.hasProperty('appVersionCode')
+        ? project.property('appVersionCode').toString().toInteger()
+        : 1
+def resolvedVersionName = project.hasProperty('appVersionName')
+        ? project.property('appVersionName').toString()
+        : "1.0.0"
+
 android {
     namespace 'com.mystakeindia.flopshow'
     compileSdk 34
@@ -11,14 +18,35 @@ android {
         applicationId "com.mystakeindia.flopshow"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0.0"
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            def keystoreFile = file("../keystore/mystakeindia-release.jks")
+            if (keystoreFile.exists()) {
+                storeFile keystoreFile
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "mystakeindia2026"
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "mystakeindia"
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: "mystakeindia2026"
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            def keystoreFile = file("../keystore/mystakeindia-release.jks")
+            signingConfig keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
         debug {
             minifyEnabled false
@@ -35,5 +63,6 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
 }

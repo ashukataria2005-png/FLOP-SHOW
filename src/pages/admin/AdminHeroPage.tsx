@@ -59,11 +59,11 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
             setCarouselIds(dbPins);
             try {
               localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(dbPins));
-            } catch (_) {}
+            } catch (_) { }
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const persistHeroPinsToBackend = async (ids: string[]) => {
@@ -80,7 +80,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         },
       });
       window.dispatchEvent(new Event('flopshow_home_curation_updated'));
-    } catch (_) {}
+    } catch (_) { }
   };
 
   const handleToggleHeroAutoRotate24h = async () => {
@@ -135,7 +135,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: nextIds }));
         window.dispatchEvent(new Event('flopshow_home_curation_updated'));
         window.dispatchEvent(new Event('storage'));
-      } catch (_) {}
+      } catch (_) { }
       showToast(
         mode === 'imdb_top_100'
           ? 'Shuffled 6 Hero Banners from IMDb Top 100!'
@@ -166,7 +166,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(next));
         window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: next }));
         window.dispatchEvent(new Event('storage'));
-      } catch (_) {}
+      } catch (_) { }
       void persistHeroPinsToBackend(next);
       return next;
     });
@@ -178,7 +178,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
       localStorage.removeItem('flopshow_hero_carousel_ids');
       window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: [] }));
       window.dispatchEvent(new Event('storage'));
-    } catch (_) {}
+    } catch (_) { }
     void persistHeroPinsToBackend([]);
     showToast('Cleared all titles from Hero Carousel (Discover falls back to default featured items)', 'info');
   };
@@ -195,7 +195,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(copy));
         window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: copy }));
         window.dispatchEvent(new Event('storage'));
-      } catch (_) {}
+      } catch (_) { }
       void persistHeroPinsToBackend(copy);
       return copy;
     });

@@ -62,12 +62,52 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Setup Permanent Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p android-app/keystore
+          KEYSTORE_FILE="android-app/keystore/mystakeindia-release.jks"
+          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-mystakeindia2026}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-mystakeindia}"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:-mystakeindia2026}"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Restoring persistent release keystore from ANDROID_KEYSTORE_BASE64 secret..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          elif [ ! -f "$KEYSTORE_FILE" ]; then
+            echo "Generating permanent V2/V3 release keystore at $KEYSTORE_FILE..."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype JKS \
+              -storepass "$STORE_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keypass "$KEY_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=MyStakeIndia, OU=Streaming, O=MyStakeIndia, C=IN"
+          else
+            echo "Using existing repository release keystore: $KEYSTORE_FILE"
+          fi
+
       - name: Build Live WebView APK
         working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon --stacktrace
+          gradle assembleRelease -PappVersionCode=${{ github.run_number }} -PappVersionName="1.0.${{ github.run_number }}" --no-daemon --stacktrace
 
-      - name: Verify, Sign if Unsigned & Prepare APK Assets
+      - name: Verify Signed Release APK & Generate Version Metadata
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p dist-apk public/downloads backend/public/downloads
           APK_PATH=$(find android-app/app/build/outputs/apk/release -name "*.apk" | head -n 1 || true)
@@ -80,17 +120,27 @@ jobs:
           fi
           echo "Located APK: $APK_PATH ($(stat -c%s "$APK_PATH") bytes)"
 
-          # If unsigned release APK was produced, sign with Android debug keystore so devices install cleanly
+          KEYSTORE_FILE="android-app/keystore/mystakeindia-release.jks"
+          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-mystakeindia2026}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-mystakeindia}"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:-mystakeindia2026}"
+
           if echo "$APK_PATH" | grep -qi "unsigned"; then
-            KEYSTORE_PATH="$HOME/.android/debug.keystore"
-            mkdir -p "$HOME/.android"
-            if [ ! -f "$KEYSTORE_PATH" ]; then
-              keytool -genkey -v -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            fi
-            apksigner sign --ks "$KEYSTORE_PATH" --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --out dist-apk/MyStakeIndia.apk "$APK_PATH"
+            apksigner sign \
+              --ks "$KEYSTORE_FILE" \
+              --ks-pass "pass:$STORE_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --v4-signing-enabled false \
+              --out dist-apk/MyStakeIndia.apk "$APK_PATH"
           else
             cp "$APK_PATH" dist-apk/MyStakeIndia.apk
           fi
+
+          apksigner verify --verbose dist-apk/MyStakeIndia.apk
 
           APK_SIZE=$(stat -c%s dist-apk/MyStakeIndia.apk)
           echo "Final MyStakeIndia.apk size: $APK_SIZE bytes"
@@ -99,8 +149,22 @@ jobs:
             exit 1
           fi
 
+          VERSION_CODE=${{ github.run_number }}
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          UPDATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          cat > public/downloads/apk-version.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "https://mystakeindia.com/api/app/download-apk",
+            "updatedAt": "${UPDATED_AT}"
+          }
+          EOF
+
           cp dist-apk/MyStakeIndia.apk public/downloads/MyStakeIndia.apk
           cp dist-apk/MyStakeIndia.apk backend/public/downloads/MyStakeIndia.apk
+          cp public/downloads/apk-version.json backend/public/downloads/apk-version.json
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
@@ -108,13 +172,18 @@ jobs:
           name: mystakeindia-latest-apk
           path: dist-apk/MyStakeIndia.apk
 
-      - name: Commit Built APK for Direct Server Download
+      - name: Commit Keystore, Built APK & Version Metadata
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f public/downloads/MyStakeIndia.apk backend/public/downloads/MyStakeIndia.apk
+          git add -f \
+            android-app/keystore/mystakeindia-release.jks \
+            public/downloads/MyStakeIndia.apk \
+            backend/public/downloads/MyStakeIndia.apk \
+            public/downloads/apk-version.json \
+            backend/public/downloads/apk-version.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(apk): update prebuilt MyStakeIndia.apk [skip ci]"
+            git commit -m "chore(apk): release v1.0.${{ github.run_number }} MyStakeIndia.apk [skip ci]"
             git pull --rebase origin main || true
             git push origin HEAD:main
           fi
@@ -123,7 +192,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: FlopShow Official Android App (Live Sync)
-          body: Automatically built Android WebView APK synced with mystakeindia.com updates.
-          files: dist-apk/MyStakeIndia.apk
+          name: MyStakeIndia Official Android App (Live Sync)
+          body: Automatically built release-signed Android WebView APK (v1.0.${{ github.run_number }}) synced with mystakeindia.com.
+          files: |
+            dist-apk/MyStakeIndia.apk
+            public/downloads/apk-version.json
           make_latest: true

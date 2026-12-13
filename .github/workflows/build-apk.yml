@@ -14,16 +14,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for cand in \
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_DIR/cmdline-tools/bin/sdkmanager" \
+            "$SDK_DIR/tools/bin/sdkmanager"; do
+            if [ -x "$cand" ]; then
+              SDKMANAGER="$cand"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android commandline-tools into $SDK_DIR..."
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
+            rm -rf "$SDK_DIR/cmdline-tools/latest"
+            mv /tmp/cmdline-tools-extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-tools-extract
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "sdk.dir=$SDK_DIR" > android-app/local.properties
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/build-tools/34.0.0" >> "$GITHUB_PATH"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -32,15 +64,43 @@ jobs:
 
       - name: Build Live WebView APK
         working-directory: android-app
-        run: gradle assembleRelease --no-daemon --stacktrace
-
-      - name: Prepare APK Asset
         run: |
-          mkdir -p dist-apk public/downloads
-          APK_PATH=$(find android-app/app/build/outputs/apk -name "*.apk" | head -n 1)
-          echo "Built APK: $APK_PATH"
-          cp "$APK_PATH" dist-apk/MyStakeIndia.apk
-          cp "$APK_PATH" public/downloads/MyStakeIndia.apk
+          gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify, Sign if Unsigned & Prepare APK Assets
+        run: |
+          mkdir -p dist-apk public/downloads backend/public/downloads
+          APK_PATH=$(find android-app/app/build/outputs/apk/release -name "*.apk" | head -n 1 || true)
+          if [ -z "$APK_PATH" ]; then
+            APK_PATH=$(find android-app/app/build/outputs/apk -name "*.apk" | head -n 1 || true)
+          fi
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: No APK file generated!"
+            exit 1
+          fi
+          echo "Located APK: $APK_PATH ($(stat -c%s "$APK_PATH") bytes)"
+
+          # If unsigned release APK was produced, sign with Android debug keystore so devices install cleanly
+          if echo "$APK_PATH" | grep -qi "unsigned"; then
+            KEYSTORE_PATH="$HOME/.android/debug.keystore"
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$KEYSTORE_PATH" ]; then
+              keytool -genkey -v -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            apksigner sign --ks "$KEYSTORE_PATH" --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --out dist-apk/MyStakeIndia.apk "$APK_PATH"
+          else
+            cp "$APK_PATH" dist-apk/MyStakeIndia.apk
+          fi
+
+          APK_SIZE=$(stat -c%s dist-apk/MyStakeIndia.apk)
+          echo "Final MyStakeIndia.apk size: $APK_SIZE bytes"
+          if [ "$APK_SIZE" -le 100000 ]; then
+            echo "ERROR: Built APK is unexpectedly small ($APK_SIZE bytes)!"
+            exit 1
+          fi
+
+          cp dist-apk/MyStakeIndia.apk public/downloads/MyStakeIndia.apk
+          cp dist-apk/MyStakeIndia.apk backend/public/downloads/MyStakeIndia.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
@@ -52,9 +112,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/downloads/MyStakeIndia.apk
+          git add -f public/downloads/MyStakeIndia.apk backend/public/downloads/MyStakeIndia.apk
           if ! git diff --cached --quiet; then
-            git commit -m "chore(apk): publish latest auto-built MyStakeIndia.apk [skip ci]"
+            git commit -m "chore(apk): update prebuilt MyStakeIndia.apk [skip ci]"
             git pull --rebase origin main || true
             git push origin HEAD:main
           fi

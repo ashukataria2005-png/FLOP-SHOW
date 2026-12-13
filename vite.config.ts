@@ -50,6 +50,20 @@ function renderSpaFallbackPlugin(): Plugin {
         }
         fs.writeFileSync(path.join(routeDir, 'index.html'), content);
       }
+
+      // Preserve prebuilt Android APK into dist/downloads/MyStakeIndia.apk
+      const apkSrcCandidates = [
+        path.resolve(__dirname, 'public', 'downloads', 'MyStakeIndia.apk'),
+        path.resolve(__dirname, 'backend', 'public', 'downloads', 'MyStakeIndia.apk'),
+      ];
+      for (const apkSrc of apkSrcCandidates) {
+        if (fs.existsSync(apkSrc) && fs.statSync(apkSrc).size > 100_000) {
+          const outDownloads = path.join(distDir, 'downloads');
+          fs.mkdirSync(outDownloads, { recursive: true });
+          fs.copyFileSync(apkSrc, path.join(outDownloads, 'MyStakeIndia.apk'));
+          break;
+        }
+      }
     }
   };
 }

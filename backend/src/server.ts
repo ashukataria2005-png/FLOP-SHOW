@@ -3,6 +3,8 @@ import cors from 'cors';
 import compression from 'compression';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
+import { execSync } from 'child_process';
 import { authRouter, handleAdminLogin } from './routes/authRoutes.js';
 import { contentRouter } from './routes/contentRoutes.js';
 import { purchaseRouter } from './routes/purchaseRoutes.js';
@@ -21,6 +23,35 @@ import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
 import { adminService } from './services/adminService.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+let cachedGitHubRepoSlug: string | null = null;
+function resolveGitHubRepoSlug(): string {
+  if (cachedGitHubRepoSlug) return cachedGitHubRepoSlug;
+  const fromEnv = (process.env.GITHUB_REPO || '').trim().replace(/^\/+|\/+$/g, '');
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fromEnv)) {
+    cachedGitHubRepoSlug = fromEnv;
+    return cachedGitHubRepoSlug;
+  }
+  try {
+    const remoteUrl = execSync('git remote get-url origin', {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    }).trim();
+    const match = remoteUrl.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/i);
+    if (match?.[1]) {
+      cachedGitHubRepoSlug = match[1];
+      return cachedGitHubRepoSlug;
+    }
+  } catch {
+    // Ignore git command errors in environments without .git metadata
+  }
+  cachedGitHubRepoSlug = 'ashukataria2005-png/FLOP-SHOW';
+  return cachedGitHubRepoSlug;
+}
 
 export function createServer(): Express {
   if (!isSourceEngineConfigured()) {
@@ -293,18 +324,24 @@ export function createServer(): Express {
   app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
 
-  // Direct APK File Download endpoint: streams binary directly as attachment ("MyStakeIndia.apk")
-  // Never redirects end-user browser tabs to a GitHub HTML web page.
+  // Direct APK File Download endpoint (GET & HEAD): streams binary directly as attachment ("MyStakeIndia.apk")
+  // Resolves across Render / local runtime dirs first, with authenticated dynamic GitHub Release fallback.
   let cachedApkBuffer: { data: Buffer; fetchedAt: number } | null = null;
-  app.get('/api/app/download-apk', async (req: Request, res: Response) => {
-    const FALLBACK_RELEASE_APK =
-      'https://github.com/ashukataria2005-png/FLOP-SHOW/releases/download/apk-latest/MyStakeIndia.apk';
+  const apkDownloadHandler = async (req: Request, res: Response) => {
+    const repoSlug = resolveGitHubRepoSlug();
+    const fallbackReleaseApk = `https://github.com/${repoSlug}/releases/download/apk-latest/MyStakeIndia.apk`;
+    const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+    const buildGhHeaders = (accept = 'application/vnd.github+json'): Record<string, string> => ({
+      Accept: accept,
+      'User-Agent': 'FlopShow-App',
+      ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+    });
 
     const sendApkBuffer = (buf: Buffer) => {
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
       res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
       res.setHeader('Content-Length', String(buf.length));
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'no-store');
       if (req.method === 'HEAD') {
         res.status(200).end();
         return;
@@ -312,30 +349,35 @@ export function createServer(): Express {
       res.send(buf);
     };
 
+    const failureReasons: string[] = [];
+
     try {
       const localCandidates = [
-        path.resolve(process.cwd(), 'public', 'downloads', 'MyStakeIndia.apk'),
-        path.resolve(process.cwd(), 'backend', 'public', 'downloads', 'MyStakeIndia.apk'),
-        path.resolve(process.cwd(), '..', 'public', 'downloads', 'MyStakeIndia.apk'),
-        path.resolve(process.cwd(), 'dist', 'downloads', 'MyStakeIndia.apk'),
-        path.resolve(process.cwd(), '..', 'dist', 'downloads', 'MyStakeIndia.apk'),
-        path.resolve(process.cwd(), 'assets', 'mystakeindia-latest.apk'),
-        path.resolve(process.cwd(), 'public', 'mystakeindia-latest.apk'),
-        path.resolve(process.cwd(), '..', 'public', 'mystakeindia-latest.apk'),
+        path.resolve(process.cwd(), 'public/downloads/MyStakeIndia.apk'),
+        path.resolve(process.cwd(), '../public/downloads/MyStakeIndia.apk'),
+        path.resolve(process.cwd(), 'backend/public/downloads/MyStakeIndia.apk'),
+        path.resolve(__dirname, '../public/downloads/MyStakeIndia.apk'),
+        path.resolve(__dirname, '../../public/downloads/MyStakeIndia.apk'),
+        path.resolve(process.cwd(), 'dist/downloads/MyStakeIndia.apk'),
+        path.resolve(process.cwd(), '../dist/downloads/MyStakeIndia.apk'),
       ];
+
       for (const candidate of localCandidates) {
-        if (fs.existsSync(candidate) && fs.statSync(candidate).size > 10_000) {
-          const statSize = fs.statSync(candidate).size;
-          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-          res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
-          res.setHeader('Content-Length', String(statSize));
-          res.setHeader('Cache-Control', 'public, max-age=300');
-          if (req.method === 'HEAD') {
-            res.status(200).end();
+        if (fs.existsSync(candidate)) {
+          const stat = fs.statSync(candidate);
+          if (stat.size > 100_000) {
+            res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+            res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
+            res.setHeader('Content-Length', String(stat.size));
+            res.setHeader('Cache-Control', 'no-store');
+            if (req.method === 'HEAD') {
+              res.status(200).end();
+              return;
+            }
+            res.sendFile(candidate);
             return;
           }
-          res.sendFile(candidate);
-          return;
+          failureReasons.push(`Local APK too small (${stat.size} bytes): ${candidate}`);
         }
       }
 
@@ -349,66 +391,96 @@ export function createServer(): Express {
       let upstreamApkUrl =
         customUrl && /^https?:\/\//i.test(customUrl) && !customUrl.includes('/api/app/download-apk')
           ? customUrl
-          : FALLBACK_RELEASE_APK;
+          : fallbackReleaseApk;
+      let upstreamApiAssetUrl: string | null = null;
 
-      if (upstreamApkUrl === FALLBACK_RELEASE_APK) {
+      if (upstreamApkUrl === fallbackReleaseApk) {
         for (const relEndpoint of [
-          'https://api.github.com/repos/ashukataria2005-png/FLOP-SHOW/releases/tags/apk-latest',
-          'https://api.github.com/repos/ashukataria2005-png/FLOP-SHOW/releases/latest',
+          `https://api.github.com/repos/${repoSlug}/releases/tags/apk-latest`,
+          `https://api.github.com/repos/${repoSlug}/releases/latest`,
         ]) {
           try {
             const ghRes = await fetch(relEndpoint, {
-              headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'FlopShow-App' },
+              headers: buildGhHeaders('application/vnd.github+json'),
               signal: AbortSignal.timeout(4000),
             });
             if (ghRes.ok) {
-              const release = (await ghRes.json()) as { assets?: Array<{ name?: string; browser_download_url?: string }> };
+              const release = (await ghRes.json()) as {
+                assets?: Array<{ name?: string; url?: string; browser_download_url?: string }>;
+              };
               const apkAsset = (release.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
               if (apkAsset?.browser_download_url) {
                 upstreamApkUrl = apkAsset.browser_download_url;
+                upstreamApiAssetUrl = apkAsset.url || null;
                 break;
               }
+              failureReasons.push(`No .apk asset in GitHub release ${relEndpoint}`);
+            } else {
+              failureReasons.push(`GitHub API ${relEndpoint} -> HTTP ${ghRes.status}`);
             }
-          } catch {
-            // Try next release endpoint
+          } catch (ghErr: any) {
+            failureReasons.push(`GitHub API ${relEndpoint} error: ${ghErr?.message || ghErr}`);
           }
         }
       }
 
+      const fetchUrl = ghToken && upstreamApiAssetUrl ? upstreamApiAssetUrl : upstreamApkUrl;
+      const fetchAccept = ghToken && upstreamApiAssetUrl ? 'application/octet-stream' : '*/*';
+
       if (req.method === 'HEAD') {
-        const headCheck = await fetch(upstreamApkUrl, {
+        const headCheck = await fetch(fetchUrl, {
           method: 'HEAD',
-          headers: { 'User-Agent': 'FlopShow-App' },
+          headers: buildGhHeaders(fetchAccept),
           redirect: 'follow',
           signal: AbortSignal.timeout(5000),
         });
         if (headCheck.ok) {
-          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-          res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
           const cl = headCheck.headers.get('content-length');
-          if (cl) res.setHeader('Content-Length', cl);
-          res.status(200).end();
-          return;
+          const clNum = cl ? parseInt(cl, 10) : 0;
+          if (!cl || clNum > 100_000) {
+            res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+            res.setHeader('Content-Disposition', 'attachment; filename="MyStakeIndia.apk"');
+            if (cl) res.setHeader('Content-Length', cl);
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(200).end();
+            return;
+          }
+          failureReasons.push(`Upstream HEAD Content-Length too small: ${cl}`);
+        } else {
+          failureReasons.push(`Upstream HEAD ${fetchUrl} -> HTTP ${headCheck.status}`);
         }
       } else {
-        const upstreamRes = await fetch(upstreamApkUrl, {
-          headers: { 'User-Agent': 'FlopShow-App' },
+        const upstreamRes = await fetch(fetchUrl, {
+          headers: buildGhHeaders(fetchAccept),
           redirect: 'follow',
           signal: AbortSignal.timeout(30_000),
         });
         if (upstreamRes.ok) {
           const ab = await upstreamRes.arrayBuffer();
           const buf = Buffer.from(ab);
-          if (buf.length > 10_000) {
+          if (buf.length > 100_000) {
             cachedApkBuffer = { data: buf, fetchedAt: Date.now() };
             sendApkBuffer(buf);
             return;
           }
+          failureReasons.push(`Upstream GET body too small (${buf.length} bytes): ${fetchUrl}`);
+        } else {
+          failureReasons.push(`Upstream GET ${fetchUrl} -> HTTP ${upstreamRes.status}`);
         }
       }
-    } catch {
-      // Return crisp 503 if APK binary cannot be retrieved
+    } catch (err: any) {
+      failureReasons.push(`Unexpected exception: ${err?.message || err}`);
     }
+
+    const diagSummary = failureReasons.join(' | ') || `No APK binary available for repo ${repoSlug}`;
+    console.error(`[APK Download] HTTP 503 for ${req.method} /api/app/download-apk: ${diagSummary}`);
+    writeInternalErrorLog({
+      source: 'server',
+      context: 'ApkDownloadUnavailable',
+      route: '/api/app/download-apk',
+      httpStatus: 503,
+      message: diagSummary,
+    });
 
     res.status(503).json({
       error: {
@@ -416,7 +488,9 @@ export function createServer(): Express {
         message: 'APK build is currently syncing, please retry in 1 minute',
       },
     });
-  });
+  };
+  app.get('/api/app/download-apk', apkDownloadHandler);
+  app.head('/api/app/download-apk', apkDownloadHandler);
 
   // Silent internal client/player error logger (writes exclusively to server error_log)
   app.post('/api/logs/client-error', (req: Request, res: Response) => {

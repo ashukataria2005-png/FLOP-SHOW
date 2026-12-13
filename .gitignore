@@ -30,6 +30,7 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+local.properties
 
 # Python & Telethon/Pyrogram sessions
 *.session

@@ -92,41 +92,11 @@ export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'autoembed',
-    label: 'Server 1 (Hindi / Multi)',
-    baseUrl: 'https://player.autoembed.cc',
-    fallbackHosts: ['https://player.autoembed.cc', 'https://autoembed.cc'],
-    priority: 1,
-    enabled: true,
-    supportsDirect: false,
-    supportsIframe: true,
-  },
-  {
-    id: 'embedsu',
-    label: 'Server 2 (Hindi Backup)',
-    baseUrl: 'https://embed.su',
-    fallbackHosts: ['https://embed.su'],
-    priority: 2,
-    enabled: true,
-    supportsDirect: false,
-    supportsIframe: true,
-  },
-  {
     id: 'vidlink',
-    label: 'Server 3 (VidLink Fast)',
+    label: 'vidlink',
     baseUrl: 'https://vidlink.pro',
     fallbackHosts: ['https://vidlink.pro'],
-    priority: 3,
-    enabled: true,
-    supportsDirect: false,
-    supportsIframe: true,
-  },
-  {
-    id: 'vidsrc',
-    label: 'Server 4 (VidSrc)',
-    baseUrl: 'https://vidsrc.cc',
-    fallbackHosts: ['https://vidsrc.cc'],
-    priority: 4,
+    priority: 1,
     enabled: true,
     supportsDirect: false,
     supportsIframe: true,
@@ -431,12 +401,20 @@ export function mergeWithDefaultProviders(
     return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
   }
 
-  // Upgrade legacy single-provider saved configs (without autoembed/embedsu) to the 4-tier Hindi chain
-  const hasNewHindiTier = overrideProviders.some((p) => {
-    const id = typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '';
-    return id === 'autoembed' || id === 'embedsu';
-  });
-  if (!hasNewHindiTier) {
+  // Always normalize to VidLink as sole default embed provider (preserving admin baseUrl if explicitly customized for vidlink)
+  const vidlinkOverride = overrideProviders.find(
+    (p) => typeof p?.id === 'string' && p.id.trim().toLowerCase() === 'vidlink'
+  );
+  if (!vidlinkOverride || overrideProviders.some((p) => ['autoembed', 'embedsu', 'vidsrc'].includes(String(p?.id || '').toLowerCase()))) {
+    if (vidlinkOverride && typeof vidlinkOverride.baseUrl === 'string' && /^https?:\/\//i.test(vidlinkOverride.baseUrl.trim())) {
+      const def = DEFAULT_PROVIDERS[0];
+      return [{
+        ...def,
+        baseUrl: vidlinkOverride.baseUrl.trim().replace(/\/+$/, ''),
+        enabled: typeof vidlinkOverride.enabled === 'boolean' ? vidlinkOverride.enabled : true,
+        priority: 1,
+      }];
+    }
     return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
   }
 

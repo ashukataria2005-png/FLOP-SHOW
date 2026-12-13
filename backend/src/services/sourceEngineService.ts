@@ -612,11 +612,8 @@ function appendGuaranteedFallbacks(
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'autoembed') return 2;
-    if (s.provider === 'embedsu') return 3;
-    if (s.provider === 'vidlink') return 4;
-    if (s.provider === 'vidsrc') return 5;
-    return 6;
+    if (s.provider === 'vidlink') return 2;
+    return 3;
   };
 
   const merged = [

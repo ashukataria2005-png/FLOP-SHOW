@@ -11,10 +11,8 @@ import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { AdPreroll } from './AdPreroll';
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../../utils/adSessionTracker';
-import { ServerSwitcherBar } from './core/ServerSwitcherBar';
 import {
   usePopupBlocker,
-  enterLandscapeFullscreen,
   exitLandscapeFullscreen,
   togglePlayerOrientation,
   detectCurrentOrientation,
@@ -198,7 +196,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [activeServerId, setActiveServerId] = useState<string>(initialDefaultServerId);
   const failedServerIdsRef = useRef<Set<string>>(new Set());
   const embedLoadedRef = useRef<boolean>(false);
-  const [embedSlowBanner, setEmbedSlowBanner] = useState<boolean>(false);
+  const wasInFullscreenRef = useRef<boolean>(false);
 
   useEffect(() => {
     failedServerIdsRef.current.clear();
@@ -223,15 +221,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     );
     if (nextCandidate) {
       setErrorMessage(null);
-      setEmbedSlowBanner(false);
       embedLoadedRef.current = false;
       setIsInitialLoading(true);
       setActiveServerId(nextCandidate.id);
-      showToast('Server badal raha hai…', 'info');
       return true;
     }
     return false;
-  }, [activeServerId, serverOptions, activeUrl, showToast]);
+  }, [activeServerId, serverOptions, activeUrl]);
 
   const tryAdvanceNextServerRef = useRef(tryAdvanceNextServer);
   tryAdvanceNextServerRef.current = tryAdvanceNextServer;
@@ -287,28 +283,28 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Auto-Landscape Launch Physics on Mount:
-  // Component mount hote hi container fullscreen trigger ho.
-  // Mobile screen orientation turant landscape me auto-lock ho jaye:
-  // window.screen.orientation.lock('landscape').catch(() => {})
-  // Close hote hi ya '✕' dabane par portrait me restore ho jaye.
+  // Portrait-First Playback:
+  // Playback begins cleanly in Portrait mode; only tapping Fullscreen enters Landscape.
+  // Exiting fullscreen restores Portrait mode and stops playback.
   useEffect(() => {
-    let unmounted = false;
-    enterLandscapeFullscreen(containerRef.current).then((entered) => {
-      if (!unmounted && entered) {
-        setIsFullscreen(true);
-        setOrientationMode('landscape');
-      }
-    });
-
     return () => {
-      unmounted = true;
-      exitLandscapeFullscreen();
+      void exitLandscapeFullscreen();
     };
   }, []);
 
-  // Sync fullscreen state & auto-rotation unlock
+  // Sync fullscreen state; exiting fullscreen restores Portrait & stops playback
   useEffect(() => {
+    const stopPlaybackOnExit = () => {
+      wasInFullscreenRef.current = false;
+      setIsFullscreen(false);
+      setCssRotated(false);
+      void exitLandscapeFullscreen();
+      if (videoRef.current && !isYouTube && !isEmbed) {
+        recordProgress(videoRef.current.currentTime, videoRef.current.duration);
+      }
+      onClose();
+    };
+
     const handleFullscreenChange = () => {
       const isFs = Boolean(
         document.fullscreenElement ||
@@ -317,27 +313,29 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         (document as any).msFullscreenElement
       );
       setIsFullscreen(isFs);
-      if (!isFs && window.screen?.orientation && 'unlock' in window.screen.orientation) {
-        try {
-          window.screen.orientation.unlock();
-        } catch {
-          // Gracefully ignore
-        }
+      if (isFs) {
+        wasInFullscreenRef.current = true;
+      } else if (wasInFullscreenRef.current) {
+        stopPlaybackOnExit();
       }
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     document.addEventListener('mozfullscreenchange', handleFullscreenChange);
     document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+    window.addEventListener('flopshow:exit-fullscreen-stop', stopPlaybackOnExit);
 
     const video = videoRef.current;
-    const handleWebkitBeginFs = () => setIsFullscreen(true);
+    const handleWebkitBeginFs = () => {
+      wasInFullscreenRef.current = true;
+      setIsFullscreen(true);
+    };
     const handleWebkitEndFs = () => {
-      setIsFullscreen(false);
-      if (window.screen?.orientation && 'unlock' in window.screen.orientation) {
-        try {
-          window.screen.orientation.unlock();
-        } catch {}
+      if (wasInFullscreenRef.current) {
+        stopPlaybackOnExit();
+      } else {
+        setIsFullscreen(false);
+        void exitLandscapeFullscreen();
       }
     };
     if (video) {
@@ -350,6 +348,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
       document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
+      window.removeEventListener('flopshow:exit-fullscreen-stop', stopPlaybackOnExit);
       if (video) {
         video.removeEventListener('webkitbeginfullscreen', handleWebkitBeginFs);
         video.removeEventListener('webkitendfullscreen', handleWebkitEndFs);
@@ -562,21 +561,15 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const seekToInitialTimeRef = useRef(seekToInitialTime);
   seekToInitialTimeRef.current = seekToInitialTime;
 
-  // 12-second embed fetch/load watchdog: switch server if stalled or surface recovery action
+  // 12-second embed fetch/load watchdog (silent fallback only, no server status banners)
   useEffect(() => {
     if (!isEmbed || isYouTube || showPrerollAd || !activeUrl) {
-      setEmbedSlowBanner(false);
       return;
     }
     embedLoadedRef.current = false;
-    setEmbedSlowBanner(false);
     const timer = window.setTimeout(() => {
       if (!embedLoadedRef.current) {
-        if (!tryAdvanceNextServerRef.current()) {
-          setEmbedSlowBanner(true);
-        }
-      } else {
-        setEmbedSlowBanner(true);
+        tryAdvanceNextServerRef.current();
       }
     }, 12000);
     return () => window.clearTimeout(timer);
@@ -1194,50 +1187,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               transition: 'transform 0.2s ease',
             }}
           />
-          {embedSlowBanner && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: '22px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 45,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                padding: '9px 14px',
-                borderRadius: '9999px',
-                backgroundColor: 'rgba(12, 12, 18, 0.9)',
-                border: '1px solid rgba(245, 197, 24, 0.5)',
-                color: '#FFFFFF',
-                fontSize: '12px',
-                fontWeight: 700,
-                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.7)',
-              }}
-            >
-              <span style={{ color: '#F5C518' }}>Server slow — tap to switch server or retry</span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!tryAdvanceNextServerRef.current()) {
-                    handleRetry();
-                  }
-                }}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '9999px',
-                  backgroundColor: '#F5C518',
-                  color: '#0E0E12',
-                  border: 'none',
-                  fontSize: '11.5px',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                }}
-              >
-                Switch / Retry
-              </button>
-            </div>
-          )}
         </div>
       ) : (
         /* ------------------------------------------------------------------ */
@@ -1657,19 +1606,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           pointerEvents: 'none'
         }}
       >
-        <div style={{ pointerEvents: (showControls || isEmbed || isYouTube || Boolean(errorMessage)) ? 'auto' : 'none' }}>
-          <ServerSwitcherBar
-            servers={serverOptions}
-            activeServerId={activeServerId}
-            onSelectServer={(srv) => {
-              hasRenderedFrameRef.current = false;
-              setErrorMessage(null);
-              setIsInitialLoading(srv.kind !== 'iframe');
-              setActiveServerId(srv.id);
-            }}
-            compact={isMobile}
-          />
-        </div>
+        <div />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
         <button

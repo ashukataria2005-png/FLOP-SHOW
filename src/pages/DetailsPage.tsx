@@ -5,12 +5,12 @@ import { EpisodeCard } from '../components/cards/EpisodeCard';
 import { api } from '../services/api';
 import { AdPreroll } from '../components/player/AdPreroll';
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../utils/adSessionTracker';
-import { usePopupBlocker } from '../components/player/hooks/usePopupBlocker';
-import { ServerSwitcherBar } from '../components/player/core/ServerSwitcherBar';
 import {
-  isDirectMediaStreamUrl,
-  sourceItemToServerOption,
-} from '../utils/mediaUrl';
+  usePopupBlocker,
+  enterLandscapeFullscreen,
+  exitLandscapeFullscreen,
+} from '../components/player/hooks/usePopupBlocker';
+import { isDirectMediaStreamUrl } from '../utils/mediaUrl';
 import {
   DEFAULT_ACCENT_HEX,
   ProviderConfig,
@@ -293,7 +293,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const getProgressRef = useRef(getProgress);
   getProgressRef.current = getProgress;
-  const [slowServerBanner, setSlowServerBanner] = useState(false);
+  const wasInlineFullscreenRef = useRef<boolean>(false);
 
   const getCustomStreamUrlFor = useCallback(
     (ep?: Episode): string => {
@@ -362,24 +362,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     console.log(`[id-trace] final iframe src: ${finalResolvedIframeSrc}`);
   }, [hasStartedPlayback, currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
 
-  const selectInlineServer = useCallback((serverId: string) => {
-    const chain = activeProviderChainRef.current;
-    const idx = chain.findIndex((s) => s.id === serverId);
-    if (idx < 0) return;
-    const target = chain[idx];
-    setSlowServerBanner(false);
-    setAllProvidersFailed(false);
-    setProviderIndex(idx);
-    setInlineEmbedUrl(target.url);
-    iframeLoadedRef.current = false;
-    iframeErroredRef.current = false;
-    playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
-    ttffRecordedRef.current = false;
-    if (inlineIframeRef.current) {
-      inlineIframeRef.current.src = target.url;
-    }
-  }, []);
-
   const advanceToNextProvider = useCallback(() => {
     const chain = activeProviderChainRef.current;
     const failedProvider = chain[providerIndex]?.provider || 'unknown';
@@ -394,7 +376,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         provider: failedProvider,
         message: 'Provider failed or timed out; advancing to next source',
       });
-      setSlowServerBanner(false);
       setProviderIndex(nextIdx);
       setInlineEmbedUrl(nextProvider.url);
       iframeLoadedRef.current = false;
@@ -411,7 +392,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         provider: failedProvider,
         message: `All playback sources failed for title "${currentItem.title}"`,
       });
-      setSlowServerBanner(false);
       setAllProvidersFailed(true);
     }
   }, [providerIndex, resolvedTmdbId, currentItem.id, currentItem.title]);
@@ -557,27 +537,72 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     [resolvedTmdbId, currentItem.id, currentItem.title]
   );
 
-  // Explicit 12-second fetch/load timeout & slow-server fallback (prevents infinite "FETCHING DATA" loops)
+  // Explicit 12-second fetch/load fallback (silent only — no slow-server banner UI)
   useEffect(() => {
-    if (!isInlineRevealed || allProvidersFailed) {
-      setSlowServerBanner(false);
+    if (!hasStartedPlayback || !isInlineRevealed || allProvidersFailed) {
       return;
     }
     const chain = activeProviderChainRef.current;
-    if (chain.length === 0) return;
+    if (chain.length <= 1) return;
 
-    setSlowServerBanner(false);
     const timer = window.setTimeout(() => {
       if (!iframeLoadedRef.current || iframeErroredRef.current) {
-        // Iframe failed to load within 12s -> auto-advance to next server cleanly
         advanceToNextProvider();
-      } else {
-        // Iframe shell loaded, surface non-intrusive switch/retry option in case upstream stalls on FETCHING DATA
-        setSlowServerBanner(true);
       }
     }, 12000);
     return () => window.clearTimeout(timer);
-  }, [isInlineRevealed, providerIndex, allProvidersFailed, advanceToNextProvider]);
+  }, [hasStartedPlayback, isInlineRevealed, providerIndex, allProvidersFailed, advanceToNextProvider]);
+
+  const stopInlinePlaybackToBanner = useCallback(() => {
+    wasInlineFullscreenRef.current = false;
+    setShowInlineAd(false);
+    pendingAdEpisodeRef.current = undefined;
+    setHasStartedPlayback(false);
+    setIsInlineRevealed(false);
+    setIsInlinePlayerActive(false);
+    setInlineEmbedUrl('');
+    iframeLoadedRef.current = false;
+    iframeErroredRef.current = false;
+    if (inlineIframeRef.current) {
+      try {
+        inlineIframeRef.current.src = 'about:blank';
+      } catch {}
+    }
+    void exitLandscapeFullscreen();
+  }, [setIsInlinePlayerActive]);
+
+  // Portrait-First -> Fullscreen Landscape -> Back/Exit stops playback back to Portrait banner
+  useEffect(() => {
+    const handleExitFullscreenStop = () => {
+      stopInlinePlaybackToBanner();
+    };
+    const handleFullscreenChange = () => {
+      const isFs = Boolean(
+        document.fullscreenElement ||
+        (document as any).webkitFullscreenElement ||
+        (document as any).mozFullScreenElement ||
+        (document as any).msFullscreenElement
+      );
+      if (isFs) {
+        wasInlineFullscreenRef.current = true;
+      } else if (wasInlineFullscreenRef.current) {
+        stopInlinePlaybackToBanner();
+      }
+    };
+
+    window.addEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenStop);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+    return () => {
+      window.removeEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenStop);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
+    };
+  }, [stopInlinePlaybackToBanner]);
 
   const revealInlineEmbed = (episode?: Episode, resetIndex = false) => {
     const targetEp = episode || defaultSeriesEpisode;
@@ -998,55 +1023,25 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Revealed player top bar: 4-Tier Server Selector pills + slow-server pill + fullscreen */}
+        {/* Revealed player top-right fullscreen control (zero server switcher UI) */}
         {hasStartedPlayback && isInlineRevealed && (
           <div
             style={{
               position: 'absolute',
               top: '14px',
-              left: '108px',
               right: '16px',
               zIndex: 45,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'flex-end',
-              gap: '8px',
               pointerEvents: 'none',
             }}
           >
-            <div style={{ flex: 1, minWidth: 0, pointerEvents: 'auto' }}>
-              <ServerSwitcherBar
-                servers={activeProviderChain.map(sourceItemToServerOption)}
-                activeServerId={activeProvider?.id || ''}
-                onSelectServer={(srv) => selectInlineServer(srv.id)}
-                compact
-              />
-            </div>
-            {slowServerBanner && (
-              <button
-                type="button"
-                onClick={advanceToNextProvider}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '9999px',
-                  backgroundColor: 'rgba(18, 18, 28, 0.88)',
-                  border: '1px solid rgba(245, 197, 24, 0.5)',
-                  color: '#F5C518',
-                  fontSize: '11.5px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  backdropFilter: 'blur(8px)',
-                  pointerEvents: 'auto',
-                  flexShrink: 0,
-                }}
-              >
-                Server slow — Switch
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {
-                void heroBoxRef.current?.requestFullscreen?.().catch(() => {});
+                wasInlineFullscreenRef.current = true;
+                void enterLandscapeFullscreen(heroBoxRef.current);
               }}
               aria-label="Fullscreen"
               style={{

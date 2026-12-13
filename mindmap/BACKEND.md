@@ -10,7 +10,7 @@
 - `authRoutes.ts` (`/api/auth`, `/api/admin/login`) — Login, register, `/me`, token refresh
 - `contentRoutes.ts` (`/api/content`, `/api/settings`, `/api/spotlights`) — Public catalog, genres, spotlights, `GET /home-curation`, theme, ads config, public settings (`plansEnabled`, `apkDownloadUrl`) with `Cache-Control` headers
 - `mediaRoutes.ts` (`/api/media`) — Playable media resolution & entitlement gating (respects `plans_enabled === 'false'`)
-- `sourcesRoutes.ts` (`/api/sources`) — `GET /` resolved sources, public `GET /public-config` (cached 4-tier Hindi server list/URLs), admin `GET/PUT /config`, `GET /health`, `GET /test`
+- `sourcesRoutes.ts` (`/api/sources`) — `GET /` resolved sources, public `GET /public-config` (cached VidLink sole default embed config), admin `GET/PUT /config`, `GET /health`, `GET /test`
 - `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress` (Continue Watching `LIMIT 10`), Watch History
 - `paymentRoutes.ts` (`/api/payments`, `/api/telegram/webhook`) — UPI config, payment request submission, `telegramWebhookHandler` (`approve_pay:` / `reject_pay:` + `/start`)
 - `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission

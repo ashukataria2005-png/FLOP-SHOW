@@ -12,7 +12,7 @@ import { loadFromStorage, saveToStorage } from '../utils/storage';
 import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
 import { AdConfig } from '../components/player/AdPreroll';
-import { enterLandscapeFullscreen, exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
+import { exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
 import { api, tokenStorage, API_BASE_URL } from '../services/api';
 import {
   resolveMediaUrl,
@@ -1784,8 +1784,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // If item was already completed (>= 90%), restart from beginning (0s); otherwise resume exact position
       const resumeTime = (progress && !progress.completed && (progress.percent || 0) < 90) ? (progress.currentTime || 0) : 0;
 
-      enterLandscapeFullscreen();
-
       setActiveMediaSource({
         title: content.title,
         subtitle,
@@ -1813,7 +1811,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const playTrailer = async (content: ContentItem) => {
-    enterLandscapeFullscreen();
     let trailerUrl = content.trailerUrl || '';
 
     try {
@@ -1839,7 +1836,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const playMedia = (source: MediaPlayerSource) => {
-    enterLandscapeFullscreen();
     setActiveMediaSource(source);
   };
 

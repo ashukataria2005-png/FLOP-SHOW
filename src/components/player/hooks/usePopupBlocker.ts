@@ -246,10 +246,18 @@ export async function togglePlayerOrientation(
 }
 
 /**
- * Unlocks orientation back to portrait and exits fullscreen.
+ * Restores portrait orientation and exits fullscreen.
  */
 export async function exitLandscapeFullscreen(): Promise<void> {
   if (typeof document === 'undefined') return;
+
+  try {
+    if (window.screen?.orientation && 'lock' in window.screen.orientation) {
+      await (window.screen.orientation as any).lock('portrait').catch(() => {});
+    }
+  } catch {
+    // Ignore
+  }
 
   try {
     if (window.screen?.orientation && 'unlock' in window.screen.orientation) {

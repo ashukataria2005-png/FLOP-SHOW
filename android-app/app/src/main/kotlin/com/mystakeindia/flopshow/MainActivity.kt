@@ -84,6 +84,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window.statusBarColor = Color.parseColor("#0A0A0C")
         window.navigationBarColor = Color.parseColor("#0A0A0C")
 
@@ -233,14 +234,7 @@ class MainActivity : Activity() {
             }
 
             override fun onHideCustomView() {
-                val view = customView ?: return
-                rootContainer.removeView(view)
-                customView = null
-                customViewCallback?.onCustomViewHidden()
-                customViewCallback = null
-                swipeRefreshLayout.isEnabled = (webView.scrollY == 0)
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                exitCustomFullscreenAndStopPlayback()
             }
         }
 
@@ -477,10 +471,29 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun exitCustomFullscreenAndStopPlayback() {
+        val view = customView
+        if (view != null) {
+            rootContainer.removeView(view)
+            customView = null
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+        }
+        swipeRefreshLayout.isEnabled = (webView.scrollY == 0)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        try {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new Event('flopshow:exit-fullscreen-stop'));",
+                null
+            )
+        } catch (_: Exception) {}
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (customView != null) {
-            webView.webChromeClient?.onHideCustomView()
+            exitCustomFullscreenAndStopPlayback()
             return
         }
         if (webView.canGoBack()) {

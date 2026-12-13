@@ -17,7 +17,9 @@ import {
   AlertCircle,
   Sliders,
   Sun,
-  Eye
+  Eye,
+  Clock,
+  RefreshCw
 } from 'lucide-react';
 
 interface AdminSpotlightPageProps {
@@ -27,6 +29,8 @@ interface AdminSpotlightPageProps {
 export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNavigateTab }) => {
   const { showToast, refreshCatalog } = useApp();
   const [spotlights, setSpotlights] = useState<ContentItem[]>([]);
+  const [slotConfigs, setSlotConfigs] = useState<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>>([]);
+  const [rotatingSlotIdx, setRotatingSlotIdx] = useState<number | null>(null);
   const [catalog, setCatalog] = useState<ContentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -77,16 +81,48 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
   const loadData = async () => {
     try {
       setLoading(true);
-      const [spotlightsData, contentData] = await Promise.all([
-        api.admin.getSpotlights(),
+      const [slotRes, contentData] = await Promise.all([
+        api.admin.getSpotlightSlots(),
         api.admin.listContent({ status: 'PUBLISHED', limit: 1000, all: true })
       ]);
-      setSpotlights(spotlightsData || []);
+      setSpotlights(slotRes.spotlights || []);
+      setSlotConfigs(slotRes.slots || []);
       setCatalog(contentData || []);
     } catch (err: any) {
       showToast(err.message || 'Failed to load Cinematic Spotlight or catalog data.', 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleToggleSlotAutoRotate = async (slotIdx: number) => {
+    const current = slotConfigs[slotIdx];
+    const nextVal = !(current?.autoRotate24h);
+    try {
+      setSaving(true);
+      const res = await api.admin.updateSpotlightSlotAutoRotate(slotIdx, nextVal);
+      setSpotlights(res.spotlights || spotlights);
+      setSlotConfigs(res.slots || []);
+      showToast(res.message || `Slot #${slotIdx + 1} auto-rotation updated.`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update slot 24H auto-rotation.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRotateSlotNow = async (slotIdx: number) => {
+    try {
+      setRotatingSlotIdx(slotIdx);
+      const res = await api.admin.rotateSpotlightSlotNow(slotIdx);
+      setSpotlights(res.spotlights || spotlights);
+      setSlotConfigs(res.slots || []);
+      showToast(res.message || `Slot #${slotIdx + 1} rotated cleanly without duplicates!`, 'success');
+      refreshCatalog();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to rotate spotlight slot.', 'error');
+    } finally {
+      setRotatingSlotIdx(null);
     }
   };
 
@@ -740,6 +776,61 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
 
                 {/* Right: Individual Controls */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  {/* Per-Slot 24H Auto-Rotation Toggle & Rotate Now */}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSlotAutoRotate(idx)}
+                    disabled={saving}
+                    title={
+                      slotConfigs[idx]?.lastRotatedAt
+                        ? `Last rotated: ${new Date(slotConfigs[idx].lastRotatedAt!).toLocaleString()}`
+                        : 'Toggle 24-Hour Auto-Rotation for this individual spotlight slot'
+                    }
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      backgroundColor: slotConfigs[idx]?.autoRotate24h
+                        ? 'rgba(16, 185, 129, 0.16)'
+                        : 'rgba(255, 255, 255, 0.06)',
+                      border: slotConfigs[idx]?.autoRotate24h
+                        ? '1px solid rgba(16, 185, 129, 0.45)'
+                        : '1px solid rgba(255, 255, 255, 0.14)',
+                      color: slotConfigs[idx]?.autoRotate24h ? '#34D399' : '#D1D5DB',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Clock size={13} />
+                    <span>{slotConfigs[idx]?.autoRotate24h ? '24H Auto: ON' : '24H Auto: OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRotateSlotNow(idx)}
+                    disabled={saving || rotatingSlotIdx === idx}
+                    title="Immediately rotate this slot to a non-duplicate title"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      backgroundColor: 'rgba(59, 130, 246, 0.14)',
+                      border: '1px solid rgba(59, 130, 246, 0.35)',
+                      color: '#93C5FD',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {rotatingSlotIdx === idx ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                    <span>Rotate Slot</span>
+                  </button>
+
                   {/* Sequence Reordering */}
                   <button
                     onClick={() => handleMoveSpotlight(idx, 'up')}

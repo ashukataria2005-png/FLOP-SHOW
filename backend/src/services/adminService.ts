@@ -876,12 +876,25 @@ export const adminService = {
     return contentRepository.getSpotlights();
   },
 
+  async getSpotlightSlots(): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
+    await contentRepository.checkAndRotateDueSpotlights();
+    return contentRepository.getSpotlightSlotConfigs();
+  },
+
   async setSpotlight(contentId: string | null): Promise<void> {
     await contentRepository.setSpotlight(contentId);
   },
 
   async setSpotlights(contentIds: string[]): Promise<void> {
     await contentRepository.setSpotlights(contentIds);
+  },
+
+  async setSpotlightSlotAutoRotate(slotIndex: number, autoRotate24h: boolean) {
+    return contentRepository.setSpotlightSlotAutoRotate(slotIndex, autoRotate24h);
+  },
+
+  async rotateSpotlightSlotNow(slotIndex: number) {
+    return contentRepository.rotateSpotlightSlotNow(slotIndex);
   },
 
   async addSpotlight(contentId: string): Promise<void> {
@@ -996,8 +1009,8 @@ export const adminService = {
     const db = getAdapter();
     const now = new Date().toISOString();
 
-    // 1. Purge all records from financial / transaction tables
-    // Strictly does NOT touch users, content catalog, media, episodes, or admin accounts
+    // 1. Delete ONLY Admin financial transaction tables.
+    // Strictly NEVER touches or deletes content, seasons, episodes, media, ads, or users.
     await db.run('DELETE FROM upi_payment_requests;');
     await db.run('DELETE FROM subscriptions;');
     await db.run('DELETE FROM watch_passes;');
@@ -1013,7 +1026,7 @@ export const adminService = {
     return {
       success: true,
       resetAt: now,
-      message: 'All platform financial records, transaction histories, subscriptions, and access passes have been completely purged. Financial metrics have been reset to 0.'
+      message: 'All Admin financial transaction records cleared and financial counters reset to 0. All movies, web series, and catalog titles remain 100% intact.'
     };
   },
 

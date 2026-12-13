@@ -23,6 +23,7 @@ interface HomeCurationRowState {
   label: string;
   pinnedIds: string[];
   shuffleSeed: number;
+  hidden?: boolean;
   updatedAt: string;
 }
 
@@ -31,6 +32,9 @@ interface HomeCurationState {
   heroAutoRotate24h?: boolean;
   heroShuffleMode?: 'imdb_top_100' | 'random';
   heroLastRotatedAt?: string | null;
+  trendingTop3AutoRotate24h?: boolean;
+  trendingTop3LastRotatedAt?: string | null;
+  trendingTop3Ids?: string[];
   updatedAt: string;
 }
 
@@ -341,36 +345,78 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     intlItems,
     freeItems
   } = React.useMemo(() => {
-    const indianLanguages = ['hindi', 'telugu', 'tamil', 'malayalam', 'marathi', 'punjabi', 'kannada', 'bengali'];
-    const isIndianItem = (c: ContentItem) => indianLanguages.includes((c.language || '').toLowerCase());
+    const indianLanguages = new Set([
+      'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'ur',
+      'hindi', 'telugu', 'tamil', 'malayalam', 'marathi', 'punjabi', 'kannada', 'bengali', 'gujarati',
+    ]);
+    const foreignCountries = new Set([
+      'jp', 'japan', 'kr', 'korea', 'south korea', 'us', 'usa', 'united states',
+      'united states of america', 'uk', 'gb', 'united kingdom', 'cn', 'china',
+      'tw', 'taiwan', 'hk', 'hong kong', 'fr', 'france', 'es', 'spain', 'de', 'germany',
+    ]);
+
+    const isStrictlyIndianOrigin = (c: ContentItem): boolean => {
+      const genresLower = (c.genres || []).map(g => g.toLowerCase());
+      const countries = [
+        ...(Array.isArray(c.originCountries) ? c.originCountries : []),
+        ...(Array.isArray(c.extendedDetails?.countries) ? c.extendedDetails.countries : []),
+      ]
+        .map(x => String(x).trim().toLowerCase())
+        .filter(Boolean);
+
+      const hasIndiaCountry = countries.some(x => x === 'in' || x === 'india');
+      const hasForeignCountry = countries.some(x => foreignCountries.has(x));
+      if (countries.length > 0 && !hasIndiaCountry && hasForeignCountry) {
+        return false;
+      }
+
+      // Strictly exclude all Anime & foreign Animation shows
+      const isAnimeTag = genresLower.some(g => g === 'anime');
+      const isNonIndianAnimation =
+        genresLower.some(g => g === 'animation' || g === 'anime') && !hasIndiaCountry;
+      if (isAnimeTag || isNonIndianAnimation) {
+        return false;
+      }
+
+      const origLang = (c.originalLanguage || '').trim().toLowerCase();
+      const mainLang = (c.language || '').trim().toLowerCase();
+      if (origLang && !indianLanguages.has(origLang) && !hasIndiaCountry) {
+        return false;
+      }
+
+      const catLabel = (c.categoryLabel || '').toLowerCase();
+      const hasIndianLang =
+        indianLanguages.has(origLang) ||
+        indianLanguages.has(mainLang) ||
+        catLabel.includes('indian') ||
+        catLabel.includes('bollywood') ||
+        catLabel.includes('tollywood');
+
+      return hasIndiaCountry || hasIndianLang;
+    };
 
     // Keep Home feeds focused on modern cinema (>= 2000) so pre-2000 titles don't clutter carousels
     const homeCatalog = activeCatalog.filter(c => (c.releaseYear || 0) >= 2000);
     const prioritizedHome = [...homeCatalog].sort((a, b) => {
-      const aRecentIndian = ((a.releaseYear || 0) >= 2022 && isIndianItem(a)) ? 1 : 0;
-      const bRecentIndian = ((b.releaseYear || 0) >= 2022 && isIndianItem(b)) ? 1 : 0;
+      const aRecentIndian = ((a.releaseYear || 0) >= 2022 && isStrictlyIndianOrigin(a)) ? 1 : 0;
+      const bRecentIndian = ((b.releaseYear || 0) >= 2022 && isStrictlyIndianOrigin(b)) ? 1 : 0;
       if (bRecentIndian !== aRecentIndian) return bRecentIndian - aRecentIndian;
       if ((b.releaseYear || 0) !== (a.releaseYear || 0)) return (b.releaseYear || 0) - (a.releaseYear || 0);
       return (b.rating || 0) - (a.rating || 0);
     });
 
-    const trending1 = prioritizedHome.find(c => c.trendingPosition === 1);
-    const trending = [
-      ...(trending1 ? [trending1] : []),
-      ...prioritizedHome.filter(c => c.id !== trending1?.id).slice(0, 20)
-    ];
-
     const rated = [...prioritizedHome]
       .filter(c => typeof c.rating === 'number' && c.rating >= 7.8)
       .sort((a, b) => (b.rating || 0) - (a.rating || 0));
 
-    const indian = prioritizedHome.filter(isIndianItem);
-    const recentIndianSeries = indian.filter(c => c.type === 'series' && (c.releaseYear || 0) >= 2022);
-    const recentIndianMovies = indian.filter(c => c.type === 'movie' && (c.releaseYear || 0) >= 2022);
+    const indian = prioritizedHome.filter(isStrictlyIndianOrigin);
+    const recentIndianReleasesPool = indian.filter(c => (c.releaseYear || 0) >= 2022);
+    const indianSeriesOnlyPool = indian.filter(c => c.type === 'series');
+    const recentIndianSeriesPool = indianSeriesOnlyPool.filter(c => (c.releaseYear || 0) >= 2022);
 
     const intl = prioritizedHome.filter(c => {
       const lang = (c.language || '').toLowerCase();
-      return !indianLanguages.includes(lang) && lang !== 'english' && lang !== '';
+      return !isStrictlyIndianOrigin(c) && lang !== 'english' && lang !== '';
     });
 
     const applyRowCuration = (rowKey: string, list: ContentItem[]): ContentItem[] => {
@@ -395,6 +441,46 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return ordered;
     };
 
+    // Build "New Indian Releases" first (strictly Indian origin), then exclude its visible IDs from "Latest Indian Web Series"
+    const curatedNewIndianRaw = applyRowCuration(
+      'latest_indian_movies',
+      recentIndianReleasesPool.length > 0 ? recentIndianReleasesPool : indian
+    ).filter(isStrictlyIndianOrigin);
+    const newIndianReleaseIds = new Set(curatedNewIndianRaw.slice(0, 24).map(item => item.id));
+
+    const curatedIndianSeriesRaw = applyRowCuration(
+      'latest_indian_series',
+      recentIndianSeriesPool.length > 0 ? recentIndianSeriesPool : indianSeriesOnlyPool
+    ).filter(
+      item =>
+        item.type === 'series' &&
+        isStrictlyIndianOrigin(item) &&
+        !newIndianReleaseIds.has(item.id)
+    );
+
+    // Trending #1 / #2 / #3 placement strictly at the very front of the Trending rail
+    const top3IdsFromCuration = Array.isArray(homeCuration?.trendingTop3Ids) ? homeCuration!.trendingTop3Ids! : [];
+    const findByTrendSlot = (slotNum: number): ContentItem | undefined => {
+      const byField = activeCatalog.find(c => c.trendingPosition === slotNum);
+      if (byField) return byField;
+      const fallbackId = top3IdsFromCuration[slotNum - 1];
+      return fallbackId ? activeCatalog.find(c => c.id === fallbackId) : undefined;
+    };
+    const trendingTop3Ordered: ContentItem[] = [];
+    const trendingTop3Set = new Set<string>();
+    for (const slot of [1, 2, 3]) {
+      const hit = findByTrendSlot(slot);
+      if (hit && !trendingTop3Set.has(hit.id)) {
+        trendingTop3Set.add(hit.id);
+        trendingTop3Ordered.push(hit);
+      }
+    }
+    const baseTrendingRest = applyRowCuration(
+      'trending',
+      prioritizedHome.filter(c => !trendingTop3Set.has(c.id))
+    ).filter(c => !trendingTop3Set.has(c.id));
+    const trending = [...trendingTop3Ordered, ...baseTrendingRest].slice(0, 24);
+
     const top10RowCfg = homeCuration?.rows?.top10;
     const curatedTop10Override =
       top10RowCfg && (top10RowCfg.pinnedIds?.length > 0 || top10RowCfg.shuffleSeed > 0)
@@ -403,42 +489,44 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
     return {
       top10CuratedOverride: curatedTop10Override,
-      trendingItems: applyRowCuration('trending', trending),
-      latestIndianSeries: applyRowCuration('latest_indian_series', recentIndianSeries.length > 0 ? recentIndianSeries : indian.filter(c => c.type === 'series')),
-      latestIndianMovies: applyRowCuration('latest_indian_movies', recentIndianMovies.length > 0 ? recentIndianMovies : indian.filter(c => c.type === 'movie')),
+      trendingItems: trending,
+      latestIndianSeries: curatedIndianSeriesRaw,
+      latestIndianMovies: curatedNewIndianRaw,
       topRated: applyRowCuration('top_rated', rated),
-      actionItems: byGenre(prioritizedHome, 'Action'),
-      comedyItems: byGenre(prioritizedHome, 'Comedy'),
-      thrillerItems: byGenre(prioritizedHome, 'Thriller'),
-      crimeItems: byGenre(prioritizedHome, 'Crime'),
-      dramaItems: byGenre(prioritizedHome, 'Drama'),
-      sciFiItems: byGenre(prioritizedHome, 'Sci-Fi', 'Science Fiction', 'Sci Fi'),
-      romanceItems: byGenre(prioritizedHome, 'Romance'),
-      horrorItems: byGenre(prioritizedHome, 'Horror'),
-      fantasyItems: byGenre(prioritizedHome, 'Fantasy', 'Adventure'),
-      mysteryItems: byGenre(prioritizedHome, 'Mystery'),
+      actionItems: applyRowCuration('genre_action', byGenre(prioritizedHome, 'Action')),
+      comedyItems: applyRowCuration('genre_comedy', byGenre(prioritizedHome, 'Comedy')),
+      thrillerItems: applyRowCuration('genre_thriller', byGenre(prioritizedHome, 'Thriller')),
+      crimeItems: applyRowCuration('genre_crime', byGenre(prioritizedHome, 'Crime')),
+      dramaItems: applyRowCuration('genre_drama', byGenre(prioritizedHome, 'Drama')),
+      sciFiItems: applyRowCuration('genre_scifi', byGenre(prioritizedHome, 'Sci-Fi', 'Science Fiction', 'Sci Fi')),
+      romanceItems: applyRowCuration('genre_romance', byGenre(prioritizedHome, 'Romance')),
+      horrorItems: applyRowCuration('genre_horror', byGenre(prioritizedHome, 'Horror')),
+      fantasyItems: applyRowCuration('genre_fantasy', byGenre(prioritizedHome, 'Fantasy', 'Adventure')),
+      mysteryItems: applyRowCuration('genre_mystery', byGenre(prioritizedHome, 'Mystery')),
       movieItems: applyRowCuration('movies_all', prioritizedHome.filter(c => c.type === 'movie')),
       seriesItems: applyRowCuration('series_all', prioritizedHome.filter(c => c.type === 'series')),
-      spidermanItems: byGenre(prioritizedHome, 'Spider-Man'),
-      marvelItems: byGenre(prioritizedHome, 'Marvel'),
-      dcItems: byGenre(prioritizedHome, 'DC'),
-      hboItems: byGenre(prioritizedHome, 'HBO'),
-      warnerBrosItems: byGenre(prioritizedHome, 'Warner Bros.'),
-      universalItems: byGenre(prioritizedHome, 'Universal Pictures'),
-      sonyItems: byGenre(prioritizedHome, 'Sony Pictures'),
-      paramountItems: byGenre(prioritizedHome, 'Paramount Pictures'),
-      disneyItems: byGenre(prioritizedHome, 'Disney'),
+      spidermanItems: applyRowCuration('collection_spiderman', byGenre(prioritizedHome, 'Spider-Man')),
+      marvelItems: applyRowCuration('collection_marvel', byGenre(prioritizedHome, 'Marvel')),
+      dcItems: applyRowCuration('collection_dc', byGenre(prioritizedHome, 'DC')),
+      hboItems: applyRowCuration('collection_hbo', byGenre(prioritizedHome, 'HBO')),
+      warnerBrosItems: applyRowCuration('collection_warner', byGenre(prioritizedHome, 'Warner Bros.')),
+      universalItems: applyRowCuration('collection_universal', byGenre(prioritizedHome, 'Universal Pictures')),
+      sonyItems: applyRowCuration('collection_sony', byGenre(prioritizedHome, 'Sony Pictures')),
+      paramountItems: applyRowCuration('collection_paramount', byGenre(prioritizedHome, 'Paramount Pictures')),
+      disneyItems: applyRowCuration('collection_disney', byGenre(prioritizedHome, 'Disney')),
       newReleases: applyRowCuration(
         'new_releases',
         [...prioritizedHome]
           .filter(c => (c.releaseYear || 0) >= 2024)
           .sort((a, b) => (b.releaseYear || 0) - (a.releaseYear || 0))
       ),
-      indianItems: indian,
-      intlItems: intl,
+      indianItems: applyRowCuration('desi_indian', indian),
+      intlItems: applyRowCuration('world_cinema', intl),
       freeItems: applyRowCuration('free', prioritizedHome.filter(c => c.isFree || c.price === 0))
     };
   }, [activeCatalog, homeCuration]);
+
+  const isRowHidden = (rowKey: string): boolean => Boolean(homeCuration?.rows?.[rowKey]?.hidden);
 
   // Collect all active catalog content rows in order (Latest Indian Content prioritized at top)
   const contentRows: React.ReactNode[] = [];
@@ -456,7 +544,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (latestIndianSeries.length > 0) {
+  if (!isRowHidden('latest_indian_series') && latestIndianSeries.length > 0) {
     contentRows.push(
       <ContentSection
         key="latest-indian-series"
@@ -469,7 +557,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (latestIndianMovies.length > 0) {
+  if (!isRowHidden('latest_indian_movies') && latestIndianMovies.length > 0) {
     contentRows.push(
       <ContentSection
         key="latest-indian-movies"
@@ -482,7 +570,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (freeItems.length > 0) {
+  if (!isRowHidden('free') && freeItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="free-content"
@@ -495,7 +583,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (trendingItems.length > 0) {
+  if (!isRowHidden('trending') && trendingItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="trending"
@@ -508,7 +596,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (topRated.length > 0) {
+  if (!isRowHidden('top_rated') && topRated.length > 0) {
     contentRows.push(
       <ContentSection
         key="top-rated"
@@ -521,7 +609,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (newReleases.length > 0) {
+  if (!isRowHidden('new_releases') && newReleases.length > 0) {
     contentRows.push(
       <ContentSection
         key="new-releases"
@@ -534,7 +622,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (movieItems.length > 0) {
+  if (!isRowHidden('movies_all') && movieItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="popular-movies"
@@ -548,7 +636,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 1: Spider-Man Collection ─────────────────────────────────────────
-  if (spidermanItems.length > 0) {
+  if (!isRowHidden('collection_spiderman') && spidermanItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-spiderman"
@@ -562,7 +650,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 1: Action ─────────────────────────────────────────────────────────
-  if (actionItems.length > 0) {
+  if (!isRowHidden('genre_action') && actionItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-action"
@@ -575,7 +663,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (seriesItems.length > 0) {
+  if (!isRowHidden('series_all') && seriesItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="popular-series"
@@ -589,7 +677,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 2: Marvel Universe ───────────────────────────────────────────────
-  if (marvelItems.length > 0) {
+  if (!isRowHidden('collection_marvel') && marvelItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-marvel"
@@ -603,7 +691,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 2: Thriller ───────────────────────────────────────────────────────
-  if (thrillerItems.length > 0) {
+  if (!isRowHidden('genre_thriller') && thrillerItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-thriller"
@@ -617,7 +705,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 3: DC Universe ───────────────────────────────────────────────────
-  if (dcItems.length > 0) {
+  if (!isRowHidden('collection_dc') && dcItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-dc"
@@ -631,7 +719,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 3: Comedy ─────────────────────────────────────────────────────────
-  if (comedyItems.length > 0) {
+  if (!isRowHidden('genre_comedy') && comedyItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-comedy"
@@ -645,7 +733,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 4: Crime ──────────────────────────────────────────────────────────
-  if (crimeItems.length > 0) {
+  if (!isRowHidden('genre_crime') && crimeItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-crime"
@@ -659,7 +747,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 4: Warner Bros. ──────────────────────────────────────────────────
-  if (warnerBrosItems.length > 0) {
+  if (!isRowHidden('collection_warner') && warnerBrosItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-warner"
@@ -673,7 +761,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 5: Sci-Fi ─────────────────────────────────────────────────────────
-  if (sciFiItems.length > 0) {
+  if (!isRowHidden('genre_scifi') && sciFiItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-scifi"
@@ -687,7 +775,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 6: Drama ──────────────────────────────────────────────────────────
-  if (dramaItems.length > 0) {
+  if (!isRowHidden('genre_drama') && dramaItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-drama"
@@ -710,7 +798,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   );
 
   // ── Studio 5: HBO ───────────────────────────────────────────────────────────
-  if (hboItems.length > 0) {
+  if (!isRowHidden('collection_hbo') && hboItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-hbo"
@@ -724,7 +812,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 6: Universal Pictures ───────────────────────────────────────────
-  if (universalItems.length > 0) {
+  if (!isRowHidden('collection_universal') && universalItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-universal"
@@ -738,7 +826,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 7: Fantasy & Adventure ────────────────────────────────────────────
-  if (fantasyItems.length > 0) {
+  if (!isRowHidden('genre_fantasy') && fantasyItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-fantasy"
@@ -752,7 +840,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 8: Romance ────────────────────────────────────────────────────────
-  if (romanceItems.length > 0) {
+  if (!isRowHidden('genre_romance') && romanceItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-romance"
@@ -766,7 +854,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 7: Sony Pictures ─────────────────────────────────────────────────
-  if (sonyItems.length > 0) {
+  if (!isRowHidden('collection_sony') && sonyItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-sony"
@@ -780,7 +868,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 9: Mystery ────────────────────────────────────────────────────────
-  if (mysteryItems.length > 0) {
+  if (!isRowHidden('genre_mystery') && mysteryItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-mystery"
@@ -794,7 +882,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Genre 10: Horror ────────────────────────────────────────────────────────
-  if (horrorItems.length > 0) {
+  if (!isRowHidden('genre_horror') && horrorItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="genre-horror"
@@ -808,7 +896,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 8: Paramount Pictures ───────────────────────────────────────────
-  if (paramountItems.length > 0) {
+  if (!isRowHidden('collection_paramount') && paramountItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-paramount"
@@ -822,7 +910,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Studio 9: Disney ────────────────────────────────────────────────────────
-  if (disneyItems.length > 0) {
+  if (!isRowHidden('collection_disney') && disneyItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="collection-disney"
@@ -835,7 +923,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (indianItems.length > 0) {
+  if (!isRowHidden('desi_indian') && indianItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="desi-indian"
@@ -848,7 +936,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (intlItems.length > 0) {
+  if (!isRowHidden('world_cinema') && intlItems.length > 0) {
     contentRows.push(
       <ContentSection
         key="world-cinema"
@@ -862,20 +950,28 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }
 
   // ── Dynamic Placement of Top 10 Row based on Admin Configured Position ───
-  const safeTop10Index = Math.min(Math.max(0, top10PositionIndex), contentRows.length);
-  contentRows.splice(
-    safeTop10Index,
-    0,
-    <Top10Row key="top10-daily-row" catalog={activeCatalog} onSelect={onSelectItem} overrideItems={top10CuratedOverride} />
-  );
+  if (!isRowHidden('top10')) {
+    const safeTop10Index = Math.min(Math.max(0, top10PositionIndex), contentRows.length);
+    contentRows.splice(
+      safeTop10Index,
+      0,
+      <Top10Row key="top10-daily-row" catalog={activeCatalog} onSelect={onSelectItem} overrideItems={top10CuratedOverride} />
+    );
 
-  // ── Elevated Telegram Promo Card directly after Top 10 Row ─────────────────
-  const safeTelegramIndex = Math.min(safeTop10Index + 1, contentRows.length);
-  contentRows.splice(
-    safeTelegramIndex,
-    0,
-    <TelegramPromoCard key="telegram-channel-promo-card" />
-  );
+    // ── Elevated Telegram Promo Card directly after Top 10 Row ─────────────────
+    const safeTelegramIndex = Math.min(safeTop10Index + 1, contentRows.length);
+    contentRows.splice(
+      safeTelegramIndex,
+      0,
+      <TelegramPromoCard key="telegram-channel-promo-card" />
+    );
+  } else {
+    contentRows.splice(
+      Math.min(1, contentRows.length),
+      0,
+      <TelegramPromoCard key="telegram-channel-promo-card" />
+    );
+  }
 
   // Interleave Spotlights with exact rule:
   // - Spotlight #1 appears after the 3rd normal row (rowIndex === 2)

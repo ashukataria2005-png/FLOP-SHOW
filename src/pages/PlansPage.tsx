@@ -85,13 +85,9 @@ const DEFAULT_WATCH_PASS_PLANS: WatchPassPlanTemplate[] = [
 export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
   const { openWatchPassModal, openSubscriptionModal, subscriptionPlans } = useApp();
   const [watchPassPlans, setWatchPassPlans] = useState<WatchPassPlanTemplate[]>(DEFAULT_WATCH_PASS_PLANS);
-  const [openSections, setOpenSections] = useState<{ single: boolean; watch_pass: boolean; vip: boolean }>({
-    single: true,
-    watch_pass: false,
-    vip: false,
-  });
+  const [openSectionId, setOpenSectionId] = useState<'single' | 'watch_pass' | 'vip' | null>(null);
   const toggleSection = (key: 'single' | 'watch_pass' | 'vip') => {
-    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+    setOpenSectionId((prev) => (prev === key ? null : key));
   };
 
   useEffect(() => {
@@ -127,22 +123,22 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
         </h1>
       </div>
 
-      {/* 3 Independent Collapsible Accordion Sections (all 3 can be closed simultaneously) */}
+      {/* 3 Single-Open Collapsible Accordion Sections (all collapsed by default) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {/* 1. SINGLE TITLE */}
         <div
           style={{
             backgroundColor: 'var(--bg-surface, #12121A)',
             borderRadius: '14px',
-            border: openSections.single ? '1px solid rgba(96, 165, 250, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
+            border: openSectionId === 'single' ? '1px solid rgba(96, 165, 250, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
             overflow: 'hidden',
           }}
         >
           <button
             type="button"
-            aria-expanded={openSections.single}
+            aria-expanded={openSectionId === 'single'}
             onClick={() => toggleSection('single')}
-            style={accordionHeaderStyle(openSections.single, 'rgba(96, 165, 250, 0.25)')}
+            style={accordionHeaderStyle(openSectionId === 'single', 'rgba(96, 165, 250, 0.25)')}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Film size={18} color="#60A5FA" />
@@ -155,13 +151,13 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
               size={18}
               color="#9CA3AF"
               style={{
-                transform: openSections.single ? 'rotate(180deg)' : 'rotate(0deg)',
+                transform: openSectionId === 'single' ? 'rotate(180deg)' : 'rotate(0deg)',
                 transition: 'transform 0.1s cubic-bezier(0.2, 0, 0, 1)',
               }}
             />
           </button>
 
-          {openSections.single && (
+          {openSectionId === 'single' && (
             <div
               style={{
                 padding: '12px',
@@ -285,15 +281,15 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
           style={{
             backgroundColor: 'var(--bg-surface, #12121A)',
             borderRadius: '14px',
-            border: openSections.watch_pass ? '1px solid rgba(245, 197, 24, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
+            border: openSectionId === 'watch_pass' ? '1px solid rgba(245, 197, 24, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
             overflow: 'hidden',
           }}
         >
           <button
             type="button"
-            aria-expanded={openSections.watch_pass}
+            aria-expanded={openSectionId === 'watch_pass'}
             onClick={() => toggleSection('watch_pass')}
-            style={accordionHeaderStyle(openSections.watch_pass, 'rgba(245, 197, 24, 0.25)')}
+            style={accordionHeaderStyle(openSectionId === 'watch_pass', 'rgba(245, 197, 24, 0.25)')}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Zap size={18} color="#F5C518" />
@@ -306,13 +302,13 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
               size={18}
               color="#9CA3AF"
               style={{
-                transform: openSections.watch_pass ? 'rotate(180deg)' : 'rotate(0deg)',
+                transform: openSectionId === 'watch_pass' ? 'rotate(180deg)' : 'rotate(0deg)',
                 transition: 'transform 0.1s cubic-bezier(0.2, 0, 0, 1)',
               }}
             />
           </button>
 
-          {openSections.watch_pass && (
+          {openSectionId === 'watch_pass' && (
             <div
               style={{
                 padding: '12px',
@@ -393,15 +389,15 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
           style={{
             backgroundColor: 'var(--bg-surface, #12121A)',
             borderRadius: '14px',
-            border: openSections.vip ? '1px solid rgba(168, 85, 247, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
+            border: openSectionId === 'vip' ? '1px solid rgba(168, 85, 247, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
             overflow: 'hidden',
           }}
         >
           <button
             type="button"
-            aria-expanded={openSections.vip}
+            aria-expanded={openSectionId === 'vip'}
             onClick={() => toggleSection('vip')}
-            style={accordionHeaderStyle(openSections.vip, 'rgba(168, 85, 247, 0.25)')}
+            style={accordionHeaderStyle(openSectionId === 'vip', 'rgba(168, 85, 247, 0.25)')}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Crown size={18} color="#A855F7" />
@@ -414,13 +410,13 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
               size={18}
               color="#9CA3AF"
               style={{
-                transform: openSections.vip ? 'rotate(180deg)' : 'rotate(0deg)',
+                transform: openSectionId === 'vip' ? 'rotate(180deg)' : 'rotate(0deg)',
                 transition: 'transform 0.1s cubic-bezier(0.2, 0, 0, 1)',
               }}
             />
           </button>
 
-          {openSections.vip && (
+          {openSectionId === 'vip' && (
             <div
               style={{
                 padding: '12px',

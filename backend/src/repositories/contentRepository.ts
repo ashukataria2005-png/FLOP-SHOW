@@ -203,9 +203,11 @@ export const contentRepository = {
 
     const sql = `
       SELECT DISTINCT c.*,
+             mec.extra_json as mec_extra_json,
              COALESCE((SELECT url FROM media WHERE content_id = c.id AND media_type = 'MAIN' AND is_active = 1 ORDER BY created_at DESC LIMIT 1), c.video_url) as video_url,
              COALESCE((SELECT url FROM media WHERE content_id = c.id AND media_type = 'TRAILER' AND is_active = 1 ORDER BY created_at DESC LIMIT 1), c.trailer_url) as trailer_url
       FROM content c
+      LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
       ${genreJoin}
       ${whereClause}
       ORDER BY ${orderBy}
@@ -213,7 +215,24 @@ export const contentRepository = {
     `;
 
     const allParams = [...joinParams, ...whereParams, limit, offset];
-    const { rows } = await db.query(sql, allParams);
+    let rows: any[] = [];
+    try {
+      const result = await db.query(sql, allParams);
+      rows = result.rows as any[];
+    } catch {
+      const fallbackSql = `
+        SELECT DISTINCT c.*,
+               COALESCE((SELECT url FROM media WHERE content_id = c.id AND media_type = 'MAIN' AND is_active = 1 ORDER BY created_at DESC LIMIT 1), c.video_url) as video_url,
+               COALESCE((SELECT url FROM media WHERE content_id = c.id AND media_type = 'TRAILER' AND is_active = 1 ORDER BY created_at DESC LIMIT 1), c.trailer_url) as trailer_url
+        FROM content c
+        ${genreJoin}
+        ${whereClause}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?;
+      `;
+      const result = await db.query(fallbackSql, allParams);
+      rows = result.rows as any[];
+    }
 
     const records = rows as ContentRecord[];
     if (records.length === 0) return [];
@@ -248,11 +267,34 @@ export const contentRepository = {
         CANONICAL_TMDB_MAPPINGS[idKey]?.externalId ||
         null;
 
-      return resolveContentPricing({
+      let originCountries: string[] | undefined;
+      let originalLanguage: string | null = null;
+      const rawExtra = (r as any).mec_extra_json;
+      if (typeof rawExtra === 'string' && rawExtra.trim()) {
+        try {
+          const parsedExtra = JSON.parse(rawExtra) as { countries?: unknown; originalLanguage?: unknown };
+          if (Array.isArray(parsedExtra.countries)) {
+            originCountries = parsedExtra.countries.map(c => String(c).trim()).filter(Boolean);
+          }
+          if (typeof parsedExtra.originalLanguage === 'string' && parsedExtra.originalLanguage.trim()) {
+            originalLanguage = parsedExtra.originalLanguage.trim();
+          }
+        } catch {
+          // ignore malformed metadata extra_json
+        }
+      }
+
+      const priced = resolveContentPricing({
         ...r,
         tmdb_id: tmdbId,
         genres: genresByContentId.get(r.id) || []
       }, defaultPrices);
+
+      return {
+        ...priced,
+        ...(originCountries ? { originCountries } : {}),
+        ...(originalLanguage ? { originalLanguage } : {}),
+      };
     });
   },
 
@@ -652,9 +694,10 @@ export const contentRepository = {
     const db = getAdapter();
     const now = new Date().toISOString();
 
-    if (position === 1) {
+    if (position === 1 || position === 2 || position === 3) {
       await db.run(
-        `UPDATE content SET trending_position = NULL WHERE trending_position = 1;`
+        `UPDATE content SET trending_position = NULL WHERE trending_position = ?;`,
+        [position]
       );
     }
 
@@ -810,35 +853,206 @@ export const contentRepository = {
     });
   },
 
-  async getSpotlights(): Promise<ContentRecord[]> {
+  async getSpotlightSlotConfigs(): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
     const db = getAdapter();
     try {
       const { rows: settingRows } = await db.query(
-        `SELECT key, value FROM app_settings WHERE key IN ('cinematic_spotlight_ids', 'cinematic_spotlight_id');`
+        `SELECT key, value FROM app_settings WHERE key IN ('cinematic_spotlight_slots', 'cinematic_spotlight_ids', 'cinematic_spotlight_id');`
       );
       const rowsMap = new Map((settingRows as { key: string; value: string }[]).map(r => [r.key, r.value]));
 
-      let ids: string[] = [];
-      const multiVal = rowsMap.get('cinematic_spotlight_ids');
-      if (multiVal) {
+      const slotsRaw = rowsMap.get('cinematic_spotlight_slots');
+      let slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }> = [];
+      if (slotsRaw) {
         try {
-          const parsed = JSON.parse(multiVal);
+          const parsed = JSON.parse(slotsRaw);
           if (Array.isArray(parsed)) {
-            ids = parsed.map(id => String(id).trim()).filter(Boolean);
+            const seen = new Set<string>();
+            for (const entry of parsed) {
+              const cid = typeof entry?.contentId === 'string' ? entry.contentId.trim() : '';
+              if (!cid || seen.has(cid)) continue;
+              seen.add(cid);
+              slots.push({
+                contentId: cid,
+                autoRotate24h: Boolean(entry?.autoRotate24h),
+                lastRotatedAt: typeof entry?.lastRotatedAt === 'string' ? entry.lastRotatedAt : null,
+              });
+            }
           }
         } catch {
-          ids = multiVal.split(',').map(s => s.trim()).filter(Boolean);
+          slots = [];
         }
       }
 
-      if (ids.length === 0) {
-        const singleId = rowsMap.get('cinematic_spotlight_id')?.trim();
-        if (singleId) {
-          ids = [singleId];
+      if (slots.length === 0) {
+        let ids: string[] = [];
+        const multiVal = rowsMap.get('cinematic_spotlight_ids');
+        if (multiVal) {
+          try {
+            const parsed = JSON.parse(multiVal);
+            if (Array.isArray(parsed)) {
+              ids = parsed.map(id => String(id).trim()).filter(Boolean);
+            }
+          } catch {
+            ids = multiVal.split(',').map(s => s.trim()).filter(Boolean);
+          }
         }
+        if (ids.length === 0) {
+          const singleId = rowsMap.get('cinematic_spotlight_id')?.trim();
+          if (singleId) ids = [singleId];
+        }
+        const uniqueIds = Array.from(new Set(ids));
+        slots = uniqueIds.map(cid => ({
+          contentId: cid,
+          autoRotate24h: false,
+          lastRotatedAt: null,
+        }));
       }
 
-      const uniqueIds = Array.from(new Set(ids));
+      return slots;
+    } catch {
+      return [];
+    }
+  },
+
+  async setSpotlightSlotConfigs(
+    slots: Array<{ contentId: string; autoRotate24h?: boolean; lastRotatedAt?: string | null }>
+  ): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
+    const db = getAdapter();
+    const now = new Date().toISOString();
+
+    const seen = new Set<string>();
+    const normalized: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }> = [];
+    for (const s of slots) {
+      const cid = String(s.contentId || '').trim();
+      if (!cid || seen.has(cid)) continue;
+      seen.add(cid);
+      normalized.push({
+        contentId: cid,
+        autoRotate24h: Boolean(s.autoRotate24h),
+        lastRotatedAt: s.lastRotatedAt ?? (s.autoRotate24h ? now : null),
+      });
+    }
+
+    const uniqueIds = normalized.map(s => s.contentId);
+    const primaryId = uniqueIds[0] || '';
+
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('cinematic_spotlight_slots', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [JSON.stringify(normalized), now]
+    );
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('cinematic_spotlight_ids', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [JSON.stringify(uniqueIds), now]
+    );
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('cinematic_spotlight_id', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [primaryId, now]
+    );
+
+    return normalized;
+  },
+
+  async pickReplacementSpotlightId(excludedIds: Set<string>): Promise<string | null> {
+    const db = getAdapter();
+    const { rows } = await db.query(`
+      SELECT id, rating, release_year
+      FROM content
+      WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
+        AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
+      ORDER BY COALESCE(rating, 0) DESC, COALESCE(display_priority, 0) DESC, COALESCE(release_year, 0) DESC
+      LIMIT 150;
+    `);
+    const candidates = (rows as Array<{ id: string }>).filter(r => !excludedIds.has(r.id));
+    if (candidates.length === 0) return null;
+    const pool = candidates.slice(0, Math.min(40, candidates.length));
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    return chosen?.id || null;
+  },
+
+  async checkAndRotateDueSpotlights(): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
+    const slots = await this.getSpotlightSlotConfigs();
+    if (slots.length === 0) return slots;
+
+    const ROTATE_MS = 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let changed = false;
+
+    const excludedIds = new Set(slots.map(s => s.contentId));
+    const nextSlots = slots.map(s => ({ ...s }));
+
+    for (let i = 0; i < nextSlots.length; i++) {
+      const slot = nextSlots[i];
+      if (!slot.autoRotate24h) continue;
+      const lastMs = slot.lastRotatedAt ? Date.parse(slot.lastRotatedAt) : 0;
+      const due = !lastMs || Number.isNaN(lastMs) || (nowMs - lastMs >= ROTATE_MS);
+      if (!due) continue;
+
+      const replacementId = await this.pickReplacementSpotlightId(excludedIds);
+      if (replacementId) {
+        nextSlots[i] = {
+          ...slot,
+          contentId: replacementId,
+          lastRotatedAt: nowIso,
+        };
+        excludedIds.add(replacementId);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      return this.setSpotlightSlotConfigs(nextSlots);
+    }
+    return slots;
+  },
+
+  async rotateSpotlightSlotNow(slotIndex: number): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
+    const slots = await this.getSpotlightSlotConfigs();
+    if (slotIndex < 0 || slotIndex >= slots.length) return slots;
+    const excludedIds = new Set(slots.map(s => s.contentId));
+    const replacementId = await this.pickReplacementSpotlightId(excludedIds);
+    if (!replacementId) return slots;
+
+    const nowIso = new Date().toISOString();
+    const nextSlots = slots.map((s, idx) =>
+      idx === slotIndex
+        ? { ...s, contentId: replacementId, lastRotatedAt: nowIso }
+        : s
+    );
+    return this.setSpotlightSlotConfigs(nextSlots);
+  },
+
+  async setSpotlightSlotAutoRotate(
+    slotIndex: number,
+    autoRotate24h: boolean
+  ): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
+    const slots = await this.getSpotlightSlotConfigs();
+    if (slotIndex < 0 || slotIndex >= slots.length) return slots;
+    const nowIso = new Date().toISOString();
+    const nextSlots = slots.map((s, idx) =>
+      idx === slotIndex
+        ? {
+            ...s,
+            autoRotate24h,
+            lastRotatedAt: s.lastRotatedAt || (autoRotate24h ? nowIso : null),
+          }
+        : s
+    );
+    return this.setSpotlightSlotConfigs(nextSlots);
+  },
+
+  async getSpotlights(): Promise<ContentRecord[]> {
+    const db = getAdapter();
+    try {
+      const slots = await this.checkAndRotateDueSpotlights();
+      const uniqueIds = Array.from(new Set(slots.map(s => s.contentId).filter(Boolean)));
       const items: ContentRecord[] = [];
 
       for (const id of uniqueIds) {
@@ -875,26 +1089,20 @@ export const contentRepository = {
   },
 
   async setSpotlights(contentIds: string[]): Promise<void> {
-    const db = getAdapter();
-    const now = new Date().toISOString();
-
-    const uniqueIds = Array.from(new Set(contentIds.map(id => String(id).trim()).filter(Boolean)));
-    const primaryId = uniqueIds[0] || '';
-    const jsonValue = JSON.stringify(uniqueIds);
-
-    await db.run(
-      `INSERT INTO app_settings (key, value, updated_at)
-       VALUES ('cinematic_spotlight_ids', ?, ?)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
-      [jsonValue, now]
-    );
-
-    await db.run(
-      `INSERT INTO app_settings (key, value, updated_at)
-       VALUES ('cinematic_spotlight_id', ?, ?)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
-      [primaryId, now]
-    );
+    const existing = await this.getSpotlightSlotConfigs();
+    const existingById = new Map(existing.map(s => [s.contentId, s]));
+    const slots = contentIds
+      .map(id => String(id).trim())
+      .filter(Boolean)
+      .map(cid => {
+        const prev = existingById.get(cid);
+        return {
+          contentId: cid,
+          autoRotate24h: prev ? prev.autoRotate24h : false,
+          lastRotatedAt: prev ? prev.lastRotatedAt : null,
+        };
+      });
+    await this.setSpotlightSlotConfigs(slots);
   },
 
   async getSpotlight(): Promise<ContentRecord | null> {

@@ -19,6 +19,9 @@ import {
   SlidersHorizontal,
   Clock,
   Star,
+  Eye,
+  EyeOff,
+  TrendingUp,
 } from 'lucide-react';
 
 interface AdminHomeCurationPageProps {
@@ -36,11 +39,12 @@ interface RowConfig {
   label: string;
   pinnedIds: string[];
   shuffleSeed: number;
+  hidden?: boolean;
   updatedAt: string;
 }
 
 export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () => {
-  const { showToast, catalog } = useApp();
+  const { showToast, catalog, refreshCatalog } = useApp();
   const [rowsMeta, setRowsMeta] = useState<RowMeta[]>([]);
   const [rowsMap, setRowsMap] = useState<Record<string, RowConfig>>({});
   const [selectedRowKey, setSelectedRowKey] = useState<string>('hero');
@@ -51,6 +55,10 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
   const [heroShuffleMode, setHeroShuffleMode] = useState<'imdb_top_100' | 'random'>('imdb_top_100');
   const [heroLastRotatedAt, setHeroLastRotatedAt] = useState<string | null>(null);
   const [heroShufflingMode, setHeroShufflingMode] = useState<'imdb_top_100' | 'random' | null>(null);
+  const [trendingTop3AutoRotate24h, setTrendingTop3AutoRotate24h] = useState<boolean>(false);
+  const [trendingTop3LastRotatedAt, setTrendingTop3LastRotatedAt] = useState<string | null>(null);
+  const [trendingTop3Ids, setTrendingTop3Ids] = useState<string[]>([]);
+  const [trendingTop3Rotating, setTrendingTop3Rotating] = useState<boolean>(false);
 
   // Catalog search picker for adding/pinning titles into the selected row
   const [pickerSearch, setPickerSearch] = useState<string>('');
@@ -77,6 +85,9 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
       setHeroAutoRotate24h(Boolean(res.curation?.heroAutoRotate24h));
       setHeroShuffleMode(res.curation?.heroShuffleMode === 'random' ? 'random' : 'imdb_top_100');
       setHeroLastRotatedAt(res.curation?.heroLastRotatedAt || null);
+      setTrendingTop3AutoRotate24h(Boolean(res.curation?.trendingTop3AutoRotate24h));
+      setTrendingTop3LastRotatedAt(res.curation?.trendingTop3LastRotatedAt || null);
+      setTrendingTop3Ids(Array.isArray(res.curation?.trendingTop3Ids) ? res.curation!.trendingTop3Ids! : []);
       if (res.rowsMeta?.length && !res.rowsMeta.some(r => r.key === selectedRowKey)) {
         setSelectedRowKey(res.rowsMeta[0].key);
       }
@@ -241,6 +252,68 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
       showToast(err?.message || 'Failed to shuffle Hero banners', 'error');
     } finally {
       setHeroShufflingMode(null);
+    }
+  };
+
+  const handleToggleRowVisibility = async (rowKey: string) => {
+    const meta = rowsMeta.find(m => m.key === rowKey);
+    const currentRow = rowsMap[rowKey] || {
+      key: rowKey,
+      label: meta?.label || rowKey,
+      pinnedIds: [],
+      shuffleSeed: 0,
+      hidden: false,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextHidden = !Boolean(currentRow.hidden);
+    await persistRow(
+      { ...currentRow, hidden: nextHidden },
+      nextHidden
+        ? `"${currentRow.label}" is now Hidden on Home Page`
+        : `"${currentRow.label}" is now Visible on Home Page`
+    );
+  };
+
+  const handleToggleTrendingTop3AutoRotate = async () => {
+    const next = !trendingTop3AutoRotate24h;
+    setTrendingTop3AutoRotate24h(next);
+    setSaving(true);
+    try {
+      const res = await api.admin.saveHomeCuration({ trendingTop3AutoRotate24h: next });
+      setTrendingTop3AutoRotate24h(Boolean(res?.curation?.trendingTop3AutoRotate24h ?? next));
+      if (res?.curation?.trendingTop3LastRotatedAt) {
+        setTrendingTop3LastRotatedAt(res.curation.trendingTop3LastRotatedAt);
+      }
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        next ? 'Trending #1–#3 24H IMDb Auto-Rotation enabled' : 'Trending #1–#3 24H Auto-Rotation paused',
+        'success'
+      );
+    } catch (err: any) {
+      setTrendingTop3AutoRotate24h(!next);
+      showToast(err?.message || 'Failed to update Trending Top 3 setting', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRotateTrendingTop3Now = async () => {
+    setTrendingTop3Rotating(true);
+    try {
+      const res = await api.admin.rotateTrendingTop3(trendingTop3AutoRotate24h);
+      if (res?.curation?.trendingTop3Ids) {
+        setTrendingTop3Ids(res.curation.trendingTop3Ids);
+      }
+      if (res?.curation?.trendingTop3LastRotatedAt) {
+        setTrendingTop3LastRotatedAt(res.curation.trendingTop3LastRotatedAt);
+      }
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      void refreshCatalog();
+      showToast('Updated Trending #1, #2 & #3 to highest IMDb rated titles!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to rotate Trending #1–#3', 'error');
+    } finally {
+      setTrendingTop3Rotating(false);
     }
   };
 
@@ -417,13 +490,40 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: isSelected ? '#F5C518' : '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {meta.label}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: isSelected ? '#F5C518' : cfg?.hidden ? '#9CA3AF' : '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textDecoration: cfg?.hidden ? 'line-through' : 'none' }}>
+                        {meta.label}
+                      </div>
+                      {cfg?.hidden && (
+                        <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(239, 68, 68, 0.2)', color: '#FCA5A5', flexShrink: 0 }}>
+                          HIDDEN
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '2px' }}>
                       {pinCount > 0 ? `${pinCount} pinned` : 'Auto sorted'}
                       {cfg?.shuffleSeed ? ' • Shuffled' : ''}
                     </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRowVisibility(meta.key)}
+                    title={cfg?.hidden ? `Unhide ${meta.label} on Home` : `Hide ${meta.label} from Home`}
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: '8px',
+                      backgroundColor: cfg?.hidden ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.14)',
+                      border: cfg?.hidden ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(16, 185, 129, 0.35)',
+                      color: cfg?.hidden ? '#FCA5A5' : '#34D399',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {cfg?.hidden ? <EyeOff size={13} /> : <Eye size={13} />}
                   </button>
 
                   <button
@@ -475,7 +575,28 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRowVisibility(activeRow.key)}
+                    disabled={saving}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      backgroundColor: activeRow.hidden ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.14)',
+                      border: activeRow.hidden ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(16, 185, 129, 0.35)',
+                      color: activeRow.hidden ? '#FCA5A5' : '#34D399',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {activeRow.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                    <span>{activeRow.hidden ? 'Hidden (Click to Unhide)' : 'Visible on Home'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => (activeRow.key === 'hero' ? handleHeroShuffleNow(heroShuffleMode) : handleShuffleRow(activeRow.key))}
@@ -517,6 +638,107 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
                   )}
                 </div>
               </div>
+
+              {activeRow.key === 'trending' && (
+                <div
+                  style={{
+                    marginBottom: '16px',
+                    padding: '14px',
+                    borderRadius: '12px',
+                    backgroundColor: 'rgba(16, 185, 129, 0.06)',
+                    border: '1px solid rgba(16, 185, 129, 0.28)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#34D399', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <TrendingUp size={14} />
+                        <span>Trending #1 / #2 / #3 — 24H IMDb Top 3 Auto-Rotation</span>
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '2px' }}>
+                        Ranks top IMDb titles and places #1 → #2 → #3 strictly at the front of Trending.{' '}
+                        {trendingTop3LastRotatedAt ? `Last rotated: ${new Date(trendingTop3LastRotatedAt).toLocaleString()}` : ''}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={handleToggleTrendingTop3AutoRotate}
+                        disabled={saving}
+                        style={{
+                          padding: '7px 14px',
+                          borderRadius: '999px',
+                          backgroundColor: trendingTop3AutoRotate24h ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.07)',
+                          border: trendingTop3AutoRotate24h ? '1px solid rgba(16, 185, 129, 0.6)' : '1px solid rgba(255, 255, 255, 0.16)',
+                          color: trendingTop3AutoRotate24h ? '#34D399' : '#D1D5DB',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {trendingTop3AutoRotate24h ? '24H IMDb Top 3: ON' : '24H IMDb Top 3: OFF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleRotateTrendingTop3Now}
+                        disabled={trendingTop3Rotating}
+                        style={{
+                          padding: '7px 14px',
+                          borderRadius: '8px',
+                          backgroundColor: '#10B981',
+                          color: '#07070A',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          border: 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {trendingTop3Rotating ? <Loader2 size={13} className="animate-spin" /> : <Star size={13} />}
+                        <span>Apply IMDb Top 3 Now</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+                    {[1, 2, 3].map((slotNum) => {
+                      const slotItem =
+                        catalog.find(c => c.trendingPosition === slotNum) ||
+                        (trendingTop3Ids[slotNum - 1]
+                          ? itemsById[trendingTop3Ids[slotNum - 1]] || catalog.find(c => c.id === trendingTop3Ids[slotNum - 1])
+                          : undefined);
+                      return (
+                        <div
+                          key={slotNum}
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: '8px',
+                            backgroundColor: 'rgba(0, 0, 0, 0.3)',
+                            border: '1px solid rgba(255, 255, 255, 0.08)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                          }}
+                        >
+                          <span style={{ fontSize: '12px', fontWeight: 900, color: '#F5C518', flexShrink: 0 }}>
+                            #{slotNum}
+                          </span>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {slotItem ? `${slotItem.title} (★ ${slotItem.rating?.toFixed(1) || '—'})` : 'Auto IMDb Top Rated'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {activeRow.key === 'hero' && (
                 <div

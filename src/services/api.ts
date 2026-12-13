@@ -346,6 +346,14 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     runtime: item.duration || item.runtime || undefined,
     seasonsCount: seasons.length > 0 ? seasons.length : (item.seasonsCount || item.seasons_count || undefined),
     language: item.language || 'Hindi',
+    originalLanguage: item.originalLanguage ?? item.original_language ?? null,
+    originCountries: Array.isArray(item.originCountries)
+      ? item.originCountries
+      : Array.isArray(item.origin_countries)
+        ? item.origin_countries
+        : Array.isArray(item.extendedDetails?.countries)
+          ? item.extendedDetails.countries
+          : undefined,
     genres: item.genres || [],
     price: priceRupees,
     customPrice: customPriceRupees,
@@ -615,11 +623,15 @@ export const api = {
         label: string;
         pinnedIds: string[];
         shuffleSeed: number;
+        hidden?: boolean;
         updatedAt: string;
       }>;
       heroAutoRotate24h?: boolean;
       heroShuffleMode?: 'imdb_top_100' | 'random';
       heroLastRotatedAt?: string | null;
+      trendingTop3AutoRotate24h?: boolean;
+      trendingTop3LastRotatedAt?: string | null;
+      trendingTop3Ids?: string[];
       updatedAt: string;
     } | null> {
       try {
@@ -1203,11 +1215,15 @@ export const api = {
             label: string;
             pinnedIds: string[];
             shuffleSeed: number;
+            hidden?: boolean;
             updatedAt: string;
           }>;
           heroAutoRotate24h?: boolean;
           heroShuffleMode?: 'imdb_top_100' | 'random';
           heroLastRotatedAt?: string | null;
+          trendingTop3AutoRotate24h?: boolean;
+          trendingTop3LastRotatedAt?: string | null;
+          trendingTop3Ids?: string[];
           updatedAt: string;
         };
       }>('/admin/home-curation');
@@ -1231,6 +1247,13 @@ export const api = {
       return request<{ success: boolean; curation: any }>('/admin/home-curation/hero-shuffle', {
         method: 'POST',
         body: JSON.stringify({ mode, heroAutoRotate24h }),
+      });
+    },
+
+    async rotateTrendingTop3(trendingTop3AutoRotate24h?: boolean) {
+      return request<{ success: boolean; curation: any }>('/admin/home-curation/trending-top3-rotate', {
+        method: 'POST',
+        body: JSON.stringify({ trendingTop3AutoRotate24h }),
       });
     },
 
@@ -1577,11 +1600,57 @@ export const api = {
 
     async getSpotlights(): Promise<ContentItem[]> {
       try {
-        const data = await request<{ success: boolean; spotlights: any[] }>('/admin/spotlights');
+        const data = await request<{ success: boolean; spotlights: any[]; slots?: any[] }>('/admin/spotlights');
         return (data.spotlights || []).map(adaptDbContentToFrontend);
       } catch {
         return [];
       }
+    },
+
+    async getSpotlightSlots(): Promise<{
+      spotlights: ContentItem[];
+      slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+    }> {
+      try {
+        const data = await request<{ success: boolean; spotlights: any[]; slots?: any[] }>('/admin/spotlights');
+        return {
+          spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
+          slots: Array.isArray(data.slots) ? data.slots : [],
+        };
+      } catch {
+        return { spotlights: [], slots: [] };
+      }
+    },
+
+    async updateSpotlightSlotAutoRotate(slotIndex: number, autoRotate24h: boolean) {
+      const data = await request<{
+        success: boolean;
+        message: string;
+        spotlights: any[];
+        slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+      }>(`/admin/spotlights/${slotIndex}/auto-rotate`, {
+        method: 'PATCH',
+        body: JSON.stringify({ autoRotate24h }),
+      });
+      return {
+        ...data,
+        spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
+      };
+    },
+
+    async rotateSpotlightSlotNow(slotIndex: number) {
+      const data = await request<{
+        success: boolean;
+        message: string;
+        spotlights: any[];
+        slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+      }>(`/admin/spotlights/${slotIndex}/rotate-now`, {
+        method: 'POST',
+      });
+      return {
+        ...data,
+        spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
+      };
     },
 
     async setSpotlight(contentId: string | null): Promise<{ success: boolean; message: string; spotlight: ContentItem | null }> {

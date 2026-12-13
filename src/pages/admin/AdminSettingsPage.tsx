@@ -182,7 +182,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           </div>
         </div>
 
-        {/* Section 2: Financial & Support */}
+        {/* Section 2: Financial Currency */}
         <div
           style={{
             backgroundColor: 'var(--bg-surface, #12121A)',
@@ -193,7 +193,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         >
           <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#FFFFFF', marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <HelpCircle size={20} style={{ color: 'var(--brand-gold, #F5C518)' }} />
-            <span>Currency & Customer Support</span>
+            <span>Currency Settings</span>
           </h2>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '18px' }}>
@@ -205,29 +205,6 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
                 type="text"
                 value={currencySymbol}
                 onChange={e => setCurrencySymbol(e.target.value)}
-                required
-                style={{
-                  width: '100%',
-                  marginTop: '6px',
-                  padding: '12px 14px',
-                  borderRadius: '8px',
-                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  color: '#FFFFFF',
-                  fontSize: '14px',
-                  boxSizing: 'border-box'
-                }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: '12px', fontWeight: 700, color: '#9CA3AF', textTransform: 'uppercase' }}>
-                Support Contact Email
-              </label>
-              <input
-                type="email"
-                value={supportEmail}
-                onChange={e => setSupportEmail(e.target.value)}
                 required
                 style={{
                   width: '100%',
@@ -380,7 +357,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         {/* Section 3A: Source Engine v2 Providers, Strategy & Live Tester */}
         <SourceEnginePanel onToast={showToast} />
 
-        {/* Section 4: Social Links & Community */}
+        {/* Section 4: Socials & Community */}
         <div
           id="social-links-section"
           style={{
@@ -393,13 +370,18 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px', flexWrap: 'wrap', gap: '12px' }}>
             <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Share2 size={20} style={{ color: 'var(--brand-gold, #F5C518)' }} />
-              <span>Social Links &amp; Community Channels</span>
+              <span>Socials &amp; Community</span>
             </h2>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 saveSocials(socials);
-                showToast('Social links saved and synchronized!', 'success');
+                try {
+                  await api.admin.updateSettings({ support_email: supportEmail.trim() });
+                  showToast('Socials & Support Contact Email saved!', 'success');
+                } catch {
+                  showToast('Social links saved locally!', 'info');
+                }
               }}
               style={{
                 display: 'inline-flex',
@@ -421,10 +403,35 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
           </div>
 
           <p style={{ fontSize: '13px', color: '#9CA3AF', marginBottom: '20px' }}>
-            Configure external social networks and the official Telegram broadcast channel. The Telegram link instantly updates the homepage Telegram promo card and community buttons across the mobile menu.
+            Manage social community links and official Support Contact Email shown across the platform.
           </p>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '18px' }}>
+            {/* Support Contact Email */}
+            <div style={{ padding: '16px', borderRadius: '12px', backgroundColor: 'rgba(245, 197, 24, 0.06)', border: '1px solid rgba(245, 197, 24, 0.25)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 800, color: '#F5C518', textTransform: 'uppercase' }}>
+                <HelpCircle size={15} />
+                <span>Support Contact Email</span>
+              </label>
+              <input
+                type="email"
+                value={supportEmail}
+                onChange={e => setSupportEmail(e.target.value)}
+                required
+                placeholder="support@flopshow.tv"
+                style={{
+                  width: '100%',
+                  marginTop: '8px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#FFFFFF',
+                  fontSize: '13.5px',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
             {/* Telegram Channel */}
             <div style={{ padding: '16px', borderRadius: '12px', backgroundColor: 'rgba(34, 158, 217, 0.07)', border: '1px solid rgba(34, 158, 217, 0.25)' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase' }}>

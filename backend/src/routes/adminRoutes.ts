@@ -941,8 +941,11 @@ adminRouter.get('/spotlight', requirePermission('catalog'), async (_req, res, ne
 
 adminRouter.get('/spotlights', requirePermission('catalog'), async (_req, res, next) => {
   try {
-    const spotlights = await adminService.getSpotlights();
-    res.json({ success: true, spotlights });
+    const [spotlights, slots] = await Promise.all([
+      adminService.getSpotlights(),
+      adminService.getSpotlightSlots(),
+    ]);
+    res.json({ success: true, spotlights, slots });
   } catch (err) {
     next(err);
   }
@@ -976,11 +979,56 @@ adminRouter.put('/spotlights', requirePermission('catalog'), async (req, res, ne
     const { contentIds } = req.body;
     const ids = Array.isArray(contentIds) ? contentIds : [];
     await adminService.setSpotlights(ids);
-    const spotlights = await adminService.getSpotlights();
+    const [spotlights, slots] = await Promise.all([
+      adminService.getSpotlights(),
+      adminService.getSpotlightSlots(),
+    ]);
     res.json({
       success: true,
       message: 'Cinematic Spotlight selections updated successfully.',
       spotlights,
+      slots,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.patch('/spotlights/:index/auto-rotate', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const slotIndex = parseInt(param(req.params.index), 10);
+    if (Number.isNaN(slotIndex) || slotIndex < 0) {
+      return res.status(400).json({ success: false, message: 'Invalid spotlight slot index.' });
+    }
+    const autoRotate24h = Boolean(req.body?.autoRotate24h);
+    const slots = await adminService.setSpotlightSlotAutoRotate(slotIndex, autoRotate24h);
+    const spotlights = await adminService.getSpotlights();
+    res.json({
+      success: true,
+      message: autoRotate24h
+        ? `Spotlight Slot #${slotIndex + 1} 24H auto-rotation enabled.`
+        : `Spotlight Slot #${slotIndex + 1} 24H auto-rotation paused.`,
+      spotlights,
+      slots,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/spotlights/:index/rotate-now', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const slotIndex = parseInt(param(req.params.index), 10);
+    if (Number.isNaN(slotIndex) || slotIndex < 0) {
+      return res.status(400).json({ success: false, message: 'Invalid spotlight slot index.' });
+    }
+    const slots = await adminService.rotateSpotlightSlotNow(slotIndex);
+    const spotlights = await adminService.getSpotlights();
+    res.json({
+      success: true,
+      message: `Spotlight Slot #${slotIndex + 1} rotated without duplicates.`,
+      spotlights,
+      slots,
     });
   } catch (err) {
     next(err);
@@ -1679,6 +1727,20 @@ adminRouter.post('/home-curation/hero-shuffle', requirePermission('catalog'), as
     const autoRotate =
       typeof req.body?.heroAutoRotate24h === 'boolean' ? req.body.heroAutoRotate24h : undefined;
     const curation = await homeCurationService.rotateHeroNow(mode, autoRotate);
+    res.json({ success: true, curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Trending #1/#2/#3 IMDb Top 3 24H Auto-Rotation & Immediate Sync
+adminRouter.post('/home-curation/trending-top3-rotate', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const autoRotate =
+      typeof req.body?.trendingTop3AutoRotate24h === 'boolean'
+        ? req.body.trendingTop3AutoRotate24h
+        : undefined;
+    const curation = await homeCurationService.rotateTrendingTop3Now(autoRotate);
     res.json({ success: true, curation });
   } catch (err) {
     next(err);

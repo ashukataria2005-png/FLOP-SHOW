@@ -243,7 +243,7 @@ export const AdminResetPage: React.FC<AdminResetPageProps> = ({ onNavigateTab: _
             </h3>
           </div>
           <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: '#E5E7EB', lineHeight: 1.8 }}>
-            <li><strong>Movies &amp; Web Series</strong> (all 300+ catalog titles intact)</li>
+            <li><strong>All movies, web series &amp; catalog titles (100% preserved — never deleted)</strong></li>
             <li><strong>Episodes, Seasons &amp; Media</strong> (all video streams intact)</li>
             <li><strong>Posters &amp; Backdrops</strong> (all visual assets preserved)</li>
             <li><strong>Advertisement Media Library</strong> (all photos &amp; videos intact)</li>
@@ -251,7 +251,7 @@ export const AdminResetPage: React.FC<AdminResetPageProps> = ({ onNavigateTab: _
             <li><strong>User Accounts &amp; Authentication</strong> (all accounts safe)</li>
           </ul>
           <div style={{ marginTop: '14px', fontSize: '12px', color: '#6EE7B7', fontStyle: 'italic' }}>
-            ✓ Platform content, streaming infrastructure, and media files remain 100% untouched.
+            ✓ Reset ONLY clears Admin financial transaction records. All catalog titles and media remain 100% untouched.
           </div>
         </div>
       </div>
@@ -593,15 +593,15 @@ export const AdminResetPage: React.FC<AdminResetPageProps> = ({ onNavigateTab: _
                 marginBottom: '18px'
               }}
             >
-              <strong>CRITICAL SYSTEM ACTION:</strong> This will completely clear and delete ALL records from:
+              <strong>ADMIN FINANCIAL TRANSACTIONS RESET ONLY:</strong> This action ONLY clears Admin financial transaction records:
               <ul style={{ margin: '6px 0 0', paddingLeft: '18px' }}>
-                <li><code>upi_payment_requests</code> (All pending/approved/rejected payments)</li>
-                <li><code>subscriptions</code> (All VIP plans history)</li>
-                <li><code>watch_passes</code> (All Watch Pass purchases)</li>
-                <li><code>purchases</code> (All title purchases)</li>
-                <li><code>wallet_transactions</code> (All wallet deposit &amp; spend ledger)</li>
+                <li><code>upi_payment_requests</code> (Pending/approved/rejected payment transactions)</li>
+                <li><code>subscriptions</code> (VIP plan transaction logs)</li>
+                <li><code>watch_passes</code> (Watch Pass order transactions)</li>
+                <li><code>purchases</code> (Individual title order transactions)</li>
+                <li><code>wallet_transactions</code> (Wallet deposit &amp; spend ledger)</li>
               </ul>
-              All user wallet balances will be reset to <strong>₹0</strong>. Total revenue, profit metrics, total subscriptions, and active pass counts will be reset to <strong>0</strong>.
+              All wallet balances and cumulative revenue counters reset to <strong>0</strong>. Zero catalog titles are touched.
             </div>
 
             <div
@@ -615,7 +615,7 @@ export const AdminResetPage: React.FC<AdminResetPageProps> = ({ onNavigateTab: _
                 marginBottom: '20px'
               }}
             >
-              ✓ <strong>STRICT PROTECTION GUARANTEE:</strong> User accounts, catalog titles (movies &amp; web series), media streams, episodes, and admin accounts will <strong>NEVER</strong> be deleted.
+              ✓ <strong>STRICTLY PRESERVED &amp; NEVER DELETED:</strong> All movies, web series &amp; catalog titles (100% preserved — never deleted), episodes, media streams, user accounts, and admin accounts.
             </div>
 
             <div style={{ marginBottom: '22px' }}>

@@ -38,6 +38,8 @@ export interface ContentItem {
   runtime?: string; // e.g. "2h 08m" (movies)
   seasonsCount?: number; // e.g. 2 (series)
   language: string; // e.g. "Hindi"
+  originalLanguage?: string | null;
+  originCountries?: string[];
   genres: string[]; // e.g. ["Drama", "Thriller"]
   categories?: string[];
   price: number; // in INR e.g. 30 or 35, 0 = free

@@ -197,6 +197,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
   const [activeServerId, setActiveServerId] = useState<string>(initialDefaultServerId);
   const failedServerIdsRef = useRef<Set<string>>(new Set());
+  const embedLoadedRef = useRef<boolean>(false);
+  const [embedSlowBanner, setEmbedSlowBanner] = useState<boolean>(false);
 
   useEffect(() => {
     failedServerIdsRef.current.clear();
@@ -221,6 +223,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     );
     if (nextCandidate) {
       setErrorMessage(null);
+      setEmbedSlowBanner(false);
+      embedLoadedRef.current = false;
       setIsInitialLoading(true);
       setActiveServerId(nextCandidate.id);
       showToast('Server badal raha hai…', 'info');
@@ -228,6 +232,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     }
     return false;
   }, [activeServerId, serverOptions, activeUrl, showToast]);
+
+  const tryAdvanceNextServerRef = useRef(tryAdvanceNextServer);
+  tryAdvanceNextServerRef.current = tryAdvanceNextServer;
 
   // Derived loading state for backwards compatibility
   const isLoading = isInitialLoading || isBuffering;
@@ -552,6 +559,29 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, [recordProgress]);
 
+  const seekToInitialTimeRef = useRef(seekToInitialTime);
+  seekToInitialTimeRef.current = seekToInitialTime;
+
+  // 12-second embed fetch/load watchdog: switch server if stalled or surface recovery action
+  useEffect(() => {
+    if (!isEmbed || isYouTube || showPrerollAd || !activeUrl) {
+      setEmbedSlowBanner(false);
+      return;
+    }
+    embedLoadedRef.current = false;
+    setEmbedSlowBanner(false);
+    const timer = window.setTimeout(() => {
+      if (!embedLoadedRef.current) {
+        if (!tryAdvanceNextServerRef.current()) {
+          setEmbedSlowBanner(true);
+        }
+      } else {
+        setEmbedSlowBanner(true);
+      }
+    }, 12000);
+    return () => window.clearTimeout(timer);
+  }, [activeUrl, isEmbed, isYouTube, showPrerollAd]);
+
   // Initialize video stream: Dynamic hls.js import for HLS or native HTML5 <video>
   // Pause main media initialization until first-party Admin pre-roll ad completes.
   useEffect(() => {
@@ -567,20 +597,20 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       stallTimerRef.current = null;
     }
 
-    // 6-second loadeddata watchdog with no frames -> auto-advance to next server
+    // 12-second loadeddata watchdog with no frames -> auto-advance to next server cleanly
     stallTimerRef.current = window.setTimeout(() => {
       if (cancelled || hasRenderedFrameRef.current) return;
       if (video.currentTime > 0 || (video.readyState >= 2 && !video.paused)) {
         hasRenderedFrameRef.current = true;
         return;
       }
-      if (!tryAdvanceNextServer()) {
+      if (!tryAdvanceNextServerRef.current()) {
         setIsInitialLoading(false);
         setIsBuffering(false);
         setIsPlaying(false);
         setErrorMessage('Stream stalled with no video frames. Please retry playback.');
       }
-    }, 6000);
+    }, 12000);
 
     const isHls = isHlsStreamUrl(activeUrl, source?.mimeType, activeServer?.kind || source?.format);
 
@@ -631,7 +661,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 setActiveAudioTrack(typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : 0);
               }
 
-              seekToInitialTime(video);
+              seekToInitialTimeRef.current(video);
               video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
             });
 
@@ -669,7 +699,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                 default:
                   hls.destroy();
                   hlsRef.current = null;
-                  if (!tryAdvanceNextServer()) {
+                  if (!tryAdvanceNextServerRef.current()) {
                     setIsInitialLoading(false);
                     setIsBuffering(false);
                     setIsPlaying(false);
@@ -704,7 +734,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [activeUrl, activeServer?.kind, isYouTube, isEmbed, source?.format, source?.initialTimeSeconds, source?.maxResolution, source?.mimeType, seekToInitialTime, tryAdvanceNextServer, showPrerollAd]);
+  }, [activeUrl, activeServer?.kind, isYouTube, isEmbed, source?.format, source?.maxResolution, source?.mimeType, showPrerollAd]);
 
   // Record embed playback start immediately in Continue Watching (once pre-roll ad finishes)
   useEffect(() => {
@@ -1151,6 +1181,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             allowFullScreen
             referrerPolicy="origin"
             loading="eager"
+            onLoad={() => {
+              embedLoadedRef.current = true;
+            }}
             style={{
               width: '100%',
               height: '100%',
@@ -1161,6 +1194,50 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               transition: 'transform 0.2s ease',
             }}
           />
+          {embedSlowBanner && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: '22px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 45,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                padding: '9px 14px',
+                borderRadius: '9999px',
+                backgroundColor: 'rgba(12, 12, 18, 0.9)',
+                border: '1px solid rgba(245, 197, 24, 0.5)',
+                color: '#FFFFFF',
+                fontSize: '12px',
+                fontWeight: 700,
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.7)',
+              }}
+            >
+              <span style={{ color: '#F5C518' }}>Server slow — tap to switch server or retry</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!tryAdvanceNextServerRef.current()) {
+                    handleRetry();
+                  }
+                }}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#F5C518',
+                  color: '#0E0E12',
+                  border: 'none',
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Switch / Retry
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         /* ------------------------------------------------------------------ */

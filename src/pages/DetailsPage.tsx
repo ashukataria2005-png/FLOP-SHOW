@@ -276,11 +276,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const accentHex = theme === 'netflix-red' ? 'E50914' : DEFAULT_ACCENT_HEX;
 
+  const getProgressRef = useRef(getProgress);
+  getProgressRef.current = getProgress;
+  const [slowServerBanner, setSlowServerBanner] = useState(false);
+
   const activeProviderChain = useMemo(() => {
     if (!resolvedTmdbId) return [];
     const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const ep = inlineEpisode || defaultSeriesEpisode;
-    const saved = getProgress(currentItem.id, ep?.id);
+    const saved = getProgressRef.current(currentItem.id, ep?.id);
     const resumeSec =
       saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
     return buildProviderChain(
@@ -290,7 +294,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       ep?.episodeNumber || 1,
       { themeHex: accentHex, startAt: resumeSec }
     );
-  }, [resolvedTmdbId, currentItem.type, currentItem.id, inlineEpisode, defaultSeriesEpisode, accentHex, getProgress]);
+  }, [
+    resolvedTmdbId,
+    currentItem.type,
+    currentItem.id,
+    inlineEpisode?.id,
+    inlineEpisode?.seasonNumber,
+    inlineEpisode?.episodeNumber,
+    defaultSeriesEpisode?.id,
+    accentHex,
+  ]);
+
+  const activeProviderChainRef = useRef(activeProviderChain);
+  activeProviderChainRef.current = activeProviderChain;
 
   const activeProvider = activeProviderChain[providerIndex] || activeProviderChain[0];
   const prefetchUrl = activeProviderChain[0]?.url || '';
@@ -311,10 +327,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
 
   const advanceToNextProvider = useCallback(() => {
-    const failedProvider = activeProviderChain[providerIndex]?.provider || 'unknown';
+    const chain = activeProviderChainRef.current;
+    const failedProvider = chain[providerIndex]?.provider || 'unknown';
     const nextIdx = providerIndex + 1;
-    if (nextIdx < activeProviderChain.length) {
-      const nextProvider = activeProviderChain[nextIdx];
+    if (nextIdx < chain.length) {
+      const nextProvider = chain[nextIdx];
       api.logs.reportClientError({
         source: 'player',
         context: 'ProviderFailover',
@@ -323,6 +340,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         provider: failedProvider,
         message: 'Provider failed or timed out; advancing to next source',
       });
+      setSlowServerBanner(false);
       setProviderIndex(nextIdx);
       setInlineEmbedUrl(nextProvider.url);
       iframeLoadedRef.current = false;
@@ -339,9 +357,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         provider: failedProvider,
         message: `All playback sources failed for title "${currentItem.title}"`,
       });
+      setSlowServerBanner(false);
       setAllProvidersFailed(true);
     }
-  }, [providerIndex, activeProviderChain, resolvedTmdbId, currentItem.id, currentItem.title]);
+  }, [providerIndex, resolvedTmdbId, currentItem.id, currentItem.title]);
 
   // Reset inline player state when navigating to a different title
   useEffect(() => {
@@ -452,7 +471,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     if (checkingAccess || !canWatch || isInlineRevealed) return;
     if (!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) return;
 
-    const saved = getProgress(currentItem.id);
+    const saved = getProgressRef.current(currentItem.id);
     let targetEp = defaultSeriesEpisode;
     if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
       if (saved?.episodeId) {
@@ -485,9 +504,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     canWatch,
     isInlineRevealed,
     resolvedTmdbId,
-    currentItem,
-    defaultSeriesEpisode,
-    getProgress,
+    currentItem.id,
+    defaultSeriesEpisode?.id,
   ]);
 
   useEffect(() => {
@@ -509,32 +527,27 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     [resolvedTmdbId, currentItem.id, currentItem.title]
   );
 
-  // Silent 15s auto-advance through the 5 providers (vidprime -> vidnest -> vixsrc -> vidfast -> vidlink)
+  // Explicit 12-second fetch/load timeout & slow-server fallback (prevents infinite "FETCHING DATA" loops)
   useEffect(() => {
-    if (!isInlineRevealed || allProvidersFailed || activeProviderChain.length === 0) {
+    if (!isInlineRevealed || allProvidersFailed) {
+      setSlowServerBanner(false);
       return;
     }
-    if (iframeLoadedRef.current && !iframeErroredRef.current) {
-      return;
-    }
+    const chain = activeProviderChainRef.current;
+    if (chain.length === 0) return;
+
+    setSlowServerBanner(false);
     const timer = window.setTimeout(() => {
-      if (iframeLoadedRef.current && !iframeErroredRef.current) return;
-      const nextIdx = providerIndex + 1;
-      if (nextIdx < activeProviderChain.length) {
-        const nextProvider = activeProviderChain[nextIdx];
-        iframeLoadedRef.current = false;
-        iframeErroredRef.current = false;
-        setProviderIndex(nextIdx);
-        setInlineEmbedUrl(nextProvider.url);
-        if (inlineIframeRef.current) {
-          inlineIframeRef.current.src = nextProvider.url;
-        }
+      if (!iframeLoadedRef.current || iframeErroredRef.current) {
+        // Iframe failed to load within 12s -> auto-advance to next server cleanly
+        advanceToNextProvider();
       } else {
-        setAllProvidersFailed(true);
+        // Iframe shell loaded, surface non-intrusive switch/retry option in case upstream stalls on FETCHING DATA
+        setSlowServerBanner(true);
       }
-    }, 15000);
+    }, 12000);
     return () => window.clearTimeout(timer);
-  }, [isInlineRevealed, providerIndex, allProvidersFailed, activeProviderChain]);
+  }, [isInlineRevealed, providerIndex, allProvidersFailed, advanceToNextProvider]);
 
   const revealInlineEmbed = (episode?: Episode, resetIndex = false) => {
     if (!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) {
@@ -874,7 +887,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Revealed player top-right fullscreen control (zero provider branding) */}
+        {/* Revealed player top-right controls: slow-server switch pill + fullscreen (zero provider branding) */}
         {isInlineRevealed && (
           <div
             style={{
@@ -887,6 +900,25 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               gap: '8px',
             }}
           >
+            {slowServerBanner && (
+              <button
+                type="button"
+                onClick={advanceToNextProvider}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '9999px',
+                  backgroundColor: 'rgba(18, 18, 28, 0.88)',
+                  border: '1px solid rgba(245, 197, 24, 0.5)',
+                  color: '#F5C518',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                Server slow — Switch server
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

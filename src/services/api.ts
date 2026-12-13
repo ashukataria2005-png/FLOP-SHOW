@@ -165,6 +165,10 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
+    ...(typeof window !== 'undefined' &&
+    ((window as any).__FLOPSHOW_ANDROID_APK__ || /; wv\)/i.test(navigator.userAgent || ''))
+      ? { 'X-Client-Platform': 'android-apk' }
+      : {}),
     ...(options.headers as Record<string, string>)
   };
 

@@ -23,6 +23,7 @@ import {
   ProviderHealthState,
   SourceEngineConfig,
   SourceStrategy,
+  mergeWithDefaultProviders,
   saveStoredPublicProviders,
 } from '../../../lib/sources/providers';
 import { api } from '../../services/api';
@@ -123,9 +124,9 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
         const cfg = res.config;
         setStrategy(cfg.strategy || local?.strategy || DEFAULT_SOURCE_ENGINE_CONFIG.strategy);
         setTestTmdbId(cfg.testTmdbId || local?.testTmdbId || DEFAULT_TEST_TMDB_ID);
-        const sorted = [...(cfg.providers?.length ? cfg.providers : DEFAULT_PROVIDERS)].sort(
-          (a, b) => a.priority - b.priority
-        );
+        const sorted = mergeWithDefaultProviders(
+          cfg.providers?.length ? cfg.providers : DEFAULT_PROVIDERS
+        ).sort((a, b) => a.priority - b.priority);
         setProviders(sorted.map((p, idx) => ({ ...p, priority: idx + 1 })));
       } catch {
         const local = loadLocalOverride();
@@ -134,7 +135,7 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
           if (local.testTmdbId) setTestTmdbId(local.testTmdbId);
           if (Array.isArray(local.providers) && local.providers.length > 0) {
             setProviders(
-              [...local.providers]
+              mergeWithDefaultProviders(local.providers)
                 .sort((a, b) => a.priority - b.priority)
                 .map((p, idx) => ({ ...p, priority: idx + 1 }))
             );

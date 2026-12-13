@@ -9,7 +9,6 @@ import {
   Loader2,
   Shield,
   HelpCircle,
-  RotateCcw,
   Share2,
   Send,
   Instagram,
@@ -21,11 +20,12 @@ import {
 import { getSavedSocials, saveSocials, SocialLinks } from '../../utils/socials';
 
 interface AdminSettingsPageProps {
-  onNavigateTab: (tab: string, param?: string) => void;
+  onNavigateTab?: (tab: string, param?: string) => void;
 }
 
-export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigateTab }) => {
+export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
   const { theme, setTheme, plansEnabled, setPlansEnabled, showToast } = useApp();
+  const [activeTab, setActiveTab] = useState<'general' | 'socials'>('general');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -107,18 +107,74 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
   return (
     <div style={{ padding: '32px 24px', maxWidth: '1000px', margin: '0 auto' }}>
       {/* Header */}
-      <div style={{ marginBottom: '32px' }}>
+      <div style={{ marginBottom: '20px' }}>
         <h1 style={{ fontSize: '28px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em', marginBottom: '6px' }}>
           Application Settings & Controls
         </h1>
         <p style={{ fontSize: '14px', color: '#9CA3AF' }}>
-          Configure global platform branding, default streaming player resolutions, contact channels, and system modes.
+          Configure global platform branding, default streaming servers, contact email, and community links.
         </p>
       </div>
 
+      {/* Section Tabs */}
+      <div
+        style={{
+          display: 'inline-flex',
+          gap: '8px',
+          padding: '6px',
+          borderRadius: '12px',
+          backgroundColor: 'rgba(255, 255, 255, 0.04)',
+          border: '1px solid rgba(255, 255, 255, 0.08)',
+          marginBottom: '24px'
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('general')}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 16px',
+            borderRadius: '8px',
+            border: 'none',
+            cursor: 'pointer',
+            fontSize: '13.5px',
+            fontWeight: 700,
+            backgroundColor: activeTab === 'general' ? 'var(--brand-gold, #F5C518)' : 'transparent',
+            color: activeTab === 'general' ? '#0E0E12' : '#D1D5DB',
+          }}
+        >
+          <Sliders size={15} />
+          <span>General Settings</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('socials')}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 16px',
+            borderRadius: '8px',
+            border: 'none',
+            cursor: 'pointer',
+            fontSize: '13.5px',
+            fontWeight: 700,
+            backgroundColor: activeTab === 'socials' ? 'var(--brand-gold, #F5C518)' : 'transparent',
+            color: activeTab === 'socials' ? '#0E0E12' : '#D1D5DB',
+          }}
+        >
+          <Share2 size={15} />
+          <span>Socials &amp; Community</span>
+        </button>
+      </div>
+
       <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
-        {/* App Theme Section */}
-        <AppThemeSelector />
+        {activeTab === 'general' && (
+          <>
+            {/* App Theme Section */}
+            <AppThemeSelector />
 
         {/* Section 1: Platform Branding */}
         <div
@@ -355,9 +411,12 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
         </div>
 
         {/* Section 3A: Source Engine v2 Providers, Strategy & Live Tester */}
-        <SourceEnginePanel onToast={showToast} />
+            <SourceEnginePanel onToast={showToast} />
+          </>
+        )}
 
-        {/* Section 4: Socials & Community */}
+        {activeTab === 'socials' && (
+          /* Section 4: Socials & Community */
         <div
           id="social-links-section"
           style={{
@@ -585,58 +644,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
               />
             </div>
           </div>
-        </div>
-
-        {/* Danger Zone: Complete Financial & Transaction Records Reset */}
-        <div
-          style={{
-            backgroundColor: 'rgba(239, 68, 68, 0.05)',
-            borderRadius: '16px',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            padding: '22px 24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '16px'
-          }}
-        >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 6px', borderRadius: '4px', backgroundColor: '#DC2626', color: '#FFF' }}>
-                DANGER ZONE
-              </span>
-              <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-                Complete Financial &amp; Transaction Reset
-              </h3>
-            </div>
-            <p style={{ fontSize: '13px', color: '#9CA3AF', margin: 0 }}>
-              Purge all payment requests, subscriptions, watch passes, purchases, and wallet records. Protected by a mandatory "CONFIRM" modal.
-            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('admin-reset')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 18px',
-              borderRadius: '8px',
-              backgroundColor: '#DC2626',
-              border: 'none',
-              color: '#FFFFFF',
-              fontSize: '13px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              boxShadow: '0 2px 10px rgba(220, 38, 38, 0.3)'
-            }}
-          >
-            <RotateCcw size={15} />
-            <span>Complete Financial Reset</span>
-          </button>
-        </div>
+        )}
 
         {/* Save Button */}
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

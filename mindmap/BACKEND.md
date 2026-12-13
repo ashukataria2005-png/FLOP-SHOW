@@ -10,7 +10,7 @@
 - `authRoutes.ts` (`/api/auth`, `/api/admin/login`) — Login, register, `/me`, token refresh
 - `contentRoutes.ts` (`/api/content`, `/api/settings`, `/api/spotlights`) — Public catalog, genres, spotlights, `GET /home-curation`, theme, ads config, public settings (`plansEnabled`, `apkDownloadUrl`) with `Cache-Control` headers
 - `mediaRoutes.ts` (`/api/media`) — Playable media resolution & entitlement gating (respects `plans_enabled === 'false'`)
-- `sourcesRoutes.ts` (`/api/sources`) — `GET /` resolved sources, public `GET /public-config` (cached VidLink sole default embed config), admin `GET/PUT /config`, `GET /health`, `GET /test`
+- `sourcesRoutes.ts` (`/api/sources`) — `GET /` resolved sources, public `GET /public-config` (cached **`VidPrime` (`https://vidprime.top`)** sole default embed config), admin `GET/PUT /config`, `GET /health`, `GET /test`
 - `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress` (Continue Watching `LIMIT 10`), Watch History
 - `paymentRoutes.ts` (`/api/payments`, `/api/telegram/webhook`) — UPI config, payment request submission, `telegramWebhookHandler` (`approve_pay:` / `reject_pay:` + `/start`)
 - `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission
@@ -26,7 +26,7 @@
 - `paymentRequestService.ts` — Unified transactional UPI approval (`approvePayment`, `rejectPayment`) across `MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION` with stackable expiry extension onto active subscriptions/passes
 - `telegramService.ts` — DB-first Telegram credentials (`app_settings`), default startup seeding, `setWebhook`, `sendPaymentAlert`, `answerCallbackQuery`, `updateMessageStatus`
 - `metadataEnricherWorker.ts` — Autonomous 24/7 1-minute scheduler enriching 1 unchecked title per minute via TMDB (`append_to_response=credits,videos,release_dates/content_ratings`), syncing seasons/episodes, storing rich `extra_json` and tracking status in `metadata_enrichment_checklist`
-- `homeCurationService.ts` — Persists curated Home row order, category `hidden` visibility flags, strictly 6-item Hero Banner pinned IDs, `heroAutoRotate24h`, `heroShuffleMode` (`'imdb_top_100' | 'random'`), `trendingTop3AutoRotate24h` / `trendingTop3Ids` (#1–#3 IMDb Top 3 rotation), lazy/scheduled 24h auto-rotation, and shuffle seeds in `app_settings` (`home_curation_config`)
+- `homeCurationService.ts` — Persists curated Home row order, category `hidden` visibility flags, `mainHeroId` (`home_hero_id` / `is_hero` without clobbering Main Hero on unrelated row saves), strictly 6-item Hero Banner pinned IDs, `heroAutoRotate24h`, `heroShuffleMode` (`'imdb_top_100' | 'random'`), `trendingTop3AutoRotate24h` / `trendingTop3Ids` (#1–#3 IMDb Top 3 modern `>= 2016` non-serial rotation), lazy/scheduled 24h auto-rotation, and shuffle seeds in `app_settings` (`home_curation_config`)
 - `catalogSyncService.ts` — TMDB-driven `expandCatalogTo2000`, `importCustomCatalog` (configurable type/count/years/region), `expandLatestIndianCatalog` (2022–2026 Indian Web Series & Bollywood/Regional movies), `syncAllTmdbMetadata`, and `getTmdbDirectory`
 - `errorLogService.ts` — Private developer-only internal error logger writing server & player/client failures to `backend/logs/error_log.log` and root `error_log` (never exposed publicly)
 - `mediaService.ts`, `contentService.ts`, `adminService.ts`, `subscriptionService.ts`, `watchPassService.ts`, `libraryService.ts`

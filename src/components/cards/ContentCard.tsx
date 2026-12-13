@@ -80,7 +80,7 @@ export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSel
             zIndex: 2
           }}
         >
-          {item.trendingPosition === 1 && (
+          {(item.trendingPosition === 1 || item.trendingPosition === 2 || item.trendingPosition === 3) && (
             <span
               style={{
                 fontSize: '10px',
@@ -88,12 +88,17 @@ export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSel
                 letterSpacing: '0.04em',
                 padding: '3px 7px',
                 borderRadius: '4px',
-                backgroundColor: 'var(--brand-gold, #F5C518)',
+                backgroundColor:
+                  item.trendingPosition === 1
+                    ? 'var(--brand-gold, #F5C518)'
+                    : item.trendingPosition === 2
+                      ? '#E5E7EB'
+                      : '#F59E0B',
                 color: '#0E0E12',
                 boxShadow: '0 2px 8px rgba(0,0,0,0.5)'
               }}
             >
-              #1 TRENDING
+              {`Trending #${item.trendingPosition}`}
             </span>
           )}
           {owned && <Badge type="OWNED" />}

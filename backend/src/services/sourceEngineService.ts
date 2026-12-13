@@ -612,7 +612,7 @@ function appendGuaranteedFallbacks(
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'vidlink') return 2;
+    if (s.provider === 'vidprime') return 2;
     return 3;
   };
 

@@ -92,10 +92,10 @@ export const DEFAULT_ACCENT_HEX = 'F5A623';
 
 export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
   {
-    id: 'vidlink',
-    label: 'vidlink',
-    baseUrl: 'https://vidlink.pro',
-    fallbackHosts: ['https://vidlink.pro'],
+    id: 'vidprime',
+    label: 'vidprime',
+    baseUrl: 'https://vidprime.top',
+    fallbackHosts: ['https://vidprime.top'],
     priority: 1,
     enabled: true,
     supportsDirect: false,
@@ -242,14 +242,27 @@ export function buildProviderEmbedUrl(
           : `${origin}/movie/${cleanId}`;
       break;
     }
-    case 'vidlink':
-    default: {
+    case 'vidlink': {
       const origin = customBase || 'https://vidlink.pro';
       const base =
         type === 'tv'
           ? `${origin}/tv/${cleanId}/${s}/${e}`
           : `${origin}/movie/${cleanId}`;
       const qs = new URLSearchParams({ primaryColor: theme, autoplay: 'true' });
+      builtUrl = `${base}?${qs.toString()}`;
+      break;
+    }
+    default: {
+      const origin = customBase || 'https://vidprime.top';
+      const base =
+        type === 'tv'
+          ? `${origin}/tv/${cleanId}/${s}/${e}`
+          : `${origin}/movie/${cleanId}`;
+      const qs = new URLSearchParams({ autoplay: '1', theme });
+      if (type === 'tv') {
+        qs.set('episodes', '1');
+        qs.set('autonext', '1');
+      }
       builtUrl = `${base}?${qs.toString()}`;
       break;
     }
@@ -401,17 +414,17 @@ export function mergeWithDefaultProviders(
     return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
   }
 
-  // Always normalize to VidLink as sole default embed provider (preserving admin baseUrl if explicitly customized for vidlink)
-  const vidlinkOverride = overrideProviders.find(
-    (p) => typeof p?.id === 'string' && p.id.trim().toLowerCase() === 'vidlink'
+  // Always normalize to VidPrime as sole default embed provider (preserving admin baseUrl if explicitly customized for vidprime)
+  const vidprimeOverride = overrideProviders.find(
+    (p) => typeof p?.id === 'string' && p.id.trim().toLowerCase() === 'vidprime'
   );
-  if (!vidlinkOverride || overrideProviders.some((p) => ['autoembed', 'embedsu', 'vidsrc'].includes(String(p?.id || '').toLowerCase()))) {
-    if (vidlinkOverride && typeof vidlinkOverride.baseUrl === 'string' && /^https?:\/\//i.test(vidlinkOverride.baseUrl.trim())) {
+  if (!vidprimeOverride || overrideProviders.some((p) => ['autoembed', 'embedsu', 'vidsrc', 'vidlink'].includes(String(p?.id || '').toLowerCase()))) {
+    if (vidprimeOverride && typeof vidprimeOverride.baseUrl === 'string' && /^https?:\/\//i.test(vidprimeOverride.baseUrl.trim())) {
       const def = DEFAULT_PROVIDERS[0];
       return [{
         ...def,
-        baseUrl: vidlinkOverride.baseUrl.trim().replace(/\/+$/, ''),
-        enabled: typeof vidlinkOverride.enabled === 'boolean' ? vidlinkOverride.enabled : true,
+        baseUrl: vidprimeOverride.baseUrl.trim().replace(/\/+$/, ''),
+        enabled: typeof vidprimeOverride.enabled === 'boolean' ? vidprimeOverride.enabled : true,
         priority: 1,
       }];
     }

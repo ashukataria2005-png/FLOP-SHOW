@@ -254,6 +254,8 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         setCurrentHero(res.hero || item);
         showToast(`"${item.title}" is now designated as Main Hero!`, 'success');
         refreshCatalog();
+        window.dispatchEvent(new Event('flopshow_hero_updated'));
+        window.dispatchEvent(new Event('flopshow_home_curation_updated'));
         // Update catalog local state so isHero flags match
         setCatalog(prev =>
           prev.map(c => ({
@@ -278,6 +280,8 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         setCurrentHero(null);
         showToast('Main Hero removed. No title is currently active as Main Hero.', 'info');
         refreshCatalog();
+        window.dispatchEvent(new Event('flopshow_hero_updated'));
+        window.dispatchEvent(new Event('flopshow_home_curation_updated'));
         setCatalog(prev =>
           prev.map(c => ({
             ...c,

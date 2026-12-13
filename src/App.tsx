@@ -38,6 +38,7 @@ import { AdminSecurityPage } from './pages/admin/AdminSecurityPage';
 import { AdminIngestionPage } from './pages/admin/AdminIngestionPage';
 import { AdminTelegramBotPage } from './pages/admin/AdminTelegramBotPage';
 import { AdminHomeCurationPage } from './pages/admin/AdminHomeCurationPage';
+import { AdminTrendingTop3Page } from './pages/admin/AdminTrendingTop3Page';
 import { PurchaseModal } from './components/purchase/PurchaseModal';
 import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { WatchPassModal } from './components/watchpass/WatchPassModal';
@@ -566,14 +567,15 @@ const AppContent: React.FC = () => {
           onExitAdmin={() => handleNavigate('discover')}
         >
           {currentTab === 'admin-dashboard' && <AdminDashboardPage onNavigateTab={handleNavigate} />}
-          {(currentTab === 'admin-content' || currentTab === 'admin-trending' || currentTab === 'admin-tmdb-directory') && (
+          {(currentTab === 'admin-content' || currentTab === 'admin-tmdb-directory') && (
             <AdminContentPage
               initialTypeFilter={adminParam === 'movie' ? 'MOVIE' : adminParam === 'series' ? 'SERIES' : 'ALL'}
-              initialTrendingFilter={currentTab === 'admin-trending' || adminParam === 'trending' ? 'TRENDING' : 'ALL'}
+              initialTrendingFilter={adminParam === 'trending' ? 'TRENDING' : 'ALL'}
               initialViewMode={currentTab === 'admin-tmdb-directory' ? 'tmdb_directory' : 'catalog'}
               onNavigateTab={handleNavigate}
             />
           )}
+          {currentTab === 'admin-trending' && <AdminTrendingTop3Page onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-free-content' && <AdminFreeContentPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-home-curation' && <AdminHomeCurationPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-hero' && <AdminHeroPage onNavigateTab={handleNavigate} />}

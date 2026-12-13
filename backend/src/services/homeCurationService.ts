@@ -17,6 +17,7 @@ export interface HomeRowCurationEntry {
 
 export interface HomeCurationConfig {
   rows: Record<string, HomeRowCurationEntry>;
+  mainHeroId?: string | null;
   heroAutoRotate24h: boolean;
   heroShuffleMode: HeroShuffleMode;
   heroLastRotatedAt: string | null;
@@ -77,6 +78,7 @@ function buildDefaultConfig(): HomeCurationConfig {
   }
   return {
     rows,
+    mainHeroId: null,
     heroAutoRotate24h: false,
     heroShuffleMode: 'imdb_top_100',
     heroLastRotatedAt: null,
@@ -98,21 +100,15 @@ function fisherYatesShuffle<T>(arr: T[]): T[] {
 
 async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   const db = getAdapter();
-  const { rows } = await db.query(
-    `SELECT value, updated_at FROM app_settings WHERE key IN (?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at');`,
-    [SETTINGS_KEY]
-  );
-
-  // Also check explicit setting keys
+  // Also check explicit setting keys (including home_hero_id for Main Hero sync)
   const { rows: settingsRows } = await db.query(
-    `SELECT key, value FROM app_settings WHERE key IN (?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at', 'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at');`,
+    `SELECT key, value FROM app_settings WHERE key IN (?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at', 'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at', 'home_hero_id');`,
     [SETTINGS_KEY]
   );
   const map = new Map<string, string>();
   for (const r of settingsRows as Array<{ key: string; value: string }>) {
     map.set(r.key, r.value);
   }
-  void rows;
 
   const base = buildDefaultConfig();
   const rawJson = map.get(SETTINGS_KEY);
@@ -184,6 +180,20 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   if (tLast) {
     base.trendingTop3LastRotatedAt = tLast;
   }
+  const explicitHeroId = map.get('home_hero_id')?.trim() || '';
+  if (explicitHeroId) {
+    base.mainHeroId = explicitHeroId;
+  } else {
+    try {
+      const { rows: heroColRows } = await db.query(
+        `SELECT id FROM content WHERE is_hero = 1 LIMIT 1;`
+      );
+      const fallbackHeroRow = (heroColRows as Array<{ id?: string }>)[0];
+      base.mainHeroId = fallbackHeroRow?.id || null;
+    } catch {
+      base.mainHeroId = null;
+    }
+  }
 
   return base;
 }
@@ -197,6 +207,9 @@ async function pickHeroPoolIds(
     SELECT id, rating, release_year
     FROM content
     WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
+      AND COALESCE(release_year, 0) >= 2016
+      AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%soap%'
+      AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%serial%'
       AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
     ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, created_at DESC
     LIMIT 600;
@@ -301,6 +314,7 @@ export const homeCurationService = {
 
     const nextConfig: HomeCurationConfig = {
       rows: mergedRows,
+      mainHeroId: current.mainHeroId ?? null,
       heroAutoRotate24h: nextAutoRotate,
       heroShuffleMode: nextMode,
       heroLastRotatedAt: nextLastRotated,
@@ -352,16 +366,18 @@ export const homeCurationService = {
       );
     }
 
-    // Mirror strictly max 6 hero pinnedIds into legacy hero_carousel_ids setting
+    // Mirror strictly max 6 hero pinnedIds into legacy hero_carousel_ids setting without clobbering Admin Main Hero
     const heroPins = (nextConfig.rows.hero?.pinnedIds || []).slice(0, MAX_HERO_ITEMS);
-    if (heroPins.length > 0) {
+    if (heroPins.length > 0 && input.rows?.hero) {
       await db.run(
         `INSERT INTO app_settings (key, value, updated_at)
          VALUES ('hero_carousel_ids', ?, ?)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
         [JSON.stringify(heroPins), now]
       );
-      await contentRepository.setHero(heroPins[0]).catch(() => {});
+      if (!current.mainHeroId) {
+        await contentRepository.setHero(heroPins[0]).catch(() => {});
+      }
     }
 
     return nextConfig;
@@ -407,6 +423,9 @@ export const homeCurationService = {
       SELECT id, rating, display_priority, release_year
       FROM content
       WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
+        AND COALESCE(release_year, 0) >= 2016
+        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%soap%'
+        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%serial%'
         AND ((poster IS NOT NULL AND poster != '') OR (backdrop IS NOT NULL AND backdrop != ''))
       ORDER BY COALESCE(rating, 0) DESC, COALESCE(display_priority, 0) DESC, COALESCE(release_year, 0) DESC
       LIMIT 30;

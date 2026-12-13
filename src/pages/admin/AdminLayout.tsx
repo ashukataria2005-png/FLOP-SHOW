@@ -114,7 +114,7 @@ const navGroups: NavGroup[] = [
       { id: 'admin-home-curation', label: 'Home Rows & Shuffle', icon: Sparkles, permission: 'catalog' },
       { id: 'admin-hero', label: 'Hero Banner', icon: Crown, permission: 'hero' },
       { id: 'admin-top10', label: 'Top 10 Rankings', icon: Flame, permission: 'top10' },
-      { id: 'admin-trending', label: 'Trending #1', icon: TrendingUp, permission: 'catalog' },
+      { id: 'admin-trending', label: 'Trending #1 / #2 / #3', icon: TrendingUp, permission: 'catalog' },
       { id: 'admin-spotlight', label: 'Cinematic Spotlight', icon: Sparkles, permission: 'spotlight' }
     ]
   },

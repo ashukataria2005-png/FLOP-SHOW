@@ -837,7 +837,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             onLoad={() => {
               iframeLoadedRef.current = true;
               iframeErroredRef.current = false;
-              const pName = activeProvider?.provider || 'autoembed';
+              const pName = activeProvider?.provider || 'vidprime';
               emitInlineTtff(pName);
               if (pName === 'vidnest') {
                 sendVidnestCommand(inlineIframeRef.current, 'play');

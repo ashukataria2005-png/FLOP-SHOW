@@ -29,6 +29,7 @@ interface HomeCurationRowState {
 
 interface HomeCurationState {
   rows: Record<string, HomeCurationRowState>;
+  mainHeroId?: string | null;
   heroAutoRotate24h?: boolean;
   heroShuffleMode?: 'imdb_top_100' | 'random';
   heroLastRotatedAt?: string | null;
@@ -36,6 +37,39 @@ interface HomeCurationState {
   trendingTop3LastRotatedAt?: string | null;
   trendingTop3Ids?: string[];
   updatedAt: string;
+}
+
+function isClassicOrSerialForHome(c: ContentItem): boolean {
+  if ((c.releaseYear || 0) < 2016) {
+    return true;
+  }
+  const genresLower = (c.genres || []).map(g => g.trim().toLowerCase());
+  const catLower = (c.categoryLabel || '').toLowerCase();
+  const titleLower = (c.title || '').toLowerCase();
+  const descLower = (c.description || '').toLowerCase();
+
+  if (
+    genresLower.some(g =>
+      g.includes('soap') ||
+      g === 'tv serial' ||
+      g === 'daily soap' ||
+      g === 'serial' ||
+      g.includes('classic serial') ||
+      g.includes('natak')
+    )
+  ) {
+    return true;
+  }
+
+  if (/\b(soap|soap opera|daily soap|tv serial|serial|classic serial|natak|doordarshan)\b/i.test(catLower)) {
+    return true;
+  }
+
+  if (/\b(daily soap|tv serial|soap opera|classic serial|doordarshan)\b/i.test(`${titleLower} ${descLower}`)) {
+    return true;
+  }
+
+  return false;
 }
 
 function deterministicShuffle<T>(arr: T[], seed: number): T[] {
@@ -91,6 +125,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   const activeCatalog = catalog || [];
   const [spotlights, setSpotlights] = useState<ContentItem[]>(() => cachedSpotlights);
   const [homeCuration, setHomeCuration] = useState<HomeCurationState | null>(null);
+  const [mainHero, setMainHero] = useState<ContentItem | null>(null);
 
   useEffect(() => {
     const loadCuration = () => {
@@ -98,9 +133,19 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         if (res) setHomeCuration(res);
       }).catch(() => {});
     };
+    const loadMainHero = () => {
+      api.content.getHero().then(hero => {
+        setMainHero(hero || null);
+      }).catch(() => {});
+    };
     loadCuration();
+    loadMainHero();
     window.addEventListener('flopshow_home_curation_updated', loadCuration);
-    return () => window.removeEventListener('flopshow_home_curation_updated', loadCuration);
+    window.addEventListener('flopshow_hero_updated', loadMainHero);
+    return () => {
+      window.removeEventListener('flopshow_home_curation_updated', loadCuration);
+      window.removeEventListener('flopshow_hero_updated', loadMainHero);
+    };
   }, []);
 
   // Hero Carousel multi-selection IDs persisted in localStorage and synced via events
@@ -197,12 +242,43 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
   const heroCarouselItems = React.useMemo(() => {
     const indianLangs = new Set(['hindi', 'telugu', 'tamil', 'malayalam', 'kannada', 'marathi', 'bengali', 'punjabi']);
-    const recentCatalog = activeCatalog.filter(
-      c => (c.releaseYear || 0) >= 2024 && Boolean(c.backdropUrl || c.posterUrl)
+    const modernMediaWithArt = activeCatalog.filter(
+      c => !isClassicOrSerialForHome(c) && Boolean(c.backdropUrl || c.posterUrl)
     );
+    const recentCatalog = modernMediaWithArt.filter(c => (c.releaseYear || 0) >= 2024);
     const fallbackPool = recentCatalog.length >= 6
       ? recentCatalog
-      : activeCatalog.filter(c => (c.releaseYear || 0) >= 2020 && Boolean(c.backdropUrl || c.posterUrl));
+      : modernMediaWithArt.filter(c => (c.releaseYear || 0) >= 2018).length >= 6
+        ? modernMediaWithArt.filter(c => (c.releaseYear || 0) >= 2018)
+        : modernMediaWithArt;
+
+    const explicitMainHero: ContentItem | null = (() => {
+      const curationHeroId = homeCuration?.mainHeroId;
+      if (curationHeroId) {
+        const fromCat = activeCatalog.find(c => c.id === curationHeroId);
+        if (fromCat) return fromCat;
+      }
+      if (mainHero) {
+        return activeCatalog.find(c => c.id === mainHero.id) || mainHero;
+      }
+      return activeCatalog.find(c => c.isHero) || null;
+    })();
+
+    const prependMainHeroAndCap = (slides: ContentItem[]): ContentItem[] => {
+      const out: ContentItem[] = [];
+      const seen = new Set<string>();
+      if (explicitMainHero && Boolean(explicitMainHero.backdropUrl || explicitMainHero.posterUrl)) {
+        seen.add(explicitMainHero.id);
+        out.push(explicitMainHero);
+      }
+      for (const s of slides) {
+        if (!s || seen.has(s.id)) continue;
+        seen.add(s.id);
+        out.push(s);
+        if (out.length >= 6) break;
+      }
+      return out.slice(0, 6);
+    };
 
     const curationHeroRow = homeCuration?.rows?.hero;
     if (curationHeroRow && Array.isArray(curationHeroRow.pinnedIds) && curationHeroRow.pinnedIds.length > 0) {
@@ -217,7 +293,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         }
       }
       if (selectedList.length > 0) {
-        return selectedList.slice(0, 6);
+        return prependMainHeroAndCap(selectedList);
       }
     }
 
@@ -234,14 +310,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         }
       }
       if (selectedList.length > 0) {
-        return selectedList.slice(0, 6);
+        return prependMainHeroAndCap(selectedList);
       }
     }
 
     const useImdbTop100Pool = homeCuration?.heroShuffleMode === 'imdb_top_100';
     const sortedPool = useImdbTop100Pool
-      ? [...activeCatalog]
-          .filter(c => Boolean(c.backdropUrl || c.posterUrl))
+      ? [...modernMediaWithArt]
           .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.releaseYear || 0) - (a.releaseYear || 0))
           .slice(0, 100)
       : [...fallbackPool].sort((a, b) => {
@@ -259,7 +334,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       : sortedPool;
 
     const pool = sortedRecent.slice(0, useImdbTop100Pool ? 100 : 30);
-    if (pool.length === 0) return [];
+    if (pool.length === 0) {
+      return explicitMainHero ? [explicitMainHero] : [];
+    }
 
     const slideCount = Math.min(6, pool.length);
     const startOffset = curationHeroRow?.shuffleSeed ? 0 : (sixHourBucket * slideCount) % pool.length;
@@ -267,8 +344,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     for (let i = 0; i < slideCount; i++) {
       rotated.push(pool[(startOffset + i) % pool.length]);
     }
-    return rotated.slice(0, 6);
-  }, [activeCatalog, carouselIds, sixHourBucket, homeCuration]);
+    return prependMainHeroAndCap(rotated);
+  }, [activeCatalog, carouselIds, sixHourBucket, homeCuration, mainHero]);
 
   // ── In-progress: latest 10 items sorted strictly by updatedAt DESC ─────────
   const inProgressItems = React.useMemo(() => {
@@ -314,6 +391,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
   // Memoize all Home slices (excluding pre-2000 clutter & prioritizing 2022-2026 Indian content first)
   const {
+    modernHomeCatalog,
     top10CuratedOverride,
     trendingItems,
     latestIndianSeries,
@@ -395,9 +473,12 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return hasIndiaCountry || hasIndianLang;
     };
 
-    // Keep Home feeds focused on modern cinema (>= 2000) so pre-2000 titles don't clutter carousels
-    const homeCatalog = activeCatalog.filter(c => (c.releaseYear || 0) >= 2000);
+    // Keep Home feeds focused on modern OTT/cinema (>= 2016) & exclude classic Indian TV serials/soaps (still 100% searchable)
+    const homeCatalog = activeCatalog.filter(c => !isClassicOrSerialForHome(c));
     const prioritizedHome = [...homeCatalog].sort((a, b) => {
+      const aModernOtt = (a.releaseYear || 0) >= 2018 ? 1 : 0;
+      const bModernOtt = (b.releaseYear || 0) >= 2018 ? 1 : 0;
+      if (bModernOtt !== aModernOtt) return bModernOtt - aModernOtt;
       const aRecentIndian = ((a.releaseYear || 0) >= 2022 && isStrictlyIndianOrigin(a)) ? 1 : 0;
       const bRecentIndian = ((b.releaseYear || 0) >= 2022 && isStrictlyIndianOrigin(b)) ? 1 : 0;
       if (bRecentIndian !== aRecentIndian) return bRecentIndian - aRecentIndian;
@@ -472,13 +553,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       const hit = findByTrendSlot(slot);
       if (hit && !trendingTop3Set.has(hit.id)) {
         trendingTop3Set.add(hit.id);
-        trendingTop3Ordered.push(hit);
+        trendingTop3Ordered.push(
+          hit.trendingPosition === slot ? hit : { ...hit, trendingPosition: slot }
+        );
       }
     }
     const baseTrendingRest = applyRowCuration(
       'trending',
       prioritizedHome.filter(c => !trendingTop3Set.has(c.id))
-    ).filter(c => !trendingTop3Set.has(c.id));
+    )
+      .filter(c => !trendingTop3Set.has(c.id))
+      .map(c => (c.trendingPosition ? { ...c, trendingPosition: undefined } : c));
     const trending = [...trendingTop3Ordered, ...baseTrendingRest].slice(0, 24);
 
     const top10RowCfg = homeCuration?.rows?.top10;
@@ -488,6 +573,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         : undefined;
 
     return {
+      modernHomeCatalog: prioritizedHome,
       top10CuratedOverride: curatedTop10Override,
       trendingItems: trending,
       latestIndianSeries: curatedIndianSeriesRaw,
@@ -955,7 +1041,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     contentRows.splice(
       safeTop10Index,
       0,
-      <Top10Row key="top10-daily-row" catalog={activeCatalog} onSelect={onSelectItem} overrideItems={top10CuratedOverride} />
+      <Top10Row key="top10-daily-row" catalog={modernHomeCatalog} onSelect={onSelectItem} overrideItems={top10CuratedOverride} />
     );
 
     // ── Elevated Telegram Promo Card directly after Top 10 Row ─────────────────

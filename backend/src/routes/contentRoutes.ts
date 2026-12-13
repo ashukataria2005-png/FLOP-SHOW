@@ -113,7 +113,7 @@ contentRouter.get('/', async (req, res, next) => {
 contentRouter.get('/hero', async (_req, res, next) => {
   try {
     const hero = await contentService.getHero();
-    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=30');
     res.json({ hero });
   } catch (err) {
     next(err);
@@ -168,7 +168,7 @@ contentRouter.get('/theme', async (_req, res, next) => {
 contentRouter.get('/home-curation', async (_req, res, next) => {
   try {
     const curation = await homeCurationService.getConfig();
-    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=30');
     res.json({ curation });
   } catch (err) {
     next(err);

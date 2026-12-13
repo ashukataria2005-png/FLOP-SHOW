@@ -629,6 +629,7 @@ export const api = {
       heroAutoRotate24h?: boolean;
       heroShuffleMode?: 'imdb_top_100' | 'random';
       heroLastRotatedAt?: string | null;
+      mainHeroId?: string | null;
       trendingTop3AutoRotate24h?: boolean;
       trendingTop3LastRotatedAt?: string | null;
       trendingTop3Ids?: string[];
@@ -1221,6 +1222,7 @@ export const api = {
           heroAutoRotate24h?: boolean;
           heroShuffleMode?: 'imdb_top_100' | 'random';
           heroLastRotatedAt?: string | null;
+          mainHeroId?: string | null;
           trendingTop3AutoRotate24h?: boolean;
           trendingTop3LastRotatedAt?: string | null;
           trendingTop3Ids?: string[];

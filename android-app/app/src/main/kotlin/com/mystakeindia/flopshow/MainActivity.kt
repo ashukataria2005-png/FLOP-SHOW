@@ -65,6 +65,25 @@ class MainActivity : Activity() {
     private var pendingOtaApkUrl: String? = null
     private var updatePromptShown = false
     private var otaDownloading = false
+    private var hasPausedOnce = false
+
+    private fun withFreshCacheBuster(rawUrl: String): String {
+        return try {
+            val parsed = Uri.parse(rawUrl)
+            val builder = parsed.buildUpon().clearQuery()
+            for (name in parsed.queryParameterNames) {
+                if (name == "_v") continue
+                for (value in parsed.getQueryParameters(name)) {
+                    builder.appendQueryParameter(name, value)
+                }
+            }
+            builder.appendQueryParameter("_v", System.currentTimeMillis().toString())
+            builder.build().toString()
+        } catch (_: Exception) {
+            val sep = if (rawUrl.contains("?")) "&" else "?"
+            "$rawUrl${sep}_v=${System.currentTimeMillis()}"
+        }
+    }
 
     private fun isTopLevelHostAllowed(hostRaw: String?): Boolean {
         val host = hostRaw?.lowercase()?.trim() ?: return false
@@ -129,7 +148,14 @@ class MainActivity : Activity() {
             val fallback = Runnable { stopRefreshingSpinner() }
             refreshFallbackRunnable = fallback
             mainHandler.postDelayed(fallback, 8000L)
-            webView.reload()
+            webView.clearCache(true)
+            val currentUrl = webView.url
+            val targetUrl = if (!currentUrl.isNullOrBlank() && isTopLevelHostAllowed(Uri.parse(currentUrl).host)) {
+                withFreshCacheBuster(currentUrl)
+            } else {
+                withFreshCacheBuster(LIVE_APP_URL)
+            }
+            webView.loadUrl(targetUrl)
         }
 
         val settings: WebSettings = webView.settings
@@ -138,7 +164,7 @@ class MainActivity : Activity() {
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = false
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
@@ -254,10 +280,11 @@ class MainActivity : Activity() {
             } catch (_: Exception) {}
         }
 
+        webView.clearCache(true)
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
-            webView.loadUrl(LIVE_APP_URL)
+            webView.loadUrl(withFreshCacheBuster(LIVE_APP_URL))
         }
 
         checkForAppUpdateOnLaunch()
@@ -452,12 +479,28 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    override fun onPause() {
+        hasPausedOnce = true
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         val pendingUrl = pendingOtaApkUrl
         if (pendingUrl != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
             pendingOtaApkUrl = null
             downloadAndInstallApk(pendingUrl)
+            return
+        }
+        if (hasPausedOnce && ::webView.isInitialized && customView == null && !otaDownloading) {
+            hasPausedOnce = false
+            webView.clearCache(true)
+            val currentUrl = webView.url
+            if (!currentUrl.isNullOrBlank() && isTopLevelHostAllowed(Uri.parse(currentUrl).host)) {
+                webView.loadUrl(withFreshCacheBuster(currentUrl))
+            } else {
+                webView.loadUrl(withFreshCacheBuster(LIVE_APP_URL))
+            }
         }
     }
 

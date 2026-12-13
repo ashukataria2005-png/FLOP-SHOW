@@ -101,7 +101,7 @@ export function createServer(): Express {
     credentials: true,
     optionsSuccessStatus: 204,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform', 'Cache-Control', 'Pragma'],
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type']
   }));
   app.use(express.json());
@@ -292,18 +292,26 @@ export function createServer(): Express {
     contentRouter(req, res, next);
   });
   app.get('/api/spotlights', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     req.url = '/spotlights' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
   app.get('/api/settings', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     req.url = '/settings' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
   app.get('/api/settings/public', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     req.url = '/settings' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
   app.get('/api/ads/active', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     req.url = '/ads' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
@@ -365,7 +373,8 @@ export function createServer(): Express {
                 ? parsed.updatedAt.trim()
                 : new Date().toISOString();
 
-            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
             res.json({ versionCode, versionName, downloadUrl, updatedAt });
             return;
           } catch {
@@ -407,7 +416,8 @@ export function createServer(): Express {
                 updatedAt?: unknown;
               };
               const versionCode = Number(meta.versionCode) || 1;
-              res.setHeader('Cache-Control', 'no-store');
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+              res.setHeader('Pragma', 'no-cache');
               res.json({
                 versionCode,
                 versionName:
@@ -427,7 +437,8 @@ export function createServer(): Express {
       // Safe fallback
     }
 
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     res.json({
       versionCode: 1,
       versionName: '1.0.0',

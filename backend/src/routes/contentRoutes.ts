@@ -5,7 +5,13 @@ import { homeCurationService } from '../services/homeCurationService.js';
 
 export const contentRouter = Router();
 
-const PUBLIC_CACHE_HEADER = 'public, max-age=60, stale-while-revalidate=300';
+const PUBLIC_CACHE_HEADER = 'no-store, no-cache, must-revalidate, proxy-revalidate';
+
+contentRouter.use((_req, res, next) => {
+  res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
 
 // GET /api/content/featured
 contentRouter.get('/featured', async (_req, res, next) => {
@@ -113,7 +119,8 @@ contentRouter.get('/', async (req, res, next) => {
 contentRouter.get('/hero', async (_req, res, next) => {
   try {
     const hero = await contentService.getHero();
-    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=30');
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+    res.setHeader('Pragma', 'no-cache');
     res.json({ hero });
   } catch (err) {
     next(err);
@@ -168,7 +175,8 @@ contentRouter.get('/theme', async (_req, res, next) => {
 contentRouter.get('/home-curation', async (_req, res, next) => {
   try {
     const curation = await homeCurationService.getConfig();
-    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=30');
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+    res.setHeader('Pragma', 'no-cache');
     res.json({ curation });
   } catch (err) {
     next(err);
@@ -185,7 +193,8 @@ contentRouter.get('/settings', async (_req, res, next) => {
       rawApkUrl && rawApkUrl !== '/app-release.apk' && /^https?:\/\//i.test(rawApkUrl)
         ? rawApkUrl
         : 'https://flop-show-1.onrender.com/api/app/download-apk';
-    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+    res.setHeader('Pragma', 'no-cache');
     res.json({
       plansEnabled,
       plans_enabled: plansEnabled,

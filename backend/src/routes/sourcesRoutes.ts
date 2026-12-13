@@ -93,6 +93,8 @@ sourcesRouter.get('/', optionalAuth, async (req: AuthenticatedRequest, res: Resp
       fast,
     });
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     res.json({
       tmdbId,
       type: mediaType,
@@ -117,7 +119,8 @@ sourcesRouter.get(
   async (_req: AuthenticatedRequest, res: Response, next) => {
     try {
       const cfg = await getSourceEngineConfig();
-      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
       res.json({
         success: true,
         config: {

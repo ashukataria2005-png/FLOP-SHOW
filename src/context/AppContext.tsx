@@ -779,13 +779,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         api.content.getAdsConfig().then(ads => {
           lastAdsSigRef.current = JSON.stringify(ads);
           setAdsConfig(ads);
+          saveToStorage('flopshow_ads_config_v1', ads);
         }),
         4000
       ),
       withStartupTimeout(
         api.content.getHomeCuration().then(cur => {
-          if (cur?.updatedAt) {
-            lastCurationSigRef.current = cur.updatedAt;
+          if (cur) {
+            lastCurationSigRef.current = JSON.stringify({
+              updatedAt: cur.updatedAt,
+              mainHeroId: cur.mainHeroId || null,
+              trendingTop3Ids: cur.trendingTop3Ids || [],
+              rows: cur.rows || {},
+            });
           }
         }),
         4000
@@ -874,9 +880,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let cancelled = false;
     let lastRunAt = 0;
 
-    const runSilentSync = async () => {
+    const runSilentSync = async (forceImmediate = false) => {
       const now = Date.now();
-      if (now - lastRunAt < 12_000 || cancelled) return;
+      const minGap = forceImmediate ? 1_500 : 12_000;
+      if (now - lastRunAt < minGap || cancelled) return;
       lastRunAt = now;
 
       const [pubRes, adsRes, curRes, catRes, srcRes] = await Promise.allSettled([
@@ -886,6 +893,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         withStartupTimeout(api.content.list({ all: true, limit: 5000 }), 8000),
         withStartupTimeout(api.sources.getPublicConfig(), 5000),
       ]);
+      void refreshMonetizationConfig().catch(() => {});
 
       if (cancelled) return;
 
@@ -915,24 +923,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (sig !== lastAdsSigRef.current) {
           lastAdsSigRef.current = sig;
           setAdsConfig(adsRes.value);
+          saveToStorage('flopshow_ads_config_v1', adsRes.value);
         }
       }
 
       if (curRes.status === 'fulfilled' && curRes.value) {
-        const sig = curRes.value.updatedAt || JSON.stringify(curRes.value.rows || {});
-        if (sig && sig !== lastCurationSigRef.current) {
+        const sig = JSON.stringify({
+          updatedAt: curRes.value.updatedAt,
+          mainHeroId: curRes.value.mainHeroId || null,
+          trendingTop3Ids: curRes.value.trendingTop3Ids || [],
+          rows: curRes.value.rows || {},
+        });
+        if (sig !== lastCurationSigRef.current) {
           lastCurationSigRef.current = sig;
+          if (Array.isArray(curRes.value.rows?.hero?.pinnedIds)) {
+            saveToStorage('flopshow_hero_carousel_ids', curRes.value.rows.hero.pinnedIds.slice(0, 6));
+          }
           window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+          window.dispatchEvent(new Event('flopshow_hero_updated'));
         }
       }
 
-      if (catRes.status === 'fulfilled' && Array.isArray(catRes.value) && catRes.value.length > 0) {
+      if (catRes.status === 'fulfilled' && Array.isArray(catRes.value)) {
         const items = catRes.value;
-        const headSig = items
-          .slice(0, 20)
-          .map(i => `${i.id}:${i.title}:${i.price}:${i.trendingPosition || ''}:${i.posterUrl || ''}:${i.backdropUrl || ''}`)
+        const catalogSig = items
+          .slice(0, 40)
+          .map(i => `${i.id}:${i.title}:${i.price}:${i.trendingPosition || ''}:${i.isHero ? 1 : 0}:${i.posterUrl || ''}:${i.backdropUrl || ''}`)
           .join('|');
-        const sig = `${items.length}::${headSig}`;
+        const sig = `${items.length}::${catalogSig}`;
         if (sig !== lastCatalogSigRef.current) {
           lastCatalogSigRef.current = sig;
           setCatalog(items);
@@ -942,20 +960,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     const intervalId = window.setInterval(() => {
-      void runSilentSync();
+      void runSilentSync(false);
     }, 25_000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void runSilentSync();
+        void runSilentSync(true);
       }
     };
+    const handleFocus = () => {
+      void runSilentSync(true);
+    };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
 
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 

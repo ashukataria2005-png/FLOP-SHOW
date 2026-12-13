@@ -131,6 +131,32 @@ interface RequestOptions extends RequestInit {
   _isRetry?: boolean;
 }
 
+function isCacheBustedEndpoint(endpoint: string): boolean {
+  const clean = endpoint.split('?')[0].toLowerCase();
+  return (
+    clean.startsWith('/content') ||
+    clean.startsWith('/api/content') ||
+    clean.startsWith('/sources') ||
+    clean.startsWith('/api/sources') ||
+    clean.startsWith('/settings') ||
+    clean.startsWith('/api/settings') ||
+    clean.startsWith('/plans') ||
+    clean.startsWith('/api/plans') ||
+    clean.startsWith('/subscriptions') ||
+    clean.startsWith('/watch-passes') ||
+    clean.startsWith('/monetization') ||
+    clean === '/hero' ||
+    clean === '/spotlight' ||
+    clean === '/spotlights' ||
+    clean === '/ads/active'
+  );
+}
+
+function appendCacheBuster(targetUrl: string): string {
+  const sep = targetUrl.includes('?') ? '&' : '?';
+  return `${targetUrl}${sep}_t=${Date.now()}`;
+}
+
 /**
  * Standard HTTP Request Wrapper for FLOPSHOW API
  * Robust session handling:
@@ -177,6 +203,14 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 
   const method = String(options.method || 'GET').toUpperCase();
+  const isGet = method === 'GET';
+  const shouldBustGet = isGet && isCacheBustedEndpoint(endpoint);
+
+  if (isGet) {
+    headers['Cache-Control'] = headers['Cache-Control'] || 'no-cache, no-store, must-revalidate';
+    headers['Pragma'] = headers['Pragma'] || 'no-cache';
+  }
+
   const canRetryGatewayStatus =
     !options._isRetry &&
     !options.signal?.aborted &&
@@ -186,9 +220,11 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   let response!: Response;
 
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    const requestUrl = shouldBustGet ? appendCacheBuster(url) : url;
     try {
-      response = await fetch(url, {
+      response = await fetch(requestUrl, {
         ...options,
+        cache: options.cache || (isGet ? 'no-store' : undefined),
         credentials: options.credentials || 'omit',
         headers
       });

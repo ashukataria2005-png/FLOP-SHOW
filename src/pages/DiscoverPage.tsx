@@ -28,6 +28,9 @@ interface HomeCurationRowState {
 
 interface HomeCurationState {
   rows: Record<string, HomeCurationRowState>;
+  heroAutoRotate24h?: boolean;
+  heroShuffleMode?: 'imdb_top_100' | 'random';
+  heroLastRotatedAt?: string | null;
   updatedAt: string;
 }
 
@@ -206,14 +209,15 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         if (found && !seen.has(found.id)) {
           seen.add(found.id);
           selectedList.push(found);
+          if (selectedList.length >= 6) break;
         }
       }
       if (selectedList.length > 0) {
-        return selectedList;
+        return selectedList.slice(0, 6);
       }
     }
 
-    // Manual admin overrides (only include recent >= 2020 titles)
+    // Manual admin overrides (only include recent >= 2020 titles, strictly max 6)
     if (carouselIds.length > 0) {
       const selectedList: ContentItem[] = [];
       const seen = new Set<string>();
@@ -222,28 +226,35 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         if (found && !seen.has(found.id)) {
           seen.add(found.id);
           selectedList.push(found);
+          if (selectedList.length >= 6) break;
         }
       }
       if (selectedList.length > 0) {
-        return selectedList;
+        return selectedList.slice(0, 6);
       }
     }
 
-    const sortedRecentNatural = [...fallbackPool].sort((a, b) => {
-      if ((b.releaseYear || 0) !== (a.releaseYear || 0)) {
-        return (b.releaseYear || 0) - (a.releaseYear || 0);
-      }
-      const aIndian = indianLangs.has((a.language || '').toLowerCase()) ? 1 : 0;
-      const bIndian = indianLangs.has((b.language || '').toLowerCase()) ? 1 : 0;
-      if (bIndian !== aIndian) return bIndian - aIndian;
-      return (b.rating || 0) - (a.rating || 0);
-    });
+    const useImdbTop100Pool = homeCuration?.heroShuffleMode === 'imdb_top_100';
+    const sortedPool = useImdbTop100Pool
+      ? [...activeCatalog]
+          .filter(c => Boolean(c.backdropUrl || c.posterUrl))
+          .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.releaseYear || 0) - (a.releaseYear || 0))
+          .slice(0, 100)
+      : [...fallbackPool].sort((a, b) => {
+          if ((b.releaseYear || 0) !== (a.releaseYear || 0)) {
+            return (b.releaseYear || 0) - (a.releaseYear || 0);
+          }
+          const aIndian = indianLangs.has((a.language || '').toLowerCase()) ? 1 : 0;
+          const bIndian = indianLangs.has((b.language || '').toLowerCase()) ? 1 : 0;
+          if (bIndian !== aIndian) return bIndian - aIndian;
+          return (b.rating || 0) - (a.rating || 0);
+        });
 
     const sortedRecent = curationHeroRow?.shuffleSeed
-      ? deterministicShuffle(sortedRecentNatural.slice(0, 30), curationHeroRow.shuffleSeed)
-      : sortedRecentNatural;
+      ? deterministicShuffle(sortedPool.slice(0, useImdbTop100Pool ? 100 : 30), curationHeroRow.shuffleSeed)
+      : sortedPool;
 
-    const pool = sortedRecent.slice(0, 30);
+    const pool = sortedRecent.slice(0, useImdbTop100Pool ? 100 : 30);
     if (pool.length === 0) return [];
 
     const slideCount = Math.min(6, pool.length);
@@ -252,7 +263,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     for (let i = 0; i < slideCount; i++) {
       rotated.push(pool[(startOffset + i) % pool.length]);
     }
-    return rotated;
+    return rotated.slice(0, 6);
   }, [activeCatalog, carouselIds, sixHourBucket, homeCuration]);
 
   // ── In-progress: latest 10 items sorted strictly by updatedAt DESC ─────────

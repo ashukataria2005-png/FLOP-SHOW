@@ -473,6 +473,17 @@ const AppContent: React.FC = () => {
 
   const handleNavigate = (tab: string, param?: string) => {
     if (tab === 'details' && !param) return;
+    if (tab === 'details' && param) {
+      const decoded = decodeURIComponent(param);
+      const found = (catalog || []).find(
+        (c) => c.id === decoded || (c as any).slug === decoded
+      );
+      if (found) {
+        closeAllOverlays();
+        handleSelectItem(found);
+        return;
+      }
+    }
     closeAllOverlays();
     pendingPlayRef.current = { play: false };
     setPendingTitleParam(null);
@@ -681,7 +692,7 @@ const AppContent: React.FC = () => {
   return (
     <div className="app-container">
       {/* Top Header */}
-      <Header currentTab={currentTab} onNavigate={handleNavigate} />
+      <Header currentTab={currentTab} onNavigate={handleNavigate} onSelectItem={handleSelectItem} />
 
       {/* Main Content Area — DiscoverPage stays mounted so Back/Home completes in <16ms */}
       <main className="main-content">

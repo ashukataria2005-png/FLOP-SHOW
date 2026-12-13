@@ -1,6 +1,7 @@
 import React from 'react';
 import { Logo } from '../common/Logo';
 import { useApp } from '../../context/AppContext';
+import { ContentItem } from '../../types/content';
 import { Search, Compass, Bookmark, Crown, Zap, Gift, Sparkles } from 'lucide-react';
 import { HeaderApkDownloadButton } from '../common/ApkDownloadFab';
 import { MobileMenu } from './MobileMenu';
@@ -8,9 +9,10 @@ import { MobileMenu } from './MobileMenu';
 interface HeaderProps {
   currentTab: string;
   onNavigate: (tab: string, param?: string) => void;
+  onSelectItem?: (item: ContentItem) => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
+export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate, onSelectItem }) => {
   const {
     user,
     hasActiveSubscription,
@@ -64,7 +66,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           style={{
             display: 'none',
             alignItems: 'center',
-            gap: '32px'
+            gap: '22px'
           }}
           className="desktop-nav-links"
         >
@@ -73,14 +75,14 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           style={{
             color: currentTab === 'discover' ? 'var(--brand-gold)' : 'var(--text-secondary)',
             fontWeight: currentTab === 'discover' ? 700 : 500,
-            fontSize: '15px',
+            fontSize: '13.5px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             transition: 'color var(--transition-fast)'
           }}
         >
-          <Compass size={18} />
+          <Compass size={16} />
           Discover
         </button>
 
@@ -89,14 +91,14 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           style={{
             color: currentTab === 'search' ? 'var(--brand-gold)' : 'var(--text-secondary)',
             fontWeight: currentTab === 'search' ? 700 : 500,
-            fontSize: '15px',
+            fontSize: '13.5px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             transition: 'color var(--transition-fast)'
           }}
         >
-          <Search size={18} />
+          <Search size={16} />
           Search
         </button>
 
@@ -105,14 +107,14 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           style={{
             color: currentTab === 'plans' ? 'var(--brand-gold)' : 'var(--text-secondary)',
             fontWeight: currentTab === 'plans' ? 700 : 500,
-            fontSize: '15px',
+            fontSize: '13.5px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             transition: 'color var(--transition-fast)'
           }}
         >
-          <Zap size={18} />
+          <Zap size={16} />
           Plans
         </button>
 
@@ -121,14 +123,14 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           style={{
             color: currentTab === 'library' ? 'var(--brand-gold)' : 'var(--text-secondary)',
             fontWeight: currentTab === 'library' ? 700 : 500,
-            fontSize: '15px',
+            fontSize: '13.5px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             transition: 'color var(--transition-fast)'
           }}
         >
-          <Bookmark size={18} />
+          <Bookmark size={16} />
           My Library
         </button>
 
@@ -137,14 +139,14 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
           style={{
             color: currentTab === 'bonus' ? 'var(--brand-gold)' : 'var(--text-secondary)',
             fontWeight: currentTab === 'bonus' ? 700 : 500,
-            fontSize: '15px',
+            fontSize: '13.5px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             transition: 'color var(--transition-fast)'
           }}
         >
-          <Gift size={18} />
+          <Gift size={16} />
           Bonus
         </button>
       </nav>
@@ -401,6 +403,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate }) => {
       onClose={closeMobileMenu}
       currentTab={currentTab}
       onNavigate={onNavigate}
+      onSelectItem={onSelectItem}
     />
   </>
   );

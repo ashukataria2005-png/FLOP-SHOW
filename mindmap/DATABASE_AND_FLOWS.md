@@ -11,7 +11,7 @@
 - `users` — Accounts, hashed passwords, roles (`USER` / `ADMIN`), `is_super_admin`, `permissions`
 - `content`, `seasons`, `episodes`, `media_assets` — `2,000+` catalog titles (prioritizing 2022–2026 Indian Web Series & Bollywood hits + Global), TMDB IDs, real synced runtimes, real season/episode rows (fake 8-episode placeholders purged on sync), direct/HLS URLs, subtitles
 - `metadata_enrichment_checklist` (`content_id` PK, `tmdb_id`, `status`, `checked_at`, `notes`, `extra_json`) — Persistent checklist for the 24/7 1-minute TMDB enricher worker & extended `More Details` fields (writers, studios, countries, certification, detailed cast)
-- `app_settings.home_curation_config` — Persists Admin Home Row & Hero Slider pinned ordering + shuffle seeds
+- `app_settings.home_curation_config` (plus `hero_auto_rotate_24h`, `hero_shuffle_mode`, `hero_last_rotated_at`, `hero_carousel_ids`) — Persists Admin Home Row & strictly 6-slide Hero Slider pinned ordering, shuffle seeds, 24H auto-rotation state, and IMDb Top 100 / Random pool selection
 - `backend/logs/error_log.log` & root `error_log` — Internal-only server & client/player error log (`POST /api/logs/client-error` + `errorHandler.ts`)
 - `payment_requests` — Unified manual UPI requests (`MOVIE`, `SERIES`, `WATCH_PASS`, `SUBSCRIPTION`, `DEPOSIT`), `utr`, `status` (`PENDING` / `APPROVED` / `REJECTED`)
 - `subscriptions`, `watch_passes`, `purchases` — Active user entitlements

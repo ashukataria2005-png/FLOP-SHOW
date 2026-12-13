@@ -41,21 +41,133 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
     }
   });
 
+  const [heroAutoRotate24h, setHeroAutoRotate24h] = useState(false);
+  const [heroShuffleMode, setHeroShuffleMode] = useState<'imdb_top_100' | 'random'>('imdb_top_100');
+  const [heroLastRotatedAt, setHeroLastRotatedAt] = useState<string | null>(null);
+  const [heroShufflingMode, setHeroShufflingMode] = useState<'imdb_top_100' | 'random' | null>(null);
+
+  useEffect(() => {
+    api.admin
+      .getHomeCuration()
+      .then((res) => {
+        if (res?.curation) {
+          setHeroAutoRotate24h(Boolean(res.curation.heroAutoRotate24h));
+          setHeroShuffleMode(res.curation.heroShuffleMode === 'random' ? 'random' : 'imdb_top_100');
+          setHeroLastRotatedAt(res.curation.heroLastRotatedAt || null);
+          const dbPins = (res.curation.rows?.hero?.pinnedIds || []).slice(0, 6);
+          if (dbPins.length > 0) {
+            setCarouselIds(dbPins);
+            try {
+              localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(dbPins));
+            } catch (_) {}
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const persistHeroPinsToBackend = async (ids: string[]) => {
+    try {
+      await api.admin.saveHomeCuration({
+        rows: {
+          hero: {
+            key: 'hero',
+            label: 'Hero Banner',
+            pinnedIds: ids.slice(0, 6),
+            shuffleSeed: 0,
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      });
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+    } catch (_) {}
+  };
+
+  const handleToggleHeroAutoRotate24h = async () => {
+    const next = !heroAutoRotate24h;
+    setHeroAutoRotate24h(next);
+    try {
+      const res = await api.admin.saveHomeCuration({
+        heroAutoRotate24h: next,
+        heroShuffleMode,
+      });
+      setHeroAutoRotate24h(Boolean(res?.curation?.heroAutoRotate24h ?? next));
+      setHeroLastRotatedAt(res?.curation?.heroLastRotatedAt || heroLastRotatedAt);
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(next ? '24-Hour Hero Auto-Rotation ON' : '24-Hour Hero Auto-Rotation OFF', 'success');
+    } catch (err: any) {
+      setHeroAutoRotate24h(!next);
+      showToast(err?.message || 'Failed to update 24h auto-rotation', 'error');
+    }
+  };
+
+  const handleSetHeroShuffleMode = async (mode: 'imdb_top_100' | 'random') => {
+    setHeroShuffleMode(mode);
+    try {
+      await api.admin.saveHomeCuration({
+        heroShuffleMode: mode,
+        heroAutoRotate24h,
+      });
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        mode === 'imdb_top_100'
+          ? 'Auto-rotation pool set to IMDb Top 100 Best Movies & Series'
+          : 'Auto-rotation pool set to Random Catalog Shuffle',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update shuffle mode', 'error');
+    }
+  };
+
+  const handleShuffleHeroPoolNow = async (mode: 'imdb_top_100' | 'random') => {
+    setHeroShufflingMode(mode);
+    try {
+      const res = await api.admin.shuffleHero(mode, heroAutoRotate24h);
+      const nextIds = (res?.curation?.rows?.hero?.pinnedIds || []).slice(0, 6);
+      setCarouselIds(nextIds);
+      setHeroShuffleMode(mode);
+      if (res?.curation?.heroLastRotatedAt) {
+        setHeroLastRotatedAt(res.curation.heroLastRotatedAt);
+      }
+      try {
+        localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(nextIds));
+        window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: nextIds }));
+        window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+        window.dispatchEvent(new Event('storage'));
+      } catch (_) {}
+      showToast(
+        mode === 'imdb_top_100'
+          ? 'Shuffled 6 Hero Banners from IMDb Top 100!'
+          : 'Randomly shuffled 6 Hero Banners!',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to shuffle Hero banners', 'error');
+    } finally {
+      setHeroShufflingMode(null);
+    }
+  };
+
   const handleToggleCarousel = (item: ContentItem) => {
     setCarouselIds(prev => {
       let next: string[];
       if (prev.includes(item.id)) {
         next = prev.filter(id => id !== item.id);
         showToast(`Removed "${item.title}" from Hero Carousel`, 'info');
+      } else if (prev.length >= 6) {
+        showToast('Hero Carousel is strictly limited to 6 posters. Remove one first.', 'error');
+        return prev;
       } else {
-        next = [...prev, item.id];
-        showToast(`Added "${item.title}" to Hero Carousel`, 'success');
+        next = [...prev, item.id].slice(0, 6);
+        showToast(`Added "${item.title}" to Hero Carousel (${next.length}/6)`, 'success');
       }
       try {
         localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(next));
         window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: next }));
         window.dispatchEvent(new Event('storage'));
       } catch (_) {}
+      void persistHeroPinsToBackend(next);
       return next;
     });
   };
@@ -67,6 +179,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
       window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: [] }));
       window.dispatchEvent(new Event('storage'));
     } catch (_) {}
+    void persistHeroPinsToBackend([]);
     showToast('Cleared all titles from Hero Carousel (Discover falls back to default featured items)', 'info');
   };
 
@@ -83,6 +196,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
         window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: copy }));
         window.dispatchEvent(new Event('storage'));
       } catch (_) {}
+      void persistHeroPinsToBackend(copy);
       return copy;
     });
   };
@@ -429,7 +543,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Layers size={18} color="#818CF8" />
             <h2 style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '0.04em', textTransform: 'uppercase', margin: 0 }}>
-              Hero Carousel Rotation ({carouselIds.length} titles selected)
+              Hero Carousel Rotation ({Math.min(carouselIds.length, 6)}/6 titles selected)
             </h2>
             <span style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '12px', backgroundColor: 'rgba(99, 102, 241, 0.2)', color: '#A5B4FC', fontWeight: 600 }}>
               5s Auto-Rotation
@@ -461,15 +575,127 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
           )}
         </div>
 
-        <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '0 0 16px', lineHeight: 1.5 }}>
+        <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '0 0 14px', lineHeight: 1.5 }}>
           {carouselIds.length > 0
-            ? `Only these ${carouselIds.length} selected titles are rendered in the homepage Hero Banner carousel. Reorder slides using the arrows below or remove titles to update.`
-            : 'No titles explicitly selected. The homepage Hero Banner currently displays default featured catalog items as a fallback. Click "+ Carousel" on any title in the catalog table below to customize the hero rotation.'}
+            ? `Only these ${Math.min(carouselIds.length, 6)}/6 selected titles are rendered in the homepage Hero Banner carousel. Reorder slides using the arrows below or remove titles to update.`
+            : 'No titles explicitly selected. The homepage Hero Banner displays up to 6 posters automatically. Click "+ Carousel" below or use Auto-Rotation & Shuffle above.'}
         </p>
+
+        {/* 24-Hour Auto-Rotation & Shuffle Pool Controls (Strictly 6 Hero Posters) */}
+        <div
+          style={{
+            marginBottom: '18px',
+            padding: '14px',
+            borderRadius: '10px',
+            backgroundColor: 'rgba(245, 197, 24, 0.06)',
+            border: '1px solid rgba(245, 197, 24, 0.25)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#F5C518' }}>
+                24-Hour Hero Auto-Rotation &amp; Shuffle Pool (Max 6 Posters)
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '2px' }}>
+                {heroLastRotatedAt ? `Last rotated: ${new Date(heroLastRotatedAt).toLocaleString()}` : 'Ready for automatic or instant shuffle.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleHeroAutoRotate24h}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '999px',
+                backgroundColor: heroAutoRotate24h ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)',
+                border: heroAutoRotate24h ? '1px solid rgba(16, 185, 129, 0.6)' : '1px solid rgba(255, 255, 255, 0.16)',
+                color: heroAutoRotate24h ? '#34D399' : '#D1D5DB',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              {heroAutoRotate24h ? '24H Auto-Rotate: ON' : '24H Auto-Rotate: OFF'}
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#9CA3AF' }}>Default Auto Pool:</span>
+            <button
+              type="button"
+              onClick={() => handleSetHeroShuffleMode('imdb_top_100')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                backgroundColor: heroShuffleMode === 'imdb_top_100' ? 'rgba(245, 197, 24, 0.2)' : 'rgba(255, 255, 255, 0.04)',
+                border: heroShuffleMode === 'imdb_top_100' ? '1px solid rgba(245, 197, 24, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
+                color: heroShuffleMode === 'imdb_top_100' ? '#F5C518' : '#D1D5DB',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              ★ IMDb Top 100 Best Movies &amp; Series
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetHeroShuffleMode('random')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                backgroundColor: heroShuffleMode === 'random' ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255, 255, 255, 0.04)',
+                border: heroShuffleMode === 'random' ? '1px solid rgba(59, 130, 246, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
+                color: heroShuffleMode === 'random' ? '#93C5FD' : '#D1D5DB',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              ⇄ Random Shuffle Pool
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShuffleHeroPoolNow('imdb_top_100')}
+              disabled={heroShufflingMode !== null}
+              style={{
+                marginLeft: 'auto',
+                padding: '7px 14px',
+                borderRadius: '8px',
+                backgroundColor: '#F5C518',
+                color: '#0E0E12',
+                fontSize: '12px',
+                fontWeight: 800,
+                border: 'none',
+                cursor: 'pointer',
+              }}
+            >
+              {heroShufflingMode === 'imdb_top_100' ? 'Shuffling...' : 'Shuffle IMDb Top 100 Now'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShuffleHeroPoolNow('random')}
+              disabled={heroShufflingMode !== null}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                color: '#FFFFFF',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              {heroShufflingMode === 'random' ? 'Shuffling...' : 'Random Shuffle Now'}
+            </button>
+          </div>
+        </div>
 
         {carouselIds.length > 0 ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '14px' }}>
-            {carouselIds.map((id, idx) => {
+            {carouselIds.slice(0, 6).map((id, idx) => {
               const item = catalog.find(c => c.id === id);
               if (!item) return null;
               return (

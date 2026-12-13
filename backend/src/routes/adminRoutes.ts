@@ -25,7 +25,11 @@ import {
   syncAllTmdbMetadata,
   getTmdbDirectory,
 } from '../services/catalogSyncService.js';
-import { homeCurationService, HOME_CURATION_ROW_DEFS } from '../services/homeCurationService.js';
+import {
+  homeCurationService,
+  HOME_CURATION_ROW_DEFS,
+  HeroShuffleMode,
+} from '../services/homeCurationService.js';
 import {
   getEnrichmentStatus,
   resetEnrichmentChecklist,
@@ -1660,6 +1664,21 @@ adminRouter.post('/home-curation/shuffle', requirePermission('catalog'), async (
     }
     const candidateIds = Array.isArray(req.body?.candidateIds) ? req.body.candidateIds : undefined;
     const curation = await homeCurationService.shuffleRow(rowKey, candidateIds);
+    res.json({ success: true, curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Hero Shuffle (IMDb Top 100 Best Movies/Series/TV Shows or Random 6 + 24h Auto-Rotation)
+adminRouter.post('/home-curation/hero-shuffle', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const rawMode = String(req.body?.mode || '').trim();
+    const mode: HeroShuffleMode | undefined =
+      rawMode === 'imdb_top_100' || rawMode === 'random' ? rawMode : undefined;
+    const autoRotate =
+      typeof req.body?.heroAutoRotate24h === 'boolean' ? req.body.heroAutoRotate24h : undefined;
+    const curation = await homeCurationService.rotateHeroNow(mode, autoRotate);
     res.json({ success: true, curation });
   } catch (err) {
     next(err);

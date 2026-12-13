@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
@@ -16,11 +18,13 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
 class MainActivity : Activity() {
     companion object {
@@ -38,14 +42,25 @@ class MainActivity : Activity() {
     }
 
     private lateinit var rootContainer: FrameLayout
+    private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private lateinit var webView: WebView
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var refreshFallbackRunnable: Runnable? = null
 
     private fun isTopLevelHostAllowed(hostRaw: String?): Boolean {
         val host = hostRaw?.lowercase()?.trim() ?: return false
         return ALLOWED_TOP_LEVEL_HOST_SUFFIXES.any { suffix ->
             host == suffix || host.endsWith(".$suffix")
+        }
+    }
+
+    private fun stopRefreshingSpinner() {
+        refreshFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        refreshFallbackRunnable = null
+        if (::swipeRefreshLayout.isInitialized && swipeRefreshLayout.isRefreshing) {
+            swipeRefreshLayout.isRefreshing = false
         }
     }
 
@@ -58,16 +73,46 @@ class MainActivity : Activity() {
         rootContainer = FrameLayout(this)
         rootContainer.setBackgroundColor(Color.parseColor("#0A0A0C"))
 
+        swipeRefreshLayout = SwipeRefreshLayout(this)
+        swipeRefreshLayout.setProgressBackgroundColorSchemeColor(Color.parseColor("#0A0A0F"))
+        swipeRefreshLayout.setColorSchemeColors(
+            Color.parseColor("#E50914"),
+            Color.parseColor("#F5C518")
+        )
+
         webView = WebView(this)
         webView.setBackgroundColor(Color.parseColor("#0A0A0C"))
-        rootContainer.addView(
+
+        swipeRefreshLayout.addView(
             webView,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        rootContainer.addView(
+            swipeRefreshLayout,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
         setContentView(rootContainer)
+
+        // Enable pull-to-refresh strictly when WebView is scrolled to top & no fullscreen video is active
+        swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
+            customView != null || webView.scrollY > 0
+        }
+        webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            swipeRefreshLayout.isEnabled = (customView == null && scrollY == 0)
+        }
+        swipeRefreshLayout.setOnRefreshListener {
+            refreshFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+            val fallback = Runnable { stopRefreshingSpinner() }
+            refreshFallbackRunnable = fallback
+            mainHandler.postDelayed(fallback, 8000L)
+            webView.reload()
+        }
 
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
@@ -79,7 +124,6 @@ class MainActivity : Activity() {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        // Clean Chrome Mobile UA without Android WebView '; wv' or 'Version/4.0 ' markers
         val defaultUa = settings.userAgentString ?: ""
         if (defaultUa.isNotEmpty()) {
             settings.userAgentString = defaultUa
@@ -87,7 +131,6 @@ class MainActivity : Activity() {
                 .replace("Version/4.0 ", "")
                 .trim()
         }
-        // Intercept target="_blank" & window.open cleanly inside onCreateWindow (always drop)
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = false
 
@@ -106,7 +149,7 @@ class MainActivity : Activity() {
                     return true
                 }
 
-                // Allow embedded iframe & internal sub-frame stream/token loads freely without stalling
+                // Allow embedded iframe & sub-frame stream/token loads freely without blocking players
                 if (request.isForMainFrame == false) {
                     return false
                 }
@@ -116,7 +159,6 @@ class MainActivity : Activity() {
                     if (isTopLevelHostAllowed(uri.host)) {
                         return false
                     }
-                    // Block top-level external ad redirect hijacks immediately
                     return true
                 }
 
@@ -125,14 +167,25 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                stopRefreshingSpinner()
                 try {
                     view?.evaluateJavascript("window.__FLOPSHOW_ANDROID_APK__ = true;", null)
                 } catch (_: Exception) {}
             }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    stopRefreshingSpinner()
+                }
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
-            // Immediately drop all target="_blank" & window.open() popups without opening child tabs or Chrome
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -149,6 +202,8 @@ class MainActivity : Activity() {
                 }
                 customView = view
                 customViewCallback = callback
+                stopRefreshingSpinner()
+                swipeRefreshLayout.isEnabled = false
                 rootContainer.addView(
                     view,
                     FrameLayout.LayoutParams(
@@ -166,6 +221,7 @@ class MainActivity : Activity() {
                 customView = null
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
+                swipeRefreshLayout.isEnabled = (webView.scrollY == 0)
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             }
@@ -197,6 +253,11 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         webView.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        stopRefreshingSpinner()
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")

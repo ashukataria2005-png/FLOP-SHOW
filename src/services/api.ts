@@ -617,6 +617,9 @@ export const api = {
         shuffleSeed: number;
         updatedAt: string;
       }>;
+      heroAutoRotate24h?: boolean;
+      heroShuffleMode?: 'imdb_top_100' | 'random';
+      heroLastRotatedAt?: string | null;
       updatedAt: string;
     } | null> {
       try {
@@ -1182,6 +1185,9 @@ export const api = {
             shuffleSeed: number;
             updatedAt: string;
           }>;
+          heroAutoRotate24h?: boolean;
+          heroShuffleMode?: 'imdb_top_100' | 'random';
+          heroLastRotatedAt?: string | null;
           updatedAt: string;
         };
       }>('/admin/home-curation');
@@ -1198,6 +1204,13 @@ export const api = {
       return request<{ success: boolean; curation: any }>('/admin/home-curation/shuffle', {
         method: 'POST',
         body: JSON.stringify({ rowKey, candidateIds }),
+      });
+    },
+
+    async shuffleHero(mode?: 'imdb_top_100' | 'random', heroAutoRotate24h?: boolean) {
+      return request<{ success: boolean; curation: any }>('/admin/home-curation/hero-shuffle', {
+        method: 'POST',
+        body: JSON.stringify({ mode, heroAutoRotate24h }),
       });
     },
 

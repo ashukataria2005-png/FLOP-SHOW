@@ -17,6 +17,8 @@ import {
   Film,
   Tv,
   SlidersHorizontal,
+  Clock,
+  Star,
 } from 'lucide-react';
 
 interface AdminHomeCurationPageProps {
@@ -45,6 +47,10 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [shufflingKey, setShufflingKey] = useState<string | null>(null);
+  const [heroAutoRotate24h, setHeroAutoRotate24h] = useState<boolean>(false);
+  const [heroShuffleMode, setHeroShuffleMode] = useState<'imdb_top_100' | 'random'>('imdb_top_100');
+  const [heroLastRotatedAt, setHeroLastRotatedAt] = useState<string | null>(null);
+  const [heroShufflingMode, setHeroShufflingMode] = useState<'imdb_top_100' | 'random' | null>(null);
 
   // Catalog search picker for adding/pinning titles into the selected row
   const [pickerSearch, setPickerSearch] = useState<string>('');
@@ -68,6 +74,9 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
       const res = await api.admin.getHomeCuration();
       setRowsMeta(res.rowsMeta || []);
       setRowsMap(res.curation?.rows || {});
+      setHeroAutoRotate24h(Boolean(res.curation?.heroAutoRotate24h));
+      setHeroShuffleMode(res.curation?.heroShuffleMode === 'random' ? 'random' : 'imdb_top_100');
+      setHeroLastRotatedAt(res.curation?.heroLastRotatedAt || null);
       if (res.rowsMeta?.length && !res.rowsMeta.some(r => r.key === selectedRowKey)) {
         setSelectedRowKey(res.rowsMeta[0].key);
       }
@@ -123,13 +132,26 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
   };
 
   const persistRow = async (updatedRow: RowConfig, message?: string) => {
-    const nextRows = { ...rowsMap, [updatedRow.key]: updatedRow };
+    const normalizedRow: RowConfig =
+      updatedRow.key === 'hero'
+        ? { ...updatedRow, pinnedIds: (updatedRow.pinnedIds || []).slice(0, 6) }
+        : updatedRow;
+    const nextRows = { ...rowsMap, [normalizedRow.key]: normalizedRow };
     setRowsMap(nextRows);
     setSaving(true);
     try {
-      const res = await api.admin.saveHomeCuration({ rows: { [updatedRow.key]: updatedRow } });
+      const res = await api.admin.saveHomeCuration({ rows: { [normalizedRow.key]: normalizedRow } });
       if (res?.curation?.rows) {
         setRowsMap(res.curation.rows);
+      }
+      if (normalizedRow.key === 'hero') {
+        try {
+          localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify((normalizedRow.pinnedIds || []).slice(0, 6)));
+        } catch {
+          // ignore
+        }
+        window.dispatchEvent(new Event('flopshow_hero_updated'));
+        window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: (normalizedRow.pinnedIds || []).slice(0, 6) }));
       }
       window.dispatchEvent(new Event('flopshow_home_curation_updated'));
       if (message) showToast(message, 'success');
@@ -137,6 +159,88 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
       showToast(err?.message || 'Failed to save curation changes', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleHeroAutoRotate = async () => {
+    const next = !heroAutoRotate24h;
+    setHeroAutoRotate24h(next);
+    setSaving(true);
+    try {
+      const res = await api.admin.saveHomeCuration({
+        heroAutoRotate24h: next,
+        heroShuffleMode,
+      });
+      if (res?.curation?.rows) {
+        setRowsMap(res.curation.rows);
+      }
+      setHeroAutoRotate24h(Boolean(res?.curation?.heroAutoRotate24h ?? next));
+      setHeroLastRotatedAt(res?.curation?.heroLastRotatedAt || heroLastRotatedAt);
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        next ? '24-Hour Hero Auto-Rotation enabled' : '24-Hour Hero Auto-Rotation paused',
+        'success'
+      );
+    } catch (err: any) {
+      setHeroAutoRotate24h(!next);
+      showToast(err?.message || 'Failed to update 24h auto-rotation', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSelectHeroPoolMode = async (mode: 'imdb_top_100' | 'random') => {
+    setHeroShuffleMode(mode);
+    setSaving(true);
+    try {
+      await api.admin.saveHomeCuration({
+        heroShuffleMode: mode,
+        heroAutoRotate24h,
+      });
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        mode === 'imdb_top_100'
+          ? 'Hero shuffle pool set to IMDb Top 100 Best Movies & Series'
+          : 'Hero shuffle pool set to Random Shuffle',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update shuffle pool mode', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleHeroShuffleNow = async (mode: 'imdb_top_100' | 'random') => {
+    setHeroShufflingMode(mode);
+    try {
+      const res = await api.admin.shuffleHero(mode, heroAutoRotate24h);
+      if (res?.curation?.rows) {
+        setRowsMap(res.curation.rows);
+        const heroIds = (res.curation.rows.hero?.pinnedIds || []).slice(0, 6);
+        try {
+          localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(heroIds));
+        } catch {
+          // ignore
+        }
+        window.dispatchEvent(new Event('flopshow_hero_updated'));
+        window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: heroIds }));
+      }
+      setHeroShuffleMode(mode);
+      if (res?.curation?.heroLastRotatedAt) {
+        setHeroLastRotatedAt(res.curation.heroLastRotatedAt);
+      }
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        mode === 'imdb_top_100'
+          ? 'Loaded 6 fresh Hero Banners from IMDb Top 100!'
+          : 'Randomly shuffled 6 Hero Banners!',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to shuffle Hero banners', 'error');
+    } finally {
+      setHeroShufflingMode(null);
     }
   };
 
@@ -172,7 +276,7 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
     }
     const updated: RowConfig = {
       ...activeRow,
-      pinnedIds: [item.id, ...existing].slice(0, 24),
+      pinnedIds: [item.id, ...existing].slice(0, activeRow.key === 'hero' ? 6 : 24),
       updatedAt: new Date().toISOString(),
     };
     await persistRow(updated, `Pinned "${item.title}" to #1 in ${activeRow.label}`);
@@ -324,8 +428,8 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
 
                   <button
                     type="button"
-                    onClick={() => handleShuffleRow(meta.key)}
-                    disabled={shufflingKey === meta.key}
+                    onClick={() => (meta.key === 'hero' ? handleHeroShuffleNow(heroShuffleMode) : handleShuffleRow(meta.key))}
+                    disabled={shufflingKey === meta.key || (meta.key === 'hero' && heroShufflingMode !== null)}
                     title={`Shuffle ${meta.label} now`}
                     style={{
                       padding: '6px 10px',
@@ -374,8 +478,8 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
                     type="button"
-                    onClick={() => handleShuffleRow(activeRow.key)}
-                    disabled={shufflingKey === activeRow.key}
+                    onClick={() => (activeRow.key === 'hero' ? handleHeroShuffleNow(heroShuffleMode) : handleShuffleRow(activeRow.key))}
+                    disabled={shufflingKey === activeRow.key || (activeRow.key === 'hero' && heroShufflingMode !== null)}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -391,7 +495,7 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
                     }}
                   >
                     <Shuffle size={14} />
-                    <span>Shuffle Now</span>
+                    <span>{activeRow.key === 'hero' ? 'Shuffle 6 Hero Now' : 'Shuffle Now'}</span>
                   </button>
                   {(activeRow.pinnedIds?.length > 0 || activeRow.shuffleSeed > 0) && (
                     <button
@@ -413,6 +517,142 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = () =>
                   )}
                 </div>
               </div>
+
+              {activeRow.key === 'hero' && (
+                <div
+                  style={{
+                    marginBottom: '16px',
+                    padding: '14px',
+                    borderRadius: '12px',
+                    backgroundColor: 'rgba(245, 197, 24, 0.06)',
+                    border: '1px solid rgba(245, 197, 24, 0.25)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#F5C518', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Clock size={14} />
+                        <span>Hero Slider Rules: Strictly 6 Posters • 24H Auto-Rotation</span>
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '2px' }}>
+                        Showing max 6 hero posters. {heroLastRotatedAt ? `Last rotated: ${new Date(heroLastRotatedAt).toLocaleString()}` : 'Manual or auto-rotation ready.'}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleHeroAutoRotate}
+                      disabled={saving}
+                      style={{
+                        padding: '7px 14px',
+                        borderRadius: '999px',
+                        backgroundColor: heroAutoRotate24h ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.07)',
+                        border: heroAutoRotate24h ? '1px solid rgba(16, 185, 129, 0.6)' : '1px solid rgba(255, 255, 255, 0.16)',
+                        color: heroAutoRotate24h ? '#34D399' : '#D1D5DB',
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {heroAutoRotate24h ? '24H Auto-Rotate: ON' : '24H Auto-Rotate: OFF'}
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#9CA3AF', marginRight: '4px' }}>
+                      Auto Pool:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectHeroPoolMode('imdb_top_100')}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: heroShuffleMode === 'imdb_top_100' ? 'rgba(245, 197, 24, 0.2)' : 'rgba(255, 255, 255, 0.04)',
+                        border: heroShuffleMode === 'imdb_top_100' ? '1px solid rgba(245, 197, 24, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
+                        color: heroShuffleMode === 'imdb_top_100' ? '#F5C518' : '#D1D5DB',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Star size={13} />
+                      <span>IMDb Top 100 Best Movies & Series</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectHeroPoolMode('random')}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: heroShuffleMode === 'random' ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255, 255, 255, 0.04)',
+                        border: heroShuffleMode === 'random' ? '1px solid rgba(59, 130, 246, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
+                        color: heroShuffleMode === 'random' ? '#93C5FD' : '#D1D5DB',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Shuffle size={13} />
+                      <span>Random Shuffle Pool</span>
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleHeroShuffleNow('imdb_top_100')}
+                      disabled={heroShufflingMode !== null}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '8px',
+                        backgroundColor: '#F5C518',
+                        color: '#0E0E12',
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        border: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {heroShufflingMode === 'imdb_top_100' ? <Loader2 size={14} className="animate-spin" /> : <Star size={14} />}
+                      <span>Shuffle IMDb Top 100 Now</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleHeroShuffleNow('random')}
+                      disabled={heroShufflingMode !== null}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(255, 255, 255, 0.09)',
+                        border: '1px solid rgba(255, 255, 255, 0.18)',
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {heroShufflingMode === 'random' ? <Loader2 size={14} className="animate-spin" /> : <Shuffle size={14} />}
+                      <span>Random Shuffle Now</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {activeRow.pinnedIds && activeRow.pinnedIds.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

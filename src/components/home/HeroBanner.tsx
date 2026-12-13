@@ -12,15 +12,17 @@ interface HeroBannerProps {
 export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetails }) => {
   const { isOwned, playTrailer, monetizationMode, hasActiveSubscription, hasActiveWatchPass, plansEnabled } = useApp();
 
-  // Deduplicate and resolve active slides
+  // Deduplicate and resolve active slides (strictly capped at 6 hero posters)
   const slides = React.useMemo(() => {
     if (items && items.length > 0) {
       const seen = new Set<string>();
-      return items.filter(it => {
-        if (!it || !it.id || seen.has(it.id)) return false;
-        seen.add(it.id);
-        return true;
-      });
+      return items
+        .filter(it => {
+          if (!it || !it.id || seen.has(it.id)) return false;
+          seen.add(it.id);
+          return true;
+        })
+        .slice(0, 6);
     }
     return item ? [item] : [];
   }, [items, item]);

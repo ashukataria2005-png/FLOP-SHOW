@@ -20,21 +20,26 @@ import {
   Linkedin
 } from 'lucide-react';
 
+import { ContentItem } from '../../types/content';
+
 interface MobileMenuProps {
   isOpen: boolean;
   onClose: () => void;
   currentTab: string;
   onNavigate: (tab: string, param?: string) => void;
+  onSelectItem?: (item: ContentItem) => void;
 }
 
 export const MobileMenu: React.FC<MobileMenuProps> = ({
   isOpen,
   onClose,
   currentTab,
-  onNavigate
+  onNavigate,
+  onSelectItem
 }) => {
   const {
     user,
+    catalog,
     hasActiveSubscription,
     hasActiveWatchPass,
     plansEnabled,
@@ -43,6 +48,42 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
 
   const [socials, setSocials] = useState<SocialLinks>(() => getSavedSocials());
   const [drawerSearch, setDrawerSearch] = useState('');
+
+  const searchQueryTrimmed = drawerSearch.trim().toLowerCase();
+  const isSearchingInDrawer = searchQueryTrimmed.length > 0;
+
+  const liveSearchSuggestions = React.useMemo(() => {
+    if (!searchQueryTrimmed) return [];
+    const list = catalog || [];
+    const matches = list.filter((item) => {
+      const titleMatch = item.title?.toLowerCase().includes(searchQueryTrimmed);
+      const genreMatch = Array.isArray(item.genres)
+        ? item.genres.some((g) => g.toLowerCase().includes(searchQueryTrimmed))
+        : false;
+      const yearMatch = String(item.releaseYear || '').includes(searchQueryTrimmed);
+      return Boolean(titleMatch || genreMatch || yearMatch);
+    });
+    return matches
+      .sort((a, b) => {
+        const aTitle = (a.title || '').toLowerCase();
+        const bTitle = (b.title || '').toLowerCase();
+        const aStarts = aTitle.startsWith(searchQueryTrimmed) ? 2 : aTitle.includes(searchQueryTrimmed) ? 1 : 0;
+        const bStarts = bTitle.startsWith(searchQueryTrimmed) ? 2 : bTitle.includes(searchQueryTrimmed) ? 1 : 0;
+        if (bStarts !== aStarts) return bStarts - aStarts;
+        return (b.rating || 0) - (a.rating || 0);
+      })
+      .slice(0, 14);
+  }, [catalog, searchQueryTrimmed]);
+
+  const handleSelectSuggestion = (item: ContentItem) => {
+    setDrawerSearch('');
+    onClose();
+    if (onSelectItem) {
+      onSelectItem(item);
+    } else {
+      onNavigate('details', encodeURIComponent((item as any).slug || item.id));
+    }
+  };
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -280,8 +321,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
             </div>
           </div>
 
-          {/* Upgrade Banner in Drawer */}
-          {plansEnabled && !hasActiveSubscription && (
+          {/* Upgrade Banner in Drawer (hidden during live drawer search) */}
+          {!isSearchingInDrawer && plansEnabled && !hasActiveSubscription && (
             <button
               onClick={() => {
                 onClose();
@@ -333,17 +374,43 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
                 aria-label="Search movies and series"
                 style={{
                   width: '100%',
-                  padding: '9px 10px 9px 33px',
+                  padding: drawerSearch ? '8px 32px 8px 33px' : '8px 10px 8px 33px',
                   borderRadius: '10px',
                   backgroundColor: 'rgba(255, 255, 255, 0.06)',
                   border: '1px solid rgba(255, 255, 255, 0.14)',
                   color: '#FFFFFF',
-                  fontSize: '16px',
+                  fontSize: '15px',
                   fontWeight: 500,
                   outline: 'none',
                   boxSizing: 'border-box'
                 }}
               />
+              {drawerSearch && (
+                <button
+                  type="button"
+                  onClick={() => setDrawerSearch('')}
+                  aria-label="Clear search"
+                  style={{
+                    position: 'absolute',
+                    right: '7px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                    color: '#E5E7EB',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
             </div>
             <button
               type="submit"
@@ -366,8 +433,118 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           </form>
         </div>
 
+        {/* Live Instant Search Suggestions (hides Navigation & Community options while typing) */}
+        {isSearchingInDrawer ? (
+          <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 4px' }}>
+              <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                Instant Suggestions ({liveSearchSuggestions.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawerSearch('')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--brand-gold, #F5C518)',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: '2px 4px',
+                }}
+              >
+                Show Menu
+              </button>
+            </div>
+
+            {liveSearchSuggestions.length === 0 ? (
+              <div style={{ padding: '24px 12px', textAlign: 'center', color: '#9CA3AF', fontSize: '13px', backgroundColor: 'rgba(255,255,255,0.03)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                <div>No titles matched "{drawerSearch.trim()}"</div>
+                <button
+                  type="button"
+                  onClick={handleDrawerSearchSubmit}
+                  style={{
+                    marginTop: '10px',
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(245, 197, 24, 0.16)',
+                    border: '1px solid rgba(245, 197, 24, 0.4)',
+                    color: 'var(--brand-gold, #F5C518)',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Open Full Search
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {liveSearchSuggestions.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectSuggestion(item)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      width: '100%',
+                      padding: '7px 8px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'background-color 90ms ease',
+                      touchAction: 'manipulation',
+                    }}
+                  >
+                    <img
+                      src={item.posterUrl || item.backdropUrl || ''}
+                      alt={item.title}
+                      loading="lazy"
+                      style={{
+                        width: '40px',
+                        height: '56px',
+                        borderRadius: '6px',
+                        objectFit: 'cover',
+                        backgroundColor: 'rgba(255,255,255,0.06)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.title}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px', fontSize: '11px', color: '#9CA3AF' }}>
+                        <span>{item.releaseYear || '—'}</span>
+                        <span>•</span>
+                        <span
+                          style={{
+                            fontSize: '9.5px',
+                            fontWeight: 800,
+                            padding: '1px 5px',
+                            borderRadius: '4px',
+                            textTransform: 'uppercase',
+                            backgroundColor: item.type === 'series' ? 'rgba(99, 102, 241, 0.22)' : 'rgba(245, 197, 24, 0.16)',
+                            color: item.type === 'series' ? '#A5B4FC' : 'var(--brand-gold, #F5C518)',
+                          }}
+                        >
+                          {item.type === 'series' ? 'Series' : 'Movie'}
+                        </span>
+                        {item.rating ? <span style={{ color: '#F5C518', fontWeight: 700 }}>★ {item.rating.toFixed(1)}</span> : null}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         {/* Navigation List */}
-        <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
           <span style={{ fontSize: '10px', fontWeight: 800, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '4px 10px' }}>
             Navigation
           </span>
@@ -382,29 +559,29 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '11px 14px',
-                  borderRadius: '10px',
+                  padding: '8px 12px',
+                  borderRadius: '9px',
                   backgroundColor: isActive ? 'rgba(245, 166, 35, 0.12)' : 'transparent',
                   border: isActive ? '1px solid rgba(245, 166, 35, 0.3)' : '1px solid transparent',
                   color: isActive ? 'var(--brand-gold, #F5C518)' : '#D1D5DB',
-                  fontSize: '16.5px',
-                  lineHeight: 1.35,
+                  fontSize: '13.5px',
+                  lineHeight: 1.3,
                   fontWeight: isActive ? 700 : 500,
                   cursor: 'pointer',
                   textAlign: 'left',
                   transition: 'all 0.1s cubic-bezier(0.2, 0, 0, 1)'
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <Icon size={19} color={isActive ? 'var(--brand-gold, #F5C518)' : '#9CA3AF'} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Icon size={16} color={isActive ? 'var(--brand-gold, #F5C518)' : '#9CA3AF'} />
                   <span>{item.label}</span>
                 </div>
                 {item.badge && (
                   <span
                     style={{
-                      fontSize: '9.5px',
+                      fontSize: '9px',
                       fontWeight: 800,
-                      padding: '2px 6px',
+                      padding: '2px 5px',
                       borderRadius: '4px',
                       backgroundColor: 'rgba(245, 166, 35, 0.2)',
                       color: 'var(--brand-gold, #F5C518)',
@@ -490,6 +667,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
             FLOPSHOW Streaming Platform © {new Date().getFullYear()}
           </div>
         </div>
+        </>
+        )}
       </div>
 
       <style>{`

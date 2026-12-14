@@ -13,9 +13,9 @@
 - `sourcesRoutes.ts` (`/api/sources`) — `GET /` resolved sources, public `GET /public-config` (cached **`VidPrime` (`https://vidprime.top`)** sole default embed config, served with **`Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate`** & **`Pragma: no-cache`**), admin `GET/PUT /config`, `GET /health`, `GET /test`
 - `libraryRoutes.ts` (`/api/library`) — Purchases, My List, `GET/POST /progress` (Continue Watching `LIMIT 10`), Watch History
 - `paymentRoutes.ts` (`/api/payments`, `/api/telegram/webhook`) — UPI config, payment request submission, `telegramWebhookHandler` (`approve_pay:` / `reject_pay:` + `/start`)
-- `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans, status, request submission
-- `watchPassRoutes.ts` (`/api/watch-passes`) — Time-based Watch Pass plans, status, request submission
-- `monetizationRoutes.ts` (`/api/monetization`) — Public & admin monetization config
+- `subscriptionRoutes.ts` (`/api/subscriptions`) — VIP subscription plans (`Cache-Control: no-store`), status, request submission
+- `watchPassRoutes.ts` (`/api/watch-passes`) — Time-based Watch Pass plans (`Cache-Control: no-store`), status, request submission
+- `monetizationRoutes.ts` (`/api/monetization`) — Public & admin monetization config (`Cache-Control: no-store`, `defaultMoviePrice`, `defaultSeriesPrice`, `currencySymbol`, plans)
 - `adminRoutes.ts` (`/api/admin`) — Bumps global `config_revision` automatically on every successful admin mutation; includes settings, paginated split catalog `GET /content`, `GET /tmdb-directory`, `POST /import-catalog`, `GET/PUT /hero`, **`POST /hero/rotate-now`**, `GET/PUT /home-curation`, `POST /home-curation/shuffle`, `POST /home-curation/hero-shuffle`, `POST /home-curation/trending-top3-rotate`, **`GET/PUT /top10-config`**, **`POST /top10/reshuffle`**, `GET/PUT /spotlights`, `PATCH /spotlights/:index/auto-rotate`, `POST /spotlights/:index/rotate-now`, `POST /reset-financials` (financial tables only), `GET /enrichment-status`, `POST /enrichment-reset`, `POST /sync-tmdb-metadata`, ads library, `/api/admin/telegram/*` (`GET/POST/DELETE /config`, `POST /test`)
 - `webhookRoutes.ts` (`/api/webhooks`) — VCDN async transcoding webhook
 

@@ -5,12 +5,21 @@ import { requireAdmin, requirePermission, requireAnyPermission } from '../middle
 
 export const monetizationRouter = Router();
 
+const NO_STORE_CACHE_HEADER = 'no-store, no-cache, must-revalidate, proxy-revalidate';
+
+monetizationRouter.use((_req, res, next) => {
+  res.setHeader('Cache-Control', NO_STORE_CACHE_HEADER);
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+
 // ============================================================================
 // 1. PUBLIC MONETIZATION CONFIG
 // ============================================================================
 monetizationRouter.get('/config', async (_req, res, next) => {
   try {
     const config = await monetizationService.getPublicConfig();
+    res.setHeader('Cache-Control', NO_STORE_CACHE_HEADER);
     res.json(config);
   } catch (err) {
     next(err);

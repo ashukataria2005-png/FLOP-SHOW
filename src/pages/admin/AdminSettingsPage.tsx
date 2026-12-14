@@ -20,12 +20,12 @@ import {
 import { getSavedSocials, saveSocials, SocialLinks } from '../../utils/socials';
 
 interface AdminSettingsPageProps {
+  section?: 'general' | 'socials';
   onNavigateTab?: (tab: string, param?: string) => void;
 }
 
-export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
-  const { theme, setTheme, plansEnabled, setPlansEnabled, showToast } = useApp();
-  const [activeTab, setActiveTab] = useState<'general' | 'socials'>('general');
+export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 'general' }) => {
+  const { theme, setTheme, plansEnabled, setPlansEnabled, refreshMonetizationConfig, showToast } = useApp();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -74,19 +74,26 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
     e.preventDefault();
     try {
       setSaving(true);
-      saveSocials(socials);
-      await api.admin.updateSettings({
-        platform_name: platformName.trim(),
-        platform_tagline: platformTagline.trim(),
-        currency_symbol: currencySymbol.trim(),
-        support_email: supportEmail.trim(),
-        default_resolution: defaultResolution,
-        maintenance_mode: String(maintenanceMode),
-        allow_guest_browsing: String(allowGuestBrowsing),
-        plans_enabled: String(plansEnabled),
-        app_theme: theme,
-      });
-      showToast('Platform settings saved successfully!', 'success');
+      if (section === 'socials') {
+        saveSocials(socials);
+        await api.admin.updateSettings({
+          support_email: supportEmail.trim(),
+        });
+        showToast('Socials & Community settings saved successfully!', 'success');
+      } else {
+        await api.admin.updateSettings({
+          platform_name: platformName.trim(),
+          platform_tagline: platformTagline.trim(),
+          currency_symbol: currencySymbol.trim(),
+          default_resolution: defaultResolution,
+          maintenance_mode: String(maintenanceMode),
+          allow_guest_browsing: String(allowGuestBrowsing),
+          plans_enabled: String(plansEnabled),
+          app_theme: theme,
+        });
+        void refreshMonetizationConfig();
+        showToast('General Settings saved successfully!', 'success');
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save settings.';
       showToast(msg, 'error');
@@ -106,72 +113,20 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
 
   return (
     <div style={{ padding: '32px 24px', maxWidth: '1000px', margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ marginBottom: '20px' }}>
+      {/* Standalone Header */}
+      <div style={{ marginBottom: '24px' }}>
         <h1 style={{ fontSize: '28px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em', marginBottom: '6px' }}>
-          Application Settings & Controls
+          {section === 'socials' ? 'Socials & Community' : 'General Settings'}
         </h1>
         <p style={{ fontSize: '14px', color: '#9CA3AF' }}>
-          Configure global platform branding, default streaming servers, contact email, and community links.
+          {section === 'socials'
+            ? 'Manage official Support Contact Email and social community channel links across the platform.'
+            : 'Configure global platform branding, app theme, currency, media player access controls, and streaming source engine.'}
         </p>
       </div>
 
-      {/* Section Tabs */}
-      <div
-        style={{
-          display: 'inline-flex',
-          gap: '8px',
-          padding: '6px',
-          borderRadius: '12px',
-          backgroundColor: 'rgba(255, 255, 255, 0.04)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          marginBottom: '24px'
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab('general')}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '10px 16px',
-            borderRadius: '8px',
-            border: 'none',
-            cursor: 'pointer',
-            fontSize: '13.5px',
-            fontWeight: 700,
-            backgroundColor: activeTab === 'general' ? 'var(--brand-gold, #F5C518)' : 'transparent',
-            color: activeTab === 'general' ? '#0E0E12' : '#D1D5DB',
-          }}
-        >
-          <Sliders size={15} />
-          <span>General Settings</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('socials')}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '10px 16px',
-            borderRadius: '8px',
-            border: 'none',
-            cursor: 'pointer',
-            fontSize: '13.5px',
-            fontWeight: 700,
-            backgroundColor: activeTab === 'socials' ? 'var(--brand-gold, #F5C518)' : 'transparent',
-            color: activeTab === 'socials' ? '#0E0E12' : '#D1D5DB',
-          }}
-        >
-          <Share2 size={15} />
-          <span>Socials &amp; Community</span>
-        </button>
-      </div>
-
       <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
-        {activeTab === 'general' && (
+        {section === 'general' && (
           <>
             {/* App Theme Section */}
             <AppThemeSelector />
@@ -415,8 +370,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
           </>
         )}
 
-        {activeTab === 'socials' && (
-          /* Section 4: Socials & Community */
+        {section === 'socials' && (
+          /* Socials & Community Standalone View */
         <div
           id="social-links-section"
           style={{
@@ -431,34 +386,6 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
               <Share2 size={20} style={{ color: 'var(--brand-gold, #F5C518)' }} />
               <span>Socials &amp; Community</span>
             </h2>
-            <button
-              type="button"
-              onClick={async () => {
-                saveSocials(socials);
-                try {
-                  await api.admin.updateSettings({ support_email: supportEmail.trim() });
-                  showToast('Socials & Support Contact Email saved!', 'success');
-                } catch {
-                  showToast('Social links saved locally!', 'info');
-                }
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '8px 14px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(245, 197, 24, 0.15)',
-                border: '1px solid rgba(245, 197, 24, 0.4)',
-                color: 'var(--brand-gold, #F5C518)',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer'
-              }}
-            >
-              <Save size={14} />
-              <span>Save Socials Now</span>
-            </button>
           </div>
 
           <p style={{ fontSize: '13px', color: '#9CA3AF', marginBottom: '20px' }}>
@@ -675,7 +602,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = () => {
             ) : (
               <>
                 <Save size={18} />
-                <span>Save Platform Settings</span>
+                <span>{section === 'socials' ? 'Save Socials & Community' : 'Save General Settings'}</span>
               </>
             )}
           </button>

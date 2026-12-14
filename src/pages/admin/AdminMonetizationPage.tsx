@@ -22,7 +22,7 @@ interface AdminMonetizationPageProps {
 }
 
 export const AdminMonetizationPage: React.FC<AdminMonetizationPageProps> = () => {
-  const { showToast, refreshMonetizationConfig } = useApp();
+  const { showToast, refreshMonetizationConfig, refreshCatalog } = useApp();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -131,6 +131,7 @@ export const AdminMonetizationPage: React.FC<AdminMonetizationPageProps> = () =>
       }
 
       await refreshMonetizationConfig();
+      void refreshCatalog();
       showToast(res.message || 'Monetization settings saved successfully!', 'success');
     } catch (err: any) {
       showToast(err.message || 'Failed to save monetization settings.', 'error');

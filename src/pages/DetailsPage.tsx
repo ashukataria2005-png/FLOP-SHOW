@@ -75,7 +75,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     showToast,
     theme,
     setIsInlinePlayerActive,
-    adsConfig
+    adsConfig,
+    watchPassPlans,
+    currencySymbol
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
@@ -294,6 +296,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const getProgressRef = useRef(getProgress);
   getProgressRef.current = getProgress;
   const wasInlineFullscreenRef = useRef<boolean>(false);
+  const fsExitConfirmTimerRef = useRef<number | null>(null);
 
   const getCustomStreamUrlFor = useCallback(
     (ep?: Episode): string => {
@@ -554,6 +557,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [hasStartedPlayback, isInlineRevealed, providerIndex, allProvidersFailed, advanceToNextProvider]);
 
   const stopInlinePlaybackToBanner = useCallback(() => {
+    if (fsExitConfirmTimerRef.current !== null) {
+      window.clearTimeout(fsExitConfirmTimerRef.current);
+      fsExitConfirmTimerRef.current = null;
+    }
     wasInlineFullscreenRef.current = false;
     setShowInlineAd(false);
     pendingAdEpisodeRef.current = undefined;
@@ -584,9 +591,27 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         (document as any).msFullscreenElement
       );
       if (isFs) {
+        if (fsExitConfirmTimerRef.current !== null) {
+          window.clearTimeout(fsExitConfirmTimerRef.current);
+          fsExitConfirmTimerRef.current = null;
+        }
         wasInlineFullscreenRef.current = true;
       } else if (wasInlineFullscreenRef.current) {
-        stopInlinePlaybackToBanner();
+        if (fsExitConfirmTimerRef.current !== null) {
+          window.clearTimeout(fsExitConfirmTimerRef.current);
+        }
+        fsExitConfirmTimerRef.current = window.setTimeout(() => {
+          fsExitConfirmTimerRef.current = null;
+          const stillNotFs = !Boolean(
+            document.fullscreenElement ||
+            (document as any).webkitFullscreenElement ||
+            (document as any).mozFullScreenElement ||
+            (document as any).msFullscreenElement
+          );
+          if (stillNotFs && wasInlineFullscreenRef.current) {
+            stopInlinePlaybackToBanner();
+          }
+        }, 250);
       }
     };
 
@@ -596,6 +621,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     document.addEventListener('mozfullscreenchange', handleFullscreenChange);
     document.addEventListener('MSFullscreenChange', handleFullscreenChange);
     return () => {
+      if (fsExitConfirmTimerRef.current !== null) {
+        window.clearTimeout(fsExitConfirmTimerRef.current);
+        fsExitConfirmTimerRef.current = null;
+      }
       window.removeEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenStop);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
@@ -824,11 +853,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         }}
       >
         {/* Inline player iframe mounts ONLY after explicit user Play/Watch/Episode click */}
-        {hasStartedPlayback && (inlineEmbedUrl || activeProvider?.url) && !showInlineAd && (
+        {hasStartedPlayback && inlineEmbedUrl && !showInlineAd && (
           <iframe
             key="stream-inline-frame"
             ref={inlineIframeRef}
-            src={inlineEmbedUrl || activeProvider?.url}
+            src={inlineEmbedUrl}
             title={currentItem.title}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
@@ -1356,7 +1385,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   }}
                 >
                   <Zap size={17} />
-                  <span>{passStatus.isExpired ? 'Renew Watch Pass' : 'Get Watch Pass (From ₹19)'}</span>
+                  <span>
+                    {passStatus.isExpired
+                      ? 'Renew Watch Pass'
+                      : `Get Watch Pass (From ${currencySymbol}${
+                          watchPassPlans.length > 0
+                            ? Math.min(...watchPassPlans.map(p => Number(p.priceRupees) || 19))
+                            : 19
+                        })`}
+                  </span>
                 </button>
               )}
             </>

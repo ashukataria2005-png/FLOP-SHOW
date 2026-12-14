@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var updatePromptShown = false
     private var otaDownloading = false
     private var hasPausedOnce = false
+    private var isWebPlayerActive = false
 
     private fun withFreshCacheBuster(rawUrl: String): String {
         return try {
@@ -138,12 +139,12 @@ class MainActivity : Activity() {
         )
         setContentView(rootContainer)
 
-        // Enable pull-to-refresh strictly when WebView is scrolled to top & no fullscreen video is active
+        // Enable pull-to-refresh strictly when WebView is scrolled to top & no fullscreen/active player is running
         swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
-            customView != null || webView.scrollY > 0
+            customView != null || isWebPlayerActive || webView.scrollY > 0
         }
         webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-            swipeRefreshLayout.isEnabled = (customView == null && scrollY == 0)
+            swipeRefreshLayout.isEnabled = (customView == null && !isWebPlayerActive && scrollY == 0)
         }
         swipeRefreshLayout.setOnRefreshListener {
             refreshFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -487,6 +488,14 @@ class MainActivity : Activity() {
 
     inner class AndroidAppBridge {
         @JavascriptInterface
+        fun setPlaybackActive(active: Boolean) {
+            mainHandler.post {
+                isWebPlayerActive = active
+                swipeRefreshLayout.isEnabled = (customView == null && !active && webView.scrollY == 0)
+            }
+        }
+
+        @JavascriptInterface
         fun syncLatestApp() {
             reloadFresh()
         }
@@ -494,7 +503,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun reloadFresh() {
             mainHandler.post {
-                if (customView != null) return@post
+                if (customView != null || isWebPlayerActive) return@post
                 stopRefreshingSpinner()
                 webView.clearCache(true)
                 val currentUrl = webView.url
@@ -529,14 +538,16 @@ class MainActivity : Activity() {
             downloadAndInstallApk(pendingUrl)
             return
         }
-        if (hasPausedOnce && ::webView.isInitialized && customView == null && !otaDownloading) {
+        if (hasPausedOnce && ::webView.isInitialized) {
             hasPausedOnce = false
-            webView.clearCache(true)
-            val currentUrl = webView.url
-            if (!currentUrl.isNullOrBlank() && isTopLevelHostAllowed(Uri.parse(currentUrl).host)) {
-                webView.loadUrl(withFreshCacheBuster(currentUrl))
-            } else {
-                webView.loadUrl(withFreshCacheBuster(LIVE_APP_URL))
+            if (customView == null && !isWebPlayerActive && !otaDownloading) {
+                webView.clearCache(true)
+                val currentUrl = webView.url
+                if (!currentUrl.isNullOrBlank() && isTopLevelHostAllowed(Uri.parse(currentUrl).host)) {
+                    webView.loadUrl(withFreshCacheBuster(currentUrl))
+                } else {
+                    webView.loadUrl(withFreshCacheBuster(LIVE_APP_URL))
+                }
             }
         }
     }

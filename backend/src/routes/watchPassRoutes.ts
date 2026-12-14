@@ -8,12 +8,16 @@ import { adminService } from '../services/adminService.js';
 
 export const watchPassRouter = Router();
 
+const NO_STORE_CACHE_HEADER = 'no-store, no-cache, must-revalidate, proxy-revalidate';
+
 // ============================================================================
 // 1. PUBLIC PLAN CONFIGURATION
 // ============================================================================
 watchPassRouter.get('/plans', async (_req, res, next) => {
   try {
     const plans = await watchPassService.getPlans();
+    res.setHeader('Cache-Control', NO_STORE_CACHE_HEADER);
+    res.setHeader('Pragma', 'no-cache');
     res.json({ plans });
   } catch (err) {
     next(err);

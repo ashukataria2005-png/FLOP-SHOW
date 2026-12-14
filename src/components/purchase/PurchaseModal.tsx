@@ -29,7 +29,9 @@ export const PurchaseModal: React.FC = () => {
     startPlaying,
     isAuthenticated,
     showToast,
-    user
+    user,
+    defaultMoviePrice,
+    defaultSeriesPrice
   } = useApp();
 
   const [purchasedSuccess, setPurchasedSuccess] = useState(false);
@@ -108,8 +110,8 @@ export const PurchaseModal: React.FC = () => {
     }
   }, [activeModal, purchaseTarget?.id]);
 
-  // Determine uniform title price: custom override if present, else type default (₹30 movie, ₹35 series)
-  const defaultPrice = purchaseTarget?.type === 'series' ? 35 : 30;
+  // Determine uniform title price: custom override if present, else live Admin type default
+  const defaultPrice = purchaseTarget?.type === 'series' ? defaultSeriesPrice : defaultMoviePrice;
   const price = (typeof purchaseTarget?.price === 'number' && purchaseTarget.price > 0)
     ? purchaseTarget.price
     : defaultPrice;

@@ -200,6 +200,8 @@ contentRouter.get('/settings', async (_req, res, next) => {
       rawApkUrl && rawApkUrl !== '/app-release.apk' && /^https?:\/\//i.test(rawApkUrl)
         ? rawApkUrl
         : 'https://flop-show-1.onrender.com/api/app/download-apk';
+    const defaultMoviePrice = parseInt(settings.per_movie_price || '30', 10);
+    const defaultSeriesPrice = parseInt(settings.per_series_price || '35', 10);
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.setHeader('Pragma', 'no-cache');
     res.json({
@@ -209,6 +211,9 @@ contentRouter.get('/settings', async (_req, res, next) => {
       maintenance_mode: settings.maintenance_mode === 'true',
       allow_guest_browsing: settings.allow_guest_browsing !== 'false',
       apkDownloadUrl: resolvedApkUrl,
+      defaultMoviePrice: isNaN(defaultMoviePrice) ? 30 : defaultMoviePrice,
+      defaultSeriesPrice: isNaN(defaultSeriesPrice) ? 35 : defaultSeriesPrice,
+      currencySymbol: settings.currency_symbol || '₹',
     });
   } catch (err) {
     next(err);

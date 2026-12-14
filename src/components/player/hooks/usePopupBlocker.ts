@@ -10,10 +10,20 @@ export function usePopupBlocker(active: boolean = true): void {
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
 
+    const isDocumentFullscreen = (): boolean =>
+      Boolean(
+        document.fullscreenElement ||
+          (document as any).webkitFullscreenElement ||
+          (document as any).mozFullScreenElement ||
+          (document as any).msFullscreenElement
+      );
+
     const originalWindowOpen = window.open;
     const blockedWindowOpen = () => {
       try {
-        window.focus();
+        if (!isDocumentFullscreen()) {
+          window.focus();
+        }
       } catch {
         // Ignore focus errors
       }
@@ -47,13 +57,18 @@ export function usePopupBlocker(active: boolean = true): void {
 
     const handleWindowBlur = () => {
       try {
+        // Never reclaim focus while the user is in fullscreen (tapping iframe/video controls
+        // fires window.blur on mobile WebView/Chrome, and window.focus() drops fullscreen!).
+        if (isDocumentFullscreen()) return;
         const activeEl = document.activeElement;
         // If focus shifted into an embed iframe and triggered a window blur (pop-under attempt),
-        // reclaim focus back onto the parent player window.
+        // reclaim focus back onto the parent player window ONLY outside fullscreen.
         if (activeEl && activeEl.tagName === 'IFRAME') {
           window.setTimeout(() => {
             try {
-              window.focus();
+              if (!isDocumentFullscreen()) {
+                window.focus();
+              }
             } catch {
               // Ignore focus restriction errors
             }

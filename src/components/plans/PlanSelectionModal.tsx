@@ -25,7 +25,10 @@ export const PlanSelectionModal: React.FC = () => {
     openPurchaseModal,
     openWatchPassModal,
     openSubscriptionModal,
-    catalog
+    catalog,
+    defaultMoviePrice,
+    defaultSeriesPrice,
+    refreshMonetizationConfig
   } = useApp();
 
   const [activeTier, setActiveTier] = useState<'single' | 'watch_pass' | 'vip'>('single');
@@ -51,6 +54,7 @@ export const PlanSelectionModal: React.FC = () => {
 
   useEffect(() => {
     if (activeModal === 'plan_selector') {
+      void refreshMonetizationConfig();
       api.watchPasses.getPlans()
         .then(res => {
           if (res?.plans && Array.isArray(res.plans)) {
@@ -89,13 +93,13 @@ export const PlanSelectionModal: React.FC = () => {
     releaseYear: 2026,
     language: 'Hindi & English',
     genres: ['All Genres'],
-    price: 30
+    price: defaultMoviePrice
   };
 
   const item = planSelectorTarget || defaultItem;
   const isGeneralMode = !planSelectorTarget;
   const isSeries = item.type === 'series';
-  const ownPrice = item.price || (isSeries ? 35 : 30);
+  const ownPrice = item.price || (isSeries ? defaultSeriesPrice : defaultMoviePrice);
 
   // Watch pass plans metadata with live backend prices
   const getPassPrice = (planId: string, defaultPrice: number) => {

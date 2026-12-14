@@ -228,6 +228,21 @@ interface AppContextType {
   setPlansEnabled: (enabled: boolean) => void;
   canWatch: (item?: ContentItem | null) => boolean;
   monetizationMode: 'PER_CONTENT' | 'SUBSCRIPTION';
+  defaultMoviePrice: number;
+  defaultSeriesPrice: number;
+  currencySymbol: string;
+  watchPassPlans: Array<{
+    plan: string;
+    name: string;
+    durationDays: number;
+    priceRupees: number;
+    maxResolution?: string;
+    downloadAllowed?: boolean;
+    maxDevices?: number;
+    allowedDevicesLabel?: string;
+    popular?: boolean;
+    highlight?: string;
+  }>;
   subscriptionPlans: Array<{
     id: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
     name: string;
@@ -490,6 +505,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     activeMediaSourceRef.current = activeMediaSource;
   }, [activeMediaSource]);
 
+  const isInlinePlayerActiveRef = useRef<boolean>(false);
+  useEffect(() => {
+    isInlinePlayerActiveRef.current = isInlinePlayerActive;
+  }, [isInlinePlayerActive]);
+
+  useEffect(() => {
+    try {
+      const bridge = typeof window !== 'undefined' ? (window as any).AndroidBridge : undefined;
+      if (bridge && typeof bridge.setPlaybackActive === 'function') {
+        bridge.setPlaybackActive(Boolean(isInlinePlayerActive || activeMediaSource));
+      }
+    } catch {
+      // Ignore Android bridge notification errors outside APK WebView
+    }
+  }, [isInlinePlayerActive, activeMediaSource]);
+
   const lastSettingsSigRef = useRef<string>('');
   const lastAdsSigRef = useRef<string>('');
   const lastCurationSigRef = useRef<string>('');
@@ -560,6 +591,83 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
   const [monetizationMode, setMonetizationMode] = useState<'PER_CONTENT' | 'SUBSCRIPTION'>('PER_CONTENT');
+  const [defaultMoviePrice, setDefaultMoviePrice] = useState<number>(() => {
+    const cached = loadFromStorage<{ defaultMoviePrice?: number }>('flopshow_monetization_rates_v1', {});
+    return typeof cached.defaultMoviePrice === 'number' && cached.defaultMoviePrice >= 0 ? cached.defaultMoviePrice : 30;
+  });
+  const [defaultSeriesPrice, setDefaultSeriesPrice] = useState<number>(() => {
+    const cached = loadFromStorage<{ defaultSeriesPrice?: number }>('flopshow_monetization_rates_v1', {});
+    return typeof cached.defaultSeriesPrice === 'number' && cached.defaultSeriesPrice >= 0 ? cached.defaultSeriesPrice : 35;
+  });
+  const [currencySymbol, setCurrencySymbol] = useState<string>(() => {
+    const cached = loadFromStorage<{ currencySymbol?: string }>('flopshow_monetization_rates_v1', {});
+    return cached.currencySymbol || '₹';
+  });
+
+  const DEFAULT_WATCH_PASS_PLANS_FALLBACK: Array<{
+    plan: string;
+    name: string;
+    durationDays: number;
+    priceRupees: number;
+    maxResolution?: string;
+    downloadAllowed?: boolean;
+    maxDevices?: number;
+    allowedDevicesLabel?: string;
+    popular?: boolean;
+    highlight?: string;
+  }> = [
+    {
+      plan: 'PASS_24H',
+      name: '24 Hours Pass',
+      durationDays: 1,
+      priceRupees: 19,
+      maxResolution: '720p',
+      downloadAllowed: false,
+      maxDevices: 1,
+      allowedDevicesLabel: '1 Device',
+      highlight: 'Quick Trial',
+    },
+    {
+      plan: 'PASS_3D',
+      name: '3 Days Pass',
+      durationDays: 3,
+      priceRupees: 35,
+      maxResolution: '720p',
+      downloadAllowed: false,
+      maxDevices: 1,
+      allowedDevicesLabel: '1 Device',
+      highlight: 'Weekend Pick',
+    },
+    {
+      plan: 'PASS_7D',
+      name: '7 Days Pass',
+      durationDays: 7,
+      priceRupees: 59,
+      maxResolution: '1080p',
+      downloadAllowed: true,
+      maxDevices: 2,
+      allowedDevicesLabel: '1 Tablet + 1 TV',
+      popular: true,
+      highlight: 'Most Popular',
+    },
+    {
+      plan: 'PASS_15D',
+      name: '15 Days Pass',
+      durationDays: 15,
+      priceRupees: 89,
+      maxResolution: '1080p',
+      downloadAllowed: true,
+      maxDevices: 3,
+      allowedDevicesLabel: '2 Tablets + 1 TV',
+      highlight: 'Best Value',
+    },
+  ];
+
+  const [watchPassPlans, setWatchPassPlans] = useState(() => {
+    const cached = loadFromStorage<any[]>('flopshow_watch_pass_plans_v1', []);
+    return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_WATCH_PASS_PLANS_FALLBACK;
+  });
+
   const DEFAULT_SUBSCRIPTION_PLANS: Array<{
     id: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
     name: string;
@@ -616,28 +724,59 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const refreshMonetizationConfig = async () => {
     try {
-      const res = await api.monetization.getConfig();
-      if (res?.mode) {
-        setMonetizationMode(res.mode);
-      }
-      if (res?.plans && Array.isArray(res.plans) && res.plans.length > 0) {
-        const normalized = res.plans.map((p: any) => {
-          const rawId = String(p.id || p.plan || 'MONTHLY').toUpperCase();
-          const id = (rawId === '3_MONTHS' || rawId === 'YEARLY' || rawId === 'WEEKLY' ? rawId : 'MONTHLY') as 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
-          const defaultRef = DEFAULT_SUBSCRIPTION_PLANS.find(d => d.id === id) || DEFAULT_SUBSCRIPTION_PLANS[0];
-          const rawPrice = p.priceRupees ?? p.price_inr ?? p.price;
-          const numPrice = Number(rawPrice);
-          const rawDays = p.durationDays ?? p.duration_days;
-          const numDays = Number(rawDays);
-          return {
-            id,
-            name: p.name || defaultRef.name,
-            durationDays: !isNaN(numDays) && numDays > 0 ? numDays : defaultRef.durationDays,
-            priceRupees: !isNaN(numPrice) && numPrice >= 0 ? numPrice : defaultRef.priceRupees,
-            description: p.description || defaultRef.description
-          };
+      const [monRes, passRes] = await Promise.allSettled([
+        api.monetization.getConfig(),
+        api.watchPasses.getPlans(),
+      ]);
+
+      if (monRes.status === 'fulfilled' && monRes.value) {
+        const res = monRes.value;
+        if (res.mode) {
+          setMonetizationMode(res.mode);
+        }
+        const nextMoviePrice =
+          typeof res.defaultMoviePrice === 'number' && !isNaN(res.defaultMoviePrice) && res.defaultMoviePrice >= 0
+            ? res.defaultMoviePrice
+            : undefined;
+        const nextSeriesPrice =
+          typeof res.defaultSeriesPrice === 'number' && !isNaN(res.defaultSeriesPrice) && res.defaultSeriesPrice >= 0
+            ? res.defaultSeriesPrice
+            : undefined;
+        const nextCurrency = typeof res.currencySymbol === 'string' && res.currencySymbol.trim() ? res.currencySymbol.trim() : undefined;
+
+        if (nextMoviePrice !== undefined) setDefaultMoviePrice(nextMoviePrice);
+        if (nextSeriesPrice !== undefined) setDefaultSeriesPrice(nextSeriesPrice);
+        if (nextCurrency !== undefined) setCurrencySymbol(nextCurrency);
+        saveToStorage('flopshow_monetization_rates_v1', {
+          defaultMoviePrice: nextMoviePrice ?? defaultMoviePrice,
+          defaultSeriesPrice: nextSeriesPrice ?? defaultSeriesPrice,
+          currencySymbol: nextCurrency ?? currencySymbol,
         });
-        setSubscriptionPlans(normalized);
+
+        if (res.plans && Array.isArray(res.plans) && res.plans.length > 0) {
+          const normalized = res.plans.map((p: any) => {
+            const rawId = String(p.id || p.plan || 'MONTHLY').toUpperCase();
+            const id = (rawId === '3_MONTHS' || rawId === 'YEARLY' || rawId === 'WEEKLY' ? rawId : 'MONTHLY') as 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
+            const defaultRef = DEFAULT_SUBSCRIPTION_PLANS.find(d => d.id === id) || DEFAULT_SUBSCRIPTION_PLANS[0];
+            const rawPrice = p.priceRupees ?? p.price_inr ?? p.price;
+            const numPrice = Number(rawPrice);
+            const rawDays = p.durationDays ?? p.duration_days;
+            const numDays = Number(rawDays);
+            return {
+              id,
+              name: p.name || defaultRef.name,
+              durationDays: !isNaN(numDays) && numDays > 0 ? numDays : defaultRef.durationDays,
+              priceRupees: !isNaN(numPrice) && numPrice >= 0 ? numPrice : defaultRef.priceRupees,
+              description: p.description || defaultRef.description
+            };
+          });
+          setSubscriptionPlans(normalized);
+        }
+      }
+
+      if (passRes.status === 'fulfilled' && passRes.value?.plans && Array.isArray(passRes.value.plans) && passRes.value.plans.length > 0) {
+        setWatchPassPlans(passRes.value.plans);
+        saveToStorage('flopshow_watch_pass_plans_v1', passRes.value.plans);
       }
     } catch {
       // Offline fallback: keep current defaults
@@ -1022,6 +1161,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     const runSilentSync = async (forceImmediate = false) => {
+      // Never interrupt or re-render active fullscreen/inline video playback on background polls or focus bounces
+      if (isInlinePlayerActiveRef.current || activeMediaSourceRef.current) return;
       const now = Date.now();
       const minGap = forceImmediate ? 1_200 : 12_000;
       if (now - lastRunAt < minGap || cancelled) return;
@@ -1153,11 +1294,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 15_000);
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isInlinePlayerActiveRef.current && !activeMediaSourceRef.current) {
         void runSilentSync(true);
       }
     };
     const handleFocus = () => {
+      if (isInlinePlayerActiveRef.current || activeMediaSourceRef.current) return;
       void runSilentSync(true);
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -2160,6 +2302,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setPlansEnabled,
         canWatch,
         monetizationMode,
+        defaultMoviePrice,
+        defaultSeriesPrice,
+        currencySymbol,
+        watchPassPlans,
         subscriptionPlans,
         activeSubscription,
         pendingSubscription,

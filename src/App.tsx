@@ -611,7 +611,12 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-transactions' && <AdminTransactionsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-genres' && <AdminGenresPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-promos' && <AdminPromoCodesPage onNavigateTab={handleNavigate} />}
-          {(currentTab === 'admin-settings' || currentTab === 'admin-socials') && <AdminSettingsPage onNavigateTab={handleNavigate} />}
+          {currentTab === 'admin-settings' && (
+            <AdminSettingsPage key="admin-settings-general" section="general" onNavigateTab={handleNavigate} />
+          )}
+          {currentTab === 'admin-socials' && (
+            <AdminSettingsPage key="admin-socials-community" section="socials" onNavigateTab={handleNavigate} />
+          )}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}

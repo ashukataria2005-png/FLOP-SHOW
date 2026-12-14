@@ -7,12 +7,16 @@ import { requireAdmin, requirePermission } from '../middlewares/adminMiddleware.
 
 export const subscriptionRouter = Router();
 
+const NO_STORE_CACHE_HEADER = 'no-store, no-cache, must-revalidate, proxy-revalidate';
+
 // ============================================================================
 // 1. PUBLIC PLAN CONFIGURATION
 // ============================================================================
 subscriptionRouter.get('/plans', async (_req, res, next) => {
   try {
     const plans = await subscriptionService.getPlans();
+    res.setHeader('Cache-Control', NO_STORE_CACHE_HEADER);
+    res.setHeader('Pragma', 'no-cache');
     res.json({ plans });
   } catch (err) {
     next(err);

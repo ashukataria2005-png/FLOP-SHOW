@@ -165,6 +165,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   // Parent-window popup & click-hijack blocker guard
   usePopupBlocker(true);
 
+  const sourceServersSig = JSON.stringify(source?.servers || []);
   const serverOptions = useMemo<PlayerServerOption[]>(() => {
     if (!source) return [];
     const providedServers = Array.isArray(source.servers) ? source.servers.filter(s => s && s.url) : [];
@@ -186,7 +187,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       ];
     }
     return providedServers;
-  }, [source]);
+  }, [source?.url, source?.format, source?.mimeType, sourceServersSig]);
 
   const initialDefaultServerId = useMemo(() => {
     const directFirst = serverOptions.find((s) => s.kind === 'hls' || s.kind === 'mp4');
@@ -197,11 +198,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const failedServerIdsRef = useRef<Set<string>>(new Set());
   const embedLoadedRef = useRef<boolean>(false);
   const wasInFullscreenRef = useRef<boolean>(false);
+  const fsExitConfirmTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     failedServerIdsRef.current.clear();
     setActiveServerId(initialDefaultServerId);
-  }, [source?.url, source?.contentId, source?.episodeId, initialDefaultServerId]);
+  }, [source?.url, source?.contentId, source?.episodeId]);
 
   const activeServer = useMemo(
     () => serverOptions.find(s => s.id === activeServerId) || serverOptions[0],
@@ -295,6 +297,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   // Sync fullscreen state; exiting fullscreen restores Portrait & stops playback
   useEffect(() => {
     const stopPlaybackOnExit = () => {
+      if (fsExitConfirmTimerRef.current !== null) {
+        window.clearTimeout(fsExitConfirmTimerRef.current);
+        fsExitConfirmTimerRef.current = null;
+      }
       wasInFullscreenRef.current = false;
       setIsFullscreen(false);
       setCssRotated(false);
@@ -312,11 +318,32 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         (document as any).mozFullScreenElement ||
         (document as any).msFullscreenElement
       );
-      setIsFullscreen(isFs);
       if (isFs) {
+        if (fsExitConfirmTimerRef.current !== null) {
+          window.clearTimeout(fsExitConfirmTimerRef.current);
+          fsExitConfirmTimerRef.current = null;
+        }
+        setIsFullscreen(true);
         wasInFullscreenRef.current = true;
       } else if (wasInFullscreenRef.current) {
-        stopPlaybackOnExit();
+        // Guard against transient fullscreenchange flickers caused by control/focus changes on tap
+        if (fsExitConfirmTimerRef.current !== null) {
+          window.clearTimeout(fsExitConfirmTimerRef.current);
+        }
+        fsExitConfirmTimerRef.current = window.setTimeout(() => {
+          fsExitConfirmTimerRef.current = null;
+          const stillNotFs = !Boolean(
+            document.fullscreenElement ||
+            (document as any).webkitFullscreenElement ||
+            (document as any).mozFullScreenElement ||
+            (document as any).msFullscreenElement
+          );
+          if (stillNotFs && wasInFullscreenRef.current) {
+            stopPlaybackOnExit();
+          }
+        }, 250);
+      } else {
+        setIsFullscreen(false);
       }
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -327,12 +354,22 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
     const video = videoRef.current;
     const handleWebkitBeginFs = () => {
+      if (fsExitConfirmTimerRef.current !== null) {
+        window.clearTimeout(fsExitConfirmTimerRef.current);
+        fsExitConfirmTimerRef.current = null;
+      }
       wasInFullscreenRef.current = true;
       setIsFullscreen(true);
     };
     const handleWebkitEndFs = () => {
       if (wasInFullscreenRef.current) {
-        stopPlaybackOnExit();
+        if (fsExitConfirmTimerRef.current !== null) {
+          window.clearTimeout(fsExitConfirmTimerRef.current);
+        }
+        fsExitConfirmTimerRef.current = window.setTimeout(() => {
+          fsExitConfirmTimerRef.current = null;
+          stopPlaybackOnExit();
+        }, 250);
       } else {
         setIsFullscreen(false);
         void exitLandscapeFullscreen();
@@ -344,6 +381,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     }
 
     return () => {
+      if (fsExitConfirmTimerRef.current !== null) {
+        window.clearTimeout(fsExitConfirmTimerRef.current);
+        fsExitConfirmTimerRef.current = null;
+      }
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);

@@ -19,7 +19,7 @@ interface AdminPlansPricingPageProps {
 }
 
 export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () => {
-  const { showToast, refreshMonetizationConfig } = useApp();
+  const { showToast, refreshMonetizationConfig, refreshCatalog } = useApp();
 
   // Loading States
   const [loading, setLoading] = useState(true);
@@ -156,7 +156,8 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
       });
       if (res?.success) {
         showToast('Default Single Title prices updated successfully!', 'success');
-        refreshMonetizationConfig();
+        void refreshMonetizationConfig();
+        void refreshCatalog();
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to update default prices.', 'error');

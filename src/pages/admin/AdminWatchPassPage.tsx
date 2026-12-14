@@ -20,7 +20,7 @@ interface AdminWatchPassPageProps {
 }
 
 export const AdminWatchPassPage: React.FC<AdminWatchPassPageProps> = ({ onNavigateTab }) => {
-  const { showToast } = useApp();
+  const { showToast, refreshMonetizationConfig } = useApp();
 
   // Dynamic Hybrid Watch Pass pricing state (24H, 3D, 7D, 15D only — 30D removed)
   const [price24h, setPrice24h] = useState<number>(19);
@@ -113,6 +113,7 @@ export const AdminWatchPassPage: React.FC<AdminWatchPassPageProps> = ({ onNaviga
       if (res?.success) {
         showToast('Watch Pass pricing updated successfully!', 'success');
         fetchPlans();
+        void refreshMonetizationConfig();
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to update prices.', 'error');

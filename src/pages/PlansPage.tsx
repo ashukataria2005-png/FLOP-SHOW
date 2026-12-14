@@ -83,14 +83,26 @@ const DEFAULT_WATCH_PASS_PLANS: WatchPassPlanTemplate[] = [
 ];
 
 export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
-  const { openWatchPassModal, openSubscriptionModal, subscriptionPlans } = useApp();
-  const [watchPassPlans, setWatchPassPlans] = useState<WatchPassPlanTemplate[]>(DEFAULT_WATCH_PASS_PLANS);
+  const {
+    openWatchPassModal,
+    openSubscriptionModal,
+    subscriptionPlans,
+    watchPassPlans: liveWatchPassPlans,
+    defaultMoviePrice,
+    defaultSeriesPrice,
+    currencySymbol,
+    refreshMonetizationConfig,
+  } = useApp();
+  const [watchPassPlans, setWatchPassPlans] = useState<WatchPassPlanTemplate[]>(
+    () => (liveWatchPassPlans.length > 0 ? (liveWatchPassPlans as WatchPassPlanTemplate[]) : DEFAULT_WATCH_PASS_PLANS)
+  );
   const [openSectionId, setOpenSectionId] = useState<'single' | 'watch_pass' | 'vip' | null>(null);
   const toggleSection = (key: 'single' | 'watch_pass' | 'vip') => {
     setOpenSectionId((prev) => (prev === key ? null : key));
   };
 
   useEffect(() => {
+    void refreshMonetizationConfig();
     api.watchPasses.getPlans()
       .then(res => {
         if (res?.plans && Array.isArray(res.plans) && res.plans.length > 0) {
@@ -99,6 +111,12 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
       })
       .catch(() => {});
   }, []);
+
+  const resolvedWatchPassPlans: WatchPassPlanTemplate[] =
+    liveWatchPassPlans.length > 0 ? (liveWatchPassPlans as WatchPassPlanTemplate[]) : watchPassPlans;
+  const minWatchPassPrice = resolvedWatchPassPlans.length > 0
+    ? Math.min(...resolvedWatchPassPlans.map(p => Number(p.priceRupees) || 19))
+    : 19;
 
   const accordionHeaderStyle = (isOpen: boolean, accent: string): React.CSSProperties => ({
     width: '100%',
@@ -144,7 +162,9 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
               <Film size={18} color="#60A5FA" />
               <div>
                 <div style={{ fontSize: '15px', fontWeight: 800 }}>Single Title</div>
-                <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>Movies ₹30 • Series ₹35 (30-Day Access)</div>
+                <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>
+                  Movies {currencySymbol}{defaultMoviePrice} • Series {currencySymbol}{defaultSeriesPrice} (30-Day Access)
+                </div>
               </div>
             </div>
             <ChevronDown
@@ -187,7 +207,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                     <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 600 }}>30 Days</span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF' }}>₹30</span>
+                    <span style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{defaultMoviePrice}</span>
                     <span style={{ fontSize: '11.5px', color: '#9CA3AF' }}>/ movie</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: '#E5E7EB' }}>
@@ -240,7 +260,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                     <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 600 }}>30 Days</span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF' }}>₹35</span>
+                    <span style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{defaultSeriesPrice}</span>
                     <span style={{ fontSize: '11.5px', color: '#9CA3AF' }}>/ series</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: '#E5E7EB' }}>
@@ -295,7 +315,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
               <Zap size={18} color="#F5C518" />
               <div>
                 <div style={{ fontSize: '15px', fontWeight: 800 }}>Watch Pass</div>
-                <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>Unlimited catalog access from ₹19</div>
+                <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>Unlimited catalog access from {currencySymbol}{minWatchPassPrice}</div>
               </div>
             </div>
             <ChevronDown
@@ -317,7 +337,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                 gap: '10px',
               }}
             >
-              {watchPassPlans.map(plan => {
+              {resolvedWatchPassPlans.map(plan => {
                 const isPopular = Boolean(plan.popular);
                 return (
                   <div
@@ -345,7 +365,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                         )}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>₹{plan.priceRupees}</span>
+                        <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{plan.priceRupees}</span>
                         <span style={{ fontSize: '11px', color: '#9CA3AF' }}>/ {plan.durationDays}d</span>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#D1D5DB' }}>
@@ -459,7 +479,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                         )}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>₹{sub.priceRupees}</span>
+                        <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{sub.priceRupees}</span>
                         <span style={{ fontSize: '11px', color: '#9CA3AF' }}>/ {sub.durationDays}d</span>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#D1D5DB' }}>

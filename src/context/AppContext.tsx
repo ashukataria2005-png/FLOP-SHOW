@@ -520,6 +520,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       localStorage.removeItem('flopshow_catalog_cache_v1');
       localStorage.removeItem('flopshow_hero_carousel_ids');
+      localStorage.removeItem('flopshow_home_curation_cache_v1');
+      localStorage.removeItem('flopshow_main_hero_cache_v1');
       localStorage.removeItem('flopshow_ads_config_v1');
       localStorage.removeItem('flopshow_top10_ids');
     } catch {
@@ -843,11 +845,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (cur.configRevision && !lastConfigRevisionRef.current) {
               lastConfigRevisionRef.current = cur.configRevision;
             }
-            if (Array.isArray(cur.heroCarouselIds ?? cur.rows?.hero?.pinnedIds)) {
-              saveToStorage('flopshow_hero_carousel_ids', (cur.heroCarouselIds ?? cur.rows?.hero?.pinnedIds ?? []).slice(0, 6));
-            }
+            saveToStorage('flopshow_home_curation_cache_v1', cur);
+            saveToStorage(
+              'flopshow_hero_carousel_ids',
+              (cur.heroCarouselIds ?? cur.rows?.hero?.pinnedIds ?? []).slice(0, 6)
+            );
             if (Array.isArray(cur.top10Ids) && cur.top10Ids.length > 0) {
               saveToStorage('flopshow_top10_ids', cur.top10Ids.slice(0, 10));
+            }
+            if (typeof cur.top10PositionIndex === 'number') {
+              saveToStorage('flopshow_top10_position_index', cur.top10PositionIndex);
             }
             lastCurationSigRef.current = JSON.stringify({
               updatedAt: cur.updatedAt,
@@ -860,6 +867,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               trendingTop3Ids: cur.trendingTop3Ids || [],
               rows: cur.rows || {},
             });
+            window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+            window.dispatchEvent(new Event('flopshow_hero_updated'));
           }
         }),
         4000
@@ -977,6 +986,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         localStorage.removeItem('flopshow_catalog_cache_v1');
         localStorage.removeItem('flopshow_hero_carousel_ids');
+        localStorage.removeItem('flopshow_home_curation_cache_v1');
+        localStorage.removeItem('flopshow_main_hero_cache_v1');
         localStorage.removeItem('flopshow_ads_config_v1');
         localStorage.removeItem('flopshow_top10_ids');
       } catch {
@@ -1105,6 +1116,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         });
         if (revisionChanged || sig !== lastCurationSigRef.current) {
           lastCurationSigRef.current = sig;
+          saveToStorage('flopshow_home_curation_cache_v1', curRes.value);
           saveToStorage(
             'flopshow_hero_carousel_ids',
             (curRes.value.heroCarouselIds ?? curRes.value.rows?.hero?.pinnedIds ?? []).slice(0, 6)

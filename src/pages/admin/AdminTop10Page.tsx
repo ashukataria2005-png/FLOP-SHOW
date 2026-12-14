@@ -34,6 +34,7 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
   const [lastRotatedAt, setLastRotatedAt] = useState<string | null>(null);
   const [savingConfig, setSavingConfig] = useState<boolean>(false);
   const [reshuffling, setReshuffling] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalSearch, setModalSearch] = useState('');
   const [modalTypeFilter, setModalTypeFilter] = useState<'ALL' | 'MOVIE' | 'SERIES'>('ALL');
@@ -46,20 +47,22 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
     }
   });
 
+  const safeCatalog = Array.isArray(catalog) ? catalog : [];
+
   const hydrateItemsFromIds = (ids: string[]): ContentItem[] => {
     const list: ContentItem[] = [];
     const seen = new Set<string>();
     for (const id of ids) {
-      const found = catalog.find(c => c.id === id);
+      const found = safeCatalog.find(c => c && c.id === id);
       if (found && !seen.has(found.id)) {
         seen.add(found.id);
         list.push(found);
       }
     }
     if (list.length < 10) {
-      const candidates = [...catalog]
-        .filter(c => !seen.has(c.id) && (c.releaseYear || 0) >= 2016)
-        .sort((a, b) => (b.rating || 0) - (a.rating || 0));
+      const candidates = [...safeCatalog]
+        .filter(c => c && !seen.has(c.id) && (c.releaseYear || 0) >= 2016)
+        .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
       for (const cand of candidates) {
         if (list.length >= 10) break;
         seen.add(cand.id);
@@ -69,12 +72,12 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
     return list.slice(0, 10);
   };
 
-  useEffect(() => {
-    let active = true;
-    api.admin
+  const fetchTop10Config = () => {
+    setLoadError(null);
+    return api.admin
       .getTop10Config()
       .then((cfg) => {
-        if (!active || !cfg) return;
+        if (!cfg) return;
         const isAuto = Boolean(cfg.top10AutoRotate24h);
         setAutoRotate24h(isAuto);
         setTop10Mode(isAuto ? 'auto' : 'manual');
@@ -91,19 +94,28 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
             localStorage.setItem('flopshow_top10_ids', JSON.stringify(ids));
           } catch (_) {}
           setSelectedItems(hydrateItemsFromIds(ids));
-        } else if (catalog.length > 0) {
+        } else if (safeCatalog.length > 0) {
           setSelectedItems(hydrateItemsFromIds([]));
         }
       })
-      .catch(() => {
-        if (catalog.length > 0) {
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Unable to load Top 10 configuration from server.';
+        setLoadError(msg);
+        if (safeCatalog.length > 0) {
           setSelectedItems(hydrateItemsFromIds([]));
         }
       });
+  };
+
+  useEffect(() => {
+    let active = true;
+    void fetchTop10Config().then(() => {
+      if (!active) return;
+    });
     return () => {
       active = false;
     };
-  }, [catalog.length]);
+  }, [safeCatalog.length]);
 
   const handleToggleAutoRotate = async (nextAuto: boolean) => {
     const prevAuto = autoRotate24h;
@@ -215,8 +227,8 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
 
   // Reset to default top rated
   const handleReset = () => {
-    const sorted = [...catalog]
-      .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+    const sorted = [...safeCatalog]
+      .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0))
       .slice(0, 10);
     setSelectedItems(sorted);
     handleSaveOrder(sorted);
@@ -242,21 +254,24 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
 
   // Filter catalog for modal picker
   const filteredCatalog = useMemo(() => {
-    return catalog.filter(c => {
+    return safeCatalog.filter(c => {
+      if (!c) return false;
       const matchType =
         modalTypeFilter === 'ALL' ||
         (modalTypeFilter === 'MOVIE' && c.type === 'movie') ||
         (modalTypeFilter === 'SERIES' && c.type === 'series');
 
       const q = modalSearch.toLowerCase().trim();
+      const titleLower = (c.title || '').toLowerCase();
+      const genresArr = Array.isArray(c.genres) ? c.genres : [];
       const matchSearch =
         !q ||
-        c.title.toLowerCase().includes(q) ||
-        (c.genres && c.genres.some(g => g.toLowerCase().includes(q)));
+        titleLower.includes(q) ||
+        genresArr.some(g => String(g || '').toLowerCase().includes(q));
 
       return matchType && matchSearch;
     });
-  }, [catalog, modalTypeFilter, modalSearch]);
+  }, [safeCatalog, modalTypeFilter, modalSearch]);
 
   return (
     <div style={{ width: '100%', boxSizing: 'border-box' }}>
@@ -388,6 +403,43 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
           )}
         </div>
       </div>
+
+      {loadError && (
+        <div
+          style={{
+            marginBottom: '16px',
+            padding: '12px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid rgba(239, 68, 68, 0.35)',
+            color: '#FCA5A5',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            fontSize: '13px',
+            fontWeight: 600,
+          }}
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void fetchTop10Config()}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: 'rgba(239, 68, 68, 0.25)',
+              color: '#FFFFFF',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* SECTION: 24-HOUR AUTO-ROTATION VS MANUAL CURATION TOGGLE */}
       <div
@@ -607,22 +659,24 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
                   }}
                 >
                   <img
-                    src={item.posterUrl}
-                    alt={item.title}
+                    src={item.posterUrl || item.backdropUrl || ''}
+                    alt={item.title || 'Poster'}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
                 </div>
 
                 <div>
                   <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-                    {item.title}
+                    {item.title || 'Untitled'}
                   </h4>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#9CA3AF', marginTop: '3px' }}>
-                    <span style={{ textTransform: 'capitalize' }}>{item.type}</span>
+                    <span style={{ textTransform: 'capitalize' }}>{item.type || 'movie'}</span>
                     <span>•</span>
-                    <span>{item.releaseYear}</span>
+                    <span>{item.releaseYear || '—'}</span>
                     <span>•</span>
-                    <span style={{ color: 'var(--brand-gold, #F5C518)', fontWeight: 700 }}>★ {item.rating.toFixed(1)}</span>
+                    <span style={{ color: 'var(--brand-gold, #F5C518)', fontWeight: 700 }}>
+                      ★ {typeof item.rating === 'number' && Number.isFinite(item.rating) ? item.rating.toFixed(1) : '—'}
+                    </span>
                     {autoRotate24h && (
                       <>
                         <span>•</span>
@@ -847,17 +901,17 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
                         }}
                       >
                         <img
-                          src={item.posterUrl}
-                          alt={item.title}
+                          src={item.posterUrl || item.backdropUrl || ''}
+                          alt={item.title || 'Poster'}
                           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                         />
                       </div>
                       <div>
                         <div style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF' }}>
-                          {item.title}
+                          {item.title || 'Untitled'}
                         </div>
                         <div style={{ fontSize: '12px', color: '#9CA3AF' }}>
-                          {item.type} • {item.releaseYear} • ★ {item.rating.toFixed(1)}
+                          {item.type || 'movie'} • {item.releaseYear || '—'} • ★ {typeof item.rating === 'number' && Number.isFinite(item.rating) ? item.rating.toFixed(1) : '—'}
                         </div>
                       </div>
                     </div>

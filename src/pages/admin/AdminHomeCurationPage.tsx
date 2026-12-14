@@ -50,6 +50,7 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
   const [rowsMap, setRowsMap] = useState<Record<string, RowConfig>>({});
   const [selectedRowKey, setSelectedRowKey] = useState<string>('latest_indian_series');
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
   const [shufflingKey, setShufflingKey] = useState<string | null>(null);
   const [rowOrder, setRowOrder] = useState<string[]>([]);
@@ -77,29 +78,47 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
 
   const loadCuration = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.admin.getHomeCuration();
-      const filteredMeta = (res.rowsMeta || []).filter(r => r.key !== 'hero');
-      const rawRows = res.curation?.rows || {};
-      const incomingOrder = Array.isArray(res.curation?.rowOrder) && res.curation!.rowOrder!.length > 0
-        ? res.curation!.rowOrder!.filter(k => k !== 'hero' && filteredMeta.some(m => m.key === k))
+      const filteredMeta = (Array.isArray(res?.rowsMeta) ? res.rowsMeta : []).filter(r => r && r.key && r.key !== 'hero');
+      const incomingRowsObj =
+        res?.curation?.rows && typeof res.curation.rows === 'object' && !Array.isArray(res.curation.rows)
+          ? res.curation.rows
+          : {};
+      const normalizedRows: Record<string, RowConfig> = {};
+      for (const [k, v] of Object.entries(incomingRowsObj)) {
+        if (!v || typeof v !== 'object') continue;
+        normalizedRows[k] = {
+          key: String(v.key || k),
+          label: String(v.label || k),
+          pinnedIds: Array.isArray(v.pinnedIds) ? v.pinnedIds.filter((id): id is string => typeof id === 'string') : [],
+          shuffleSeed: typeof v.shuffleSeed === 'number' && Number.isFinite(v.shuffleSeed) ? v.shuffleSeed : 0,
+          hidden: Boolean(v.hidden),
+          updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : new Date().toISOString(),
+        };
+      }
+      const incomingOrder = Array.isArray(res?.curation?.rowOrder) && res.curation!.rowOrder!.length > 0
+        ? res.curation!.rowOrder!.filter(k => typeof k === 'string' && k !== 'hero' && filteredMeta.some(m => m.key === k))
         : filteredMeta.map(m => m.key);
       for (const m of filteredMeta) {
         if (!incomingOrder.includes(m.key)) incomingOrder.push(m.key);
       }
 
       setRowsMeta(filteredMeta);
-      setRowsMap(rawRows);
+      setRowsMap(normalizedRows);
       setRowOrder(incomingOrder);
-      savedSnapshotRef.current = JSON.stringify({ rowsMap: rawRows, rowOrder: incomingOrder });
-      setTrendingTop3AutoRotate24h(Boolean(res.curation?.trendingTop3AutoRotate24h));
-      setTrendingTop3LastRotatedAt(res.curation?.trendingTop3LastRotatedAt || null);
-      setTrendingTop3Ids(Array.isArray(res.curation?.trendingTop3Ids) ? res.curation!.trendingTop3Ids! : []);
+      savedSnapshotRef.current = JSON.stringify({ rowsMap: normalizedRows, rowOrder: incomingOrder });
+      setTrendingTop3AutoRotate24h(Boolean(res?.curation?.trendingTop3AutoRotate24h));
+      setTrendingTop3LastRotatedAt(res?.curation?.trendingTop3LastRotatedAt || null);
+      setTrendingTop3Ids(Array.isArray(res?.curation?.trendingTop3Ids) ? res.curation!.trendingTop3Ids! : []);
       if (filteredMeta.length > 0 && !filteredMeta.some(r => r.key === selectedRowKey)) {
         setSelectedRowKey(incomingOrder[0] || filteredMeta[0].key);
       }
     } catch (err: any) {
-      showToast(err?.message || 'Failed to load Home Row Curation', 'error');
+      const msg = err?.message || 'Failed to load Home Row Curation';
+      setLoadError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -120,17 +139,20 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
           limit: 20,
           sortBy: 'newest',
         });
-        setPickerResults(res.items);
+        const itemsList = Array.isArray(res?.items) ? res.items : [];
+        setPickerResults(itemsList);
         setItemsById(prev => {
           const copy = { ...prev };
-          for (const item of res.items) copy[item.id] = item;
+          for (const item of itemsList) {
+            if (item && item.id) copy[item.id] = item;
+          }
           return copy;
         });
       } catch {
         // Fallback to local catalog filter
         const q = pickerSearch.trim().toLowerCase();
-        const fallback = (catalog || [])
-          .filter(c => !q || c.title.toLowerCase().includes(q))
+        const fallback = (Array.isArray(catalog) ? catalog : [])
+          .filter(c => c && (!q || (c.title || '').toLowerCase().includes(q)))
           .slice(0, 20);
         setPickerResults(fallback);
       } finally {
@@ -476,6 +498,42 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
         </button>
       </div>
 
+      {loadError && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid rgba(239, 68, 68, 0.35)',
+            color: '#FCA5A5',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            fontSize: '13px',
+            fontWeight: 600,
+          }}
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadCuration()}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: 'rgba(239, 68, 68, 0.25)',
+              color: '#FFFFFF',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div style={{ padding: '48px', textAlign: 'center', color: '#9CA3AF' }}>
           <Loader2 size={28} className="animate-spin" style={{ margin: '0 auto 10px', color: '#F5C518' }} />
@@ -655,7 +713,7 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
                   </label>
                   <input
                     type="text"
-                    value={activeRow.label}
+                    value={activeRow.label ?? ''}
                     onChange={(e) => handleUpdateActiveRowLabel(e.target.value)}
                     style={{
                       width: '100%',
@@ -809,10 +867,11 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
                     {[1, 2, 3].map((slotNum) => {
+                      const safeCat = Array.isArray(catalog) ? catalog : [];
                       const slotItem =
-                        catalog.find(c => c.trendingPosition === slotNum) ||
+                        safeCat.find(c => c && c.trendingPosition === slotNum) ||
                         (trendingTop3Ids[slotNum - 1]
-                          ? itemsById[trendingTop3Ids[slotNum - 1]] || catalog.find(c => c.id === trendingTop3Ids[slotNum - 1])
+                          ? itemsById[trendingTop3Ids[slotNum - 1]] || safeCat.find(c => c && c.id === trendingTop3Ids[slotNum - 1])
                           : undefined);
                       return (
                         <div
@@ -831,7 +890,7 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
                             #{slotNum}
                           </span>
                           <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {slotItem ? `${slotItem.title} (★ ${slotItem.rating?.toFixed(1) || '—'})` : 'Auto IMDb Top Rated'}
+                            {slotItem ? `${slotItem.title} (★ ${typeof slotItem.rating === 'number' && Number.isFinite(slotItem.rating) ? slotItem.rating.toFixed(1) : '—'})` : 'Auto IMDb Top Rated'}
                           </span>
                         </div>
                       );

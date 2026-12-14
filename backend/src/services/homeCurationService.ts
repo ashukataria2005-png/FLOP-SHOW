@@ -301,8 +301,14 @@ async function pickHeroPoolIds(
     FROM content
     WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
       AND COALESCE(release_year, 0) >= 2016
-      AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%soap%'
-      AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%serial%'
+      AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
+      AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
+      AND NOT EXISTS (
+        SELECT 1 FROM content_genres cg
+        JOIN genres g ON cg.genre_id = g.id
+        WHERE cg.content_id = content.id
+          AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
+      )
       AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
     ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, created_at DESC
     LIMIT 600;
@@ -336,12 +342,16 @@ export const homeCurationService = {
       const lastMs = cfg.heroLastRotatedAt ? Date.parse(cfg.heroLastRotatedAt) : 0;
       const isDue = !lastMs || Number.isNaN(lastMs) || (Date.now() - lastMs >= ROTATION_INTERVAL_MS);
       if (isDue) {
-        if (!rotationInFlight) {
-          rotationInFlight = this.rotateHeroNow(cfg.heroShuffleMode).finally(() => {
-            rotationInFlight = null;
-          });
+        try {
+          if (!rotationInFlight) {
+            rotationInFlight = this.rotateHeroNow(cfg.heroShuffleMode).finally(() => {
+              rotationInFlight = null;
+            });
+          }
+          cfg = await rotationInFlight;
+        } catch (err) {
+          console.warn('[HomeCuration] hero auto-rotate skipped:', err);
         }
-        cfg = await rotationInFlight;
       }
     }
 
@@ -349,12 +359,16 @@ export const homeCurationService = {
       const tLastMs = cfg.trendingTop3LastRotatedAt ? Date.parse(cfg.trendingTop3LastRotatedAt) : 0;
       const tDue = !tLastMs || Number.isNaN(tLastMs) || (Date.now() - tLastMs >= ROTATION_INTERVAL_MS);
       if (tDue) {
-        if (!trendingRotationInFlight) {
-          trendingRotationInFlight = this.rotateTrendingTop3Now().finally(() => {
-            trendingRotationInFlight = null;
-          });
+        try {
+          if (!trendingRotationInFlight) {
+            trendingRotationInFlight = this.rotateTrendingTop3Now().finally(() => {
+              trendingRotationInFlight = null;
+            });
+          }
+          cfg = await trendingRotationInFlight;
+        } catch (err) {
+          console.warn('[HomeCuration] trending top 3 auto-rotate skipped:', err);
         }
-        cfg = await trendingRotationInFlight;
       }
     }
 
@@ -362,12 +376,16 @@ export const homeCurationService = {
       const rLastMs = cfg.top10LastRotatedAt ? Date.parse(cfg.top10LastRotatedAt) : 0;
       const rDue = !rLastMs || Number.isNaN(rLastMs) || (Date.now() - rLastMs >= ROTATION_INTERVAL_MS);
       if (rDue) {
-        if (!top10RotationInFlight) {
-          top10RotationInFlight = this.reshuffleTop10Now(true).finally(() => {
-            top10RotationInFlight = null;
-          });
+        try {
+          if (!top10RotationInFlight) {
+            top10RotationInFlight = this.reshuffleTop10Now(true).finally(() => {
+              top10RotationInFlight = null;
+            });
+          }
+          cfg = await top10RotationInFlight;
+        } catch (err) {
+          console.warn('[HomeCuration] top10 auto-rotate skipped:', err);
         }
-        cfg = await top10RotationInFlight;
       }
     }
 
@@ -612,8 +630,14 @@ export const homeCurationService = {
       FROM content
       WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
         AND COALESCE(release_year, 0) >= 2016
-        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%soap%'
-        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%serial%'
+        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
+        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
+        AND NOT EXISTS (
+          SELECT 1 FROM content_genres cg
+          JOIN genres g ON cg.genre_id = g.id
+          WHERE cg.content_id = content.id
+            AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
+        )
         AND ((poster IS NOT NULL AND poster != '') OR (backdrop IS NOT NULL AND backdrop != ''))
       ORDER BY COALESCE(rating, 0) DESC, COALESCE(display_priority, 0) DESC, COALESCE(release_year, 0) DESC
       LIMIT 30;
@@ -722,8 +746,14 @@ export const homeCurationService = {
       FROM content
       WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
         AND COALESCE(release_year, 0) >= 2016
-        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%soap%'
-        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%serial%'
+        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
+        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
+        AND NOT EXISTS (
+          SELECT 1 FROM content_genres cg
+          JOIN genres g ON cg.genre_id = g.id
+          WHERE cg.content_id = content.id
+            AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
+        )
         AND ((poster IS NOT NULL AND poster != '') OR (backdrop IS NOT NULL AND backdrop != ''))
       ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, created_at DESC
       LIMIT 60;

@@ -115,13 +115,20 @@ contentRouter.get('/', async (req, res, next) => {
   }
 });
 
-// GET /api/content/hero (Dedicated Main Hero)
+// GET /api/content/hero (Dedicated Main Hero + unified carousel slide IDs)
 contentRouter.get('/hero', async (_req, res, next) => {
   try {
-    const hero = await contentService.getHero();
+    const [hero, curation] = await Promise.all([
+      contentService.getHero(),
+      homeCurationService.getConfig().catch(() => null),
+    ]);
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.setHeader('Pragma', 'no-cache');
-    res.json({ hero });
+    res.json({
+      hero,
+      mainHeroId: curation?.mainHeroId || hero?.id || null,
+      heroCarouselIds: curation?.heroCarouselIds ?? curation?.rows?.hero?.pinnedIds ?? [],
+    });
   } catch (err) {
     next(err);
   }

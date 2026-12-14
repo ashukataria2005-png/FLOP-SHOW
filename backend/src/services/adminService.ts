@@ -883,6 +883,18 @@ export const adminService = {
     return contentRepository.getSpotlightSlotConfigs();
   },
 
+  async getSpotlightGlobalConfig() {
+    return contentRepository.getSpotlightGlobalConfig();
+  },
+
+  async setSpotlightImdbTop200Auto(enabled: boolean) {
+    return contentRepository.setSpotlightImdbTop200Auto(enabled);
+  },
+
+  async shuffleAutoSpotlightsImdbTop200Now() {
+    return contentRepository.shuffleAutoSpotlightsImdbTop200Now();
+  },
+
   async setSpotlight(contentId: string | null): Promise<void> {
     await contentRepository.setSpotlight(contentId);
   },

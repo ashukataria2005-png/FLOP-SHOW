@@ -10,6 +10,7 @@ import { ContentItem } from '../types/content';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { getResolvedTop10 } from '../utils/top10Rotation';
+import { isExcludedFromHomeRails, isIndianTvSerial } from '../utils/contentFilters';
 
 interface DiscoverPageProps {
   onSelectItem: (
@@ -48,38 +49,7 @@ interface HomeCurationState {
   updatedAt: string;
 }
 
-function isClassicOrSerialForHome(c: ContentItem): boolean {
-  if ((c.releaseYear || 0) < 2016) {
-    return true;
-  }
-  const genresLower = (c.genres || []).map(g => g.trim().toLowerCase());
-  const catLower = (c.categoryLabel || '').toLowerCase();
-  const titleLower = (c.title || '').toLowerCase();
-  const descLower = (c.description || '').toLowerCase();
-
-  if (
-    genresLower.some(g =>
-      g.includes('soap') ||
-      g === 'tv serial' ||
-      g === 'daily soap' ||
-      g === 'serial' ||
-      g.includes('classic serial') ||
-      g.includes('natak')
-    )
-  ) {
-    return true;
-  }
-
-  if (/\b(soap|soap opera|daily soap|tv serial|serial|classic serial|natak|doordarshan)\b/i.test(catLower)) {
-    return true;
-  }
-
-  if (/\b(daily soap|tv serial|soap opera|classic serial|doordarshan)\b/i.test(`${titleLower} ${descLower}`)) {
-    return true;
-  }
-
-  return false;
-}
+// Indian TV serial & pre-2016 exclusion handled via shared filter helpers (`isIndianTvSerial`, `isExcludedFromHomeRails`)
 
 function deterministicShuffle<T>(arr: T[], seed: number): T[] {
   if (!seed || arr.length <= 1) return arr;
@@ -271,17 +241,32 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
   useEffect(() => {
     let mounted = true;
-    api.content.getSpotlights()
-      .then(async items => {
-        if (!mounted) return;
-        if (items && items.length > 0) {
-          cachedSpotlights = items;
-          writeCachedSpotlights(items);
-          setSpotlights(items);
-        } else {
+    const loadSpotlights = () => {
+      api.content.getSpotlights()
+        .then(async items => {
+          if (!mounted) return;
+          const cleanItems = (items || []).filter(s => !isIndianTvSerial(s));
+          if (cleanItems.length > 0) {
+            cachedSpotlights = cleanItems;
+            writeCachedSpotlights(cleanItems);
+            setSpotlights(cleanItems);
+          } else {
+            try {
+              const s = await api.content.getSpotlight();
+              if (mounted && s && !isIndianTvSerial(s)) {
+                cachedSpotlights = [s];
+                writeCachedSpotlights([s]);
+                setSpotlights([s]);
+              }
+            } catch {
+              // Ignore
+            }
+          }
+        })
+        .catch(async () => {
           try {
             const s = await api.content.getSpotlight();
-            if (mounted && s) {
+            if (mounted && s && !isIndianTvSerial(s)) {
               cachedSpotlights = [s];
               writeCachedSpotlights([s]);
               setSpotlights([s]);
@@ -289,27 +274,22 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           } catch {
             // Ignore
           }
-        }
-      })
-      .catch(async () => {
-        try {
-          const s = await api.content.getSpotlight();
-          if (mounted && s) {
-            cachedSpotlights = [s];
-            writeCachedSpotlights([s]);
-            setSpotlights([s]);
-          }
-        } catch {
-          // Ignore
-        }
-      });
-    return () => { mounted = false; };
+        });
+    };
+    loadSpotlights();
+    window.addEventListener('flopshow_spotlights_updated', loadSpotlights);
+    window.addEventListener('flopshow_home_curation_updated', loadSpotlights);
+    return () => {
+      mounted = false;
+      window.removeEventListener('flopshow_spotlights_updated', loadSpotlights);
+      window.removeEventListener('flopshow_home_curation_updated', loadSpotlights);
+    };
   }, []);
 
   // Unified deterministic Hero Carousel (strictly identical slides 1–6 across Website & Android APK)
   const heroCarouselItems = React.useMemo(() => {
     const modernMediaWithArt = activeCatalog
-      .filter(c => !isClassicOrSerialForHome(c) && Boolean(c.backdropUrl || c.posterUrl))
+      .filter(c => !isExcludedFromHomeRails(c) && Boolean(c.backdropUrl || c.posterUrl))
       .sort(
         (a, b) =>
           (Number(b.rating) || 0) - (Number(a.rating) || 0) ||
@@ -321,12 +301,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       const curationHeroId = homeCuration?.mainHeroId;
       if (curationHeroId) {
         const fromCat = activeCatalog.find(c => c.id === curationHeroId);
-        if (fromCat) return fromCat;
+        if (fromCat && !isIndianTvSerial(fromCat)) return fromCat;
       }
       if (mainHero) {
-        return activeCatalog.find(c => c.id === mainHero.id) || mainHero;
+        const candidate = activeCatalog.find(c => c.id === mainHero.id) || mainHero;
+        if (!isIndianTvSerial(candidate)) return candidate;
       }
-      return activeCatalog.find(c => c.isHero) || null;
+      return activeCatalog.find(c => c.isHero && !isIndianTvSerial(c)) || null;
     })();
 
     const configuredIdsRaw = homeCuration
@@ -346,7 +327,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     for (const id of configuredIdsRaw) {
       if (result.length >= 6) break;
       const found = activeCatalog.find(c => c.id === id);
-      if (found && !seen.has(found.id) && Boolean(found.backdropUrl || found.posterUrl)) {
+      if (found && !isIndianTvSerial(found) && !seen.has(found.id) && Boolean(found.backdropUrl || found.posterUrl)) {
         seen.add(found.id);
         result.push(found);
       }
@@ -492,8 +473,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return hasIndiaCountry || hasIndianLang;
     };
 
-    // Keep Home feeds focused on modern OTT/cinema (>= 2016) & exclude classic Indian TV serials/soaps (still 100% searchable)
-    const homeCatalog = activeCatalog.filter(c => !isClassicOrSerialForHome(c));
+    // Keep Home feeds focused on modern OTT/cinema (>= 2016) & exclude all Indian TV serials/soaps (still 100% searchable)
+    const homeCatalog = activeCatalog.filter(c => !isExcludedFromHomeRails(c));
     const prioritizedHome = [...homeCatalog].sort((a, b) => {
       const aModernOtt = (a.releaseYear || 0) >= 2018 ? 1 : 0;
       const bModernOtt = (b.releaseYear || 0) >= 2018 ? 1 : 0;
@@ -531,7 +512,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         const pinnedSet = new Set<string>();
         for (const pid of rowCfg.pinnedIds) {
           const found = activeCatalog.find(c => c.id === pid);
-          if (found && !pinnedSet.has(found.id)) {
+          if (found && !isIndianTvSerial(found) && !pinnedSet.has(found.id)) {
             pinnedSet.add(found.id);
             pinned.push(found);
           }
@@ -570,7 +551,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     const trendingTop3Set = new Set<string>();
     for (const slot of [1, 2, 3]) {
       const hit = findByTrendSlot(slot);
-      if (hit && !trendingTop3Set.has(hit.id)) {
+      if (hit && !isIndianTvSerial(hit) && !trendingTop3Set.has(hit.id)) {
         trendingTop3Set.add(hit.id);
         trendingTop3Ordered.push(
           hit.trendingPosition === slot ? hit : { ...hit, trendingPosition: slot }
@@ -596,7 +577,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         const seen = new Set<string>();
         for (const id of top10IdsFromServer) {
           const found = activeCatalog.find(c => c.id === id);
-          if (found && !seen.has(found.id)) {
+          if (found && !isIndianTvSerial(found) && !seen.has(found.id)) {
             seen.add(found.id);
             picked.push(found);
           }
@@ -880,15 +861,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   const interleavedSections: React.ReactNode[] = [];
   let spotlightIndex = 0;
 
+  const visibleSpotlights = spotlights.filter(s => !isIndianTvSerial(s));
+
   for (let rowIndex = 0; rowIndex < contentRows.length; rowIndex++) {
     interleavedSections.push(contentRows[rowIndex]);
 
     // Check if a spotlight should be inserted after this row
     if (
-      spotlightIndex < spotlights.length &&
+      spotlightIndex < visibleSpotlights.length &&
       rowIndex === 2 + spotlightIndex * 2
     ) {
-      const spot = spotlights[spotlightIndex];
+      const spot = visibleSpotlights[spotlightIndex];
       interleavedSections.push(
         <CinematicSpotlight
           key={`cinematic-spotlight-${spot.id}-${spotlightIndex}`}
@@ -902,8 +885,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
   // If there are more Spotlights than available row insertion points,
   // place remaining Spotlights naturally after the available rows without losing them.
-  while (spotlightIndex < spotlights.length) {
-    const spot = spotlights[spotlightIndex];
+  while (spotlightIndex < visibleSpotlights.length) {
+    const spot = visibleSpotlights[spotlightIndex];
     interleavedSections.push(
       <CinematicSpotlight
         key={`cinematic-spotlight-overflow-${spot.id}-${spotlightIndex}`}

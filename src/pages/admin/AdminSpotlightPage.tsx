@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../services/api';
 import { ContentItem } from '../../types/content';
 import { useApp } from '../../context/AppContext';
+import { isIndianTvSerial } from '../../utils/contentFilters';
 import {
   Sparkles,
   Search,
@@ -30,6 +31,17 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
   const { showToast, refreshCatalog } = useApp();
   const [spotlights, setSpotlights] = useState<ContentItem[]>([]);
   const [slotConfigs, setSlotConfigs] = useState<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>>([]);
+  const [imdbTop200Config, setImdbTop200Config] = useState<{
+    spotlightImdbTop200Auto: boolean;
+    spotlightRotationIstDate: string | null;
+    spotlightLastRotatedAt: string | null;
+  }>({
+    spotlightImdbTop200Auto: false,
+    spotlightRotationIstDate: null,
+    spotlightLastRotatedAt: null,
+  });
+  const [togglingImdbAuto, setTogglingImdbAuto] = useState(false);
+  const [shufflingAll, setShufflingAll] = useState(false);
   const [rotatingSlotIdx, setRotatingSlotIdx] = useState<number | null>(null);
   const [catalog, setCatalog] = useState<ContentItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -87,11 +99,78 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
       ]);
       setSpotlights(slotRes.spotlights || []);
       setSlotConfigs(slotRes.slots || []);
+      if (slotRes.imdbTop200Config) {
+        setImdbTop200Config({
+          spotlightImdbTop200Auto: Boolean(slotRes.imdbTop200Config.spotlightImdbTop200Auto),
+          spotlightRotationIstDate: slotRes.imdbTop200Config.spotlightRotationIstDate || null,
+          spotlightLastRotatedAt: slotRes.imdbTop200Config.spotlightLastRotatedAt || null,
+        });
+      }
       setCatalog(contentData || []);
     } catch (err: any) {
       showToast(err.message || 'Failed to load Cinematic Spotlight or catalog data.', 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const notifySpotlightSync = () => {
+    window.dispatchEvent(new Event('flopshow_spotlights_updated'));
+    window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+  };
+
+  const handleToggleImdbTop200Auto = async () => {
+    const nextEnabled = !imdbTop200Config.spotlightImdbTop200Auto;
+    try {
+      setTogglingImdbAuto(true);
+      const res = await api.admin.setSpotlightImdbAuto(nextEnabled);
+      setSpotlights(res.spotlights || spotlights);
+      setSlotConfigs(res.slots || slotConfigs);
+      if (res.imdbTop200Config) {
+        setImdbTop200Config({
+          spotlightImdbTop200Auto: Boolean(res.imdbTop200Config.spotlightImdbTop200Auto),
+          spotlightRotationIstDate: res.imdbTop200Config.spotlightRotationIstDate || null,
+          spotlightLastRotatedAt: res.imdbTop200Config.spotlightLastRotatedAt || null,
+        });
+      }
+      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      notifySpotlightSync();
+      refreshCatalog();
+      showToast(
+        res.message || `IMDb Top 200 Auto (12:00 AM IST) turned ${nextEnabled ? 'ON' : 'OFF'}.`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update IMDb Top 200 Auto setting.', 'error');
+    } finally {
+      setTogglingImdbAuto(false);
+    }
+  };
+
+  const handleShuffleAutoSpotlightsNow = async () => {
+    try {
+      setShufflingAll(true);
+      const res = await api.admin.shuffleAutoSpotlightsNow();
+      setSpotlights(res.spotlights || spotlights);
+      setSlotConfigs(res.slots || slotConfigs);
+      if (res.imdbTop200Config) {
+        setImdbTop200Config({
+          spotlightImdbTop200Auto: Boolean(res.imdbTop200Config.spotlightImdbTop200Auto),
+          spotlightRotationIstDate: res.imdbTop200Config.spotlightRotationIstDate || null,
+          spotlightLastRotatedAt: res.imdbTop200Config.spotlightLastRotatedAt || null,
+        });
+      }
+      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      notifySpotlightSync();
+      refreshCatalog();
+      showToast(
+        res.message || 'Shuffled 24H Auto Spotlights (Movie -> Series) from IMDb Top 200!',
+        res.rotatedCount > 0 ? 'success' : 'info'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to shuffle auto Spotlights.', 'error');
+    } finally {
+      setShufflingAll(false);
     }
   };
 
@@ -103,6 +182,15 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
       const res = await api.admin.updateSpotlightSlotAutoRotate(slotIdx, nextVal);
       setSpotlights(res.spotlights || spotlights);
       setSlotConfigs(res.slots || []);
+      if (res.imdbTop200Config) {
+        setImdbTop200Config({
+          spotlightImdbTop200Auto: Boolean(res.imdbTop200Config.spotlightImdbTop200Auto),
+          spotlightRotationIstDate: res.imdbTop200Config.spotlightRotationIstDate || null,
+          spotlightLastRotatedAt: res.imdbTop200Config.spotlightLastRotatedAt || null,
+        });
+      }
+      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      notifySpotlightSync();
       showToast(res.message || `Slot #${slotIdx + 1} auto-rotation updated.`, 'success');
     } catch (err: any) {
       showToast(err?.message || 'Failed to update slot 24H auto-rotation.', 'error');
@@ -117,6 +205,15 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
       const res = await api.admin.rotateSpotlightSlotNow(slotIdx);
       setSpotlights(res.spotlights || spotlights);
       setSlotConfigs(res.slots || []);
+      if (res.imdbTop200Config) {
+        setImdbTop200Config({
+          spotlightImdbTop200Auto: Boolean(res.imdbTop200Config.spotlightImdbTop200Auto),
+          spotlightRotationIstDate: res.imdbTop200Config.spotlightRotationIstDate || null,
+          spotlightLastRotatedAt: res.imdbTop200Config.spotlightLastRotatedAt || null,
+        });
+      }
+      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      notifySpotlightSync();
       showToast(res.message || `Slot #${slotIdx + 1} rotated cleanly without duplicates!`, 'success');
       refreshCatalog();
     } catch (err: any) {
@@ -142,6 +239,8 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
         (modalTypeFilter === 'SERIES' && item.type === 'series');
 
       const q = modalSearchQuery.toLowerCase().trim();
+      if (!q && isIndianTvSerial(item)) return false;
+
       const matchesSearch =
         !q ||
         item.title.toLowerCase().includes(q) ||
@@ -218,7 +317,10 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
           'success'
         );
         handleCloseModal();
+        notifySpotlightSync();
         refreshCatalog();
+        const freshSlots = await api.admin.getSpotlightSlots();
+        if (freshSlots.slots) setSlotConfigs(freshSlots.slots);
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to save Cinematic Spotlight.', 'error');
@@ -240,7 +342,10 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
         const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         setLastSavedTime(timeStr);
         showToast(`Spotlight #${index + 1} ("${targetTitle}") deleted. Remaining spotlights reordered.`, 'info');
+        notifySpotlightSync();
         refreshCatalog();
+        const freshSlots = await api.admin.getSpotlightSlots();
+        if (freshSlots.slots) setSlotConfigs(freshSlots.slots);
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to delete Cinematic Spotlight.', 'error');
@@ -266,7 +371,10 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
         const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         setLastSavedTime(timeStr);
         showToast('Spotlight sequence updated and saved.', 'success');
+        notifySpotlightSync();
         refreshCatalog();
+        const freshSlots = await api.admin.getSpotlightSlots();
+        if (freshSlots.slots) setSlotConfigs(freshSlots.slots);
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to reorder spotlights.', 'error');
@@ -395,6 +503,118 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
           </button>
         </div>
       </div>
+
+      {/* IMDb Top 200 Auto (12:00 AM IST) & Shuffle Now Panel */}
+      {(() => {
+        const autoOnCount = spotlights.filter((_, idx) => Boolean(slotConfigs[idx]?.autoRotate24h)).length;
+        const autoOffCount = Math.max(0, spotlights.length - autoOnCount);
+        return (
+          <div
+            style={{
+              marginBottom: '24px',
+              padding: '22px 24px',
+              borderRadius: '16px',
+              background: 'linear-gradient(135deg, rgba(245, 197, 24, 0.1) 0%, rgba(18, 18, 26, 0.96) 65%)',
+              border: '1px solid rgba(245, 197, 24, 0.28)',
+              boxShadow: '0 8px 28px rgba(0, 0, 0, 0.35)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 420px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                  <span style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF' }}>
+                    IMDb Top 200 Auto (12:00 AM IST)
+                  </span>
+                  <span
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: '999px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                      border: '1px solid rgba(16, 185, 129, 0.35)',
+                      color: '#34D399'
+                    }}
+                  >
+                    Alternating: Movie → Series → Movie → Series
+                  </span>
+                </div>
+                <p style={{ fontSize: '13px', color: '#D1D5DB', margin: 0, lineHeight: 1.55 }}>
+                  Automatically fills only Spotlight slots with <strong style={{ color: '#34D399' }}>24 Hours Auto: ON</strong> using non-serial IMDb Top 200 Movies &amp; Web Series at midnight (12:00 AM IST) or immediately via Shuffle Now. Slots set to <strong style={{ color: '#9CA3AF' }}>24 Hours Auto: OFF</strong> stay locked.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '10px', fontSize: '12px', color: '#9CA3AF' }}>
+                  <span>
+                    Targeted Auto Slots: <strong style={{ color: '#FFFFFF' }}>{autoOnCount} ON</strong> / {autoOffCount} Locked (OFF)
+                  </span>
+                  {imdbTop200Config.spotlightRotationIstDate && (
+                    <span>
+                      • Active IST Date: <strong style={{ color: '#F5C518' }}>{imdbTop200Config.spotlightRotationIstDate}</strong>
+                    </span>
+                  )}
+                  {imdbTop200Config.spotlightLastRotatedAt && (
+                    <span>
+                      • Last Rotated: {new Date(imdbTop200Config.spotlightLastRotatedAt).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handleToggleImdbTop200Auto}
+                  disabled={togglingImdbAuto || shufflingAll}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '10px 16px',
+                    borderRadius: '10px',
+                    backgroundColor: imdbTop200Config.spotlightImdbTop200Auto
+                      ? 'rgba(16, 185, 129, 0.18)'
+                      : 'rgba(255, 255, 255, 0.06)',
+                    border: imdbTop200Config.spotlightImdbTop200Auto
+                      ? '1px solid rgba(16, 185, 129, 0.5)'
+                      : '1px solid rgba(255, 255, 255, 0.18)',
+                    color: imdbTop200Config.spotlightImdbTop200Auto ? '#34D399' : '#D1D5DB',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: togglingImdbAuto ? 'wait' : 'pointer'
+                  }}
+                >
+                  {togglingImdbAuto ? <Loader2 size={15} className="animate-spin" /> : <Clock size={15} />}
+                  <span>
+                    IMDb Top 200 Auto (12:00 AM IST): {imdbTop200Config.spotlightImdbTop200Auto ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleShuffleAutoSpotlightsNow}
+                  disabled={shufflingAll || togglingImdbAuto}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '10px 18px',
+                    borderRadius: '10px',
+                    backgroundColor: 'var(--brand-gold, #F5C518)',
+                    border: 'none',
+                    color: '#0E0E12',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: shufflingAll ? 'wait' : 'pointer',
+                    boxShadow: '0 4px 14px rgba(245, 197, 24, 0.25)'
+                  }}
+                >
+                  {shufflingAll ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+                  <span>{shufflingAll ? 'Shuffling...' : 'Shuffle Now'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Cinematic Spotlight Brightness & Overlay Darkness Slider Section */}
       <div
@@ -805,7 +1025,7 @@ export const AdminSpotlightPage: React.FC<AdminSpotlightPageProps> = ({ onNaviga
                     }}
                   >
                     <Clock size={13} />
-                    <span>{slotConfigs[idx]?.autoRotate24h ? '24H Auto: ON' : '24H Auto: OFF'}</span>
+                    <span>{slotConfigs[idx]?.autoRotate24h ? '24 Hours Auto: ON' : '24 Hours Auto: OFF'}</span>
                   </button>
 
                   <button

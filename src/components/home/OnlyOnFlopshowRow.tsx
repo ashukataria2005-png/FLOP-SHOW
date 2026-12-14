@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Crown, Sparkles } from 'lucide-react';
 import { ContentItem } from '../../types/content';
+import { isIndianTvSerial } from '../../utils/contentFilters';
 
 interface OnlyOnFlopshowRowProps {
   catalog: ContentItem[];
@@ -12,16 +13,17 @@ export const OnlyOnFlopshowRow: React.FC<OnlyOnFlopshowRowProps> = ({ catalog, o
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
 
-  // Exclusive titles for "Only on FlopShow"
+  // Exclusive titles for "Only on FlopShow" (excluding all Indian TV serials / daily soaps)
   const exclusiveItems = React.useMemo(() => {
+    const eligibleCatalog = catalog.filter(c => !isIndianTvSerial(c));
     // Select standout high-prestige series and flagship movies
-    const items = catalog.filter(c =>
+    const items = eligibleCatalog.filter(c =>
       c.isFeatured ||
       c.isHero ||
       c.rating >= 8.4 ||
       (c.genres && c.genres.some(g => ['Thriller', 'Crime', 'Drama', 'Action'].includes(g)))
     );
-    return (items.length > 0 ? items : catalog).slice(0, 15);
+    return (items.length > 0 ? items : eligibleCatalog).slice(0, 15);
   }, [catalog]);
 
   const updateScrollState = () => {

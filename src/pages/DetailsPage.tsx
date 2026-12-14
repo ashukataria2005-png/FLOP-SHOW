@@ -12,6 +12,7 @@ import {
   exitLandscapeFullscreen,
 } from '../components/player/hooks/usePopupBlocker';
 import { isDirectMediaStreamUrl } from '../utils/mediaUrl';
+import { isIndianTvSerial } from '../utils/contentFilters';
 import { DEFAULT_ACCENT_HEX } from '../../lib/sources/providers';
 import {
   BuiltEmbedSource,
@@ -334,10 +335,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const [selectedLanguage, setSelectedLanguage] = useState<string>(() => currentItem.language || 'Hindi');
 
-  // Related titles (More Like This): prioritize recent (2022-2026) & Indian titles, avoid pre-2000 clutter
+  // Related titles (More Like This): prioritize recent (2022-2026) & Indian titles, avoid pre-2000 clutter and exclude all Indian TV serials
   const relatedTitles = useMemo(() => {
     const indianLangs = new Set(['hindi', 'telugu', 'tamil', 'malayalam', 'kannada', 'marathi', 'bengali', 'punjabi']);
-    const pool = (catalog || []).filter(c => c.id !== currentItem.id && (c.releaseYear || 0) >= 2000);
+    const pool = (catalog || []).filter(
+      c => c.id !== currentItem.id && !isIndianTvSerial(c) && (c.releaseYear || 0) >= 2000
+    );
     const matches = pool.filter(c => c.genres.some(g => currentItem.genres.includes(g)));
     const source = matches.length >= 6 ? matches : pool;
     return [...source]

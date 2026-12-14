@@ -975,11 +975,12 @@ adminRouter.get('/spotlight', requirePermission('catalog'), async (_req, res, ne
 
 adminRouter.get('/spotlights', requirePermission('catalog'), async (_req, res, next) => {
   try {
-    const [spotlights, slots] = await Promise.all([
+    const [spotlights, slots, imdbTop200Config] = await Promise.all([
       adminService.getSpotlights(),
       adminService.getSpotlightSlots(),
+      adminService.getSpotlightGlobalConfig(),
     ]);
-    res.json({ success: true, spotlights, slots });
+    res.json({ success: true, spotlights, slots, imdbTop200Config });
   } catch (err) {
     next(err);
   }
@@ -1022,6 +1023,48 @@ adminRouter.put('/spotlights', requirePermission('catalog'), async (req, res, ne
       message: 'Cinematic Spotlight selections updated successfully.',
       spotlights,
       slots,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.patch('/spotlights/imdb-auto', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    const imdbTop200Config = await adminService.setSpotlightImdbTop200Auto(enabled);
+    const [spotlights, slots] = await Promise.all([
+      adminService.getSpotlights(),
+      adminService.getSpotlightSlots(),
+    ]);
+    res.json({
+      success: true,
+      message: enabled
+        ? 'IMDb Top 200 Daily 12:00 AM IST Auto-Shuffle enabled (applies strictly to slots with 24 Hours Auto: ON).'
+        : 'IMDb Top 200 Daily 12:00 AM IST Auto-Shuffle paused.',
+      imdbTop200Config,
+      spotlights,
+      slots,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/spotlights/shuffle-now', requirePermission('catalog'), async (_req, res, next) => {
+  try {
+    const shuffleRes = await adminService.shuffleAutoSpotlightsImdbTop200Now();
+    const spotlights = await adminService.getSpotlights();
+    res.json({
+      success: true,
+      rotatedCount: shuffleRes.rotatedCount,
+      message:
+        shuffleRes.rotatedCount > 0
+          ? `Shuffled ${shuffleRes.rotatedCount} spotlight slot(s) with 24 Hours Auto: ON using alternating IMDb Top 200 Movie → Series picks!`
+          : 'No spotlight slots currently have 24 Hours Auto: ON. Turn ON 24 Hours Auto on slots you want shuffled.',
+      imdbTop200Config: shuffleRes.globalConfig,
+      spotlights,
+      slots: shuffleRes.slots,
     });
   } catch (err) {
     next(err);

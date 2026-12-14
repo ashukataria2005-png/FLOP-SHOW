@@ -1,5 +1,6 @@
 import { getAdapter } from '../db/adapter.js';
 import { bumpConfigRevision } from '../services/configRevisionService.js';
+import { fetchEligibleNonSerialCandidates } from '../utils/contentFilters.js';
 import { CANONICAL_TMDB_MAPPINGS } from '../utils/tmdbCatalogMap.js';
 
 export interface ContentRecord {
@@ -957,30 +958,243 @@ export const contentRepository = {
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
       [primaryId, now]
     );
+    await bumpConfigRevision().catch(() => {});
 
     return normalized;
   },
 
+  async getSpotlightGlobalConfig(): Promise<{
+    spotlightImdbTop200Auto: boolean;
+    spotlightRotationIstDate: string | null;
+    spotlightLastRotatedAt: string | null;
+    spotlightHistoryIds: string[];
+  }> {
+    const db = getAdapter();
+    try {
+      const { rows } = await db.query(
+        `SELECT key, value FROM app_settings WHERE key IN (
+          'spotlight_imdb_top200_auto',
+          'spotlight_rotation_ist_date',
+          'spotlight_last_rotated_at',
+          'spotlight_history_ids'
+        );`
+      );
+      const map = new Map((rows as { key: string; value: string }[]).map((r) => [r.key, r.value]));
+      const autoRaw = map.get('spotlight_imdb_top200_auto');
+      const spotlightImdbTop200Auto = autoRaw !== undefined ? autoRaw === 'true' : true;
+      const spotlightRotationIstDate = map.get('spotlight_rotation_ist_date') || null;
+      const spotlightLastRotatedAt = map.get('spotlight_last_rotated_at') || null;
+      let spotlightHistoryIds: string[] = [];
+      const rawHist = map.get('spotlight_history_ids');
+      if (rawHist) {
+        try {
+          const parsed = JSON.parse(rawHist);
+          if (Array.isArray(parsed)) {
+            spotlightHistoryIds = parsed.filter((id): id is string => typeof id === 'string' && id.trim() !== '').slice(-180);
+          }
+        } catch {
+          spotlightHistoryIds = [];
+        }
+      }
+      return {
+        spotlightImdbTop200Auto,
+        spotlightRotationIstDate,
+        spotlightLastRotatedAt,
+        spotlightHistoryIds,
+      };
+    } catch {
+      return {
+        spotlightImdbTop200Auto: true,
+        spotlightRotationIstDate: null,
+        spotlightLastRotatedAt: null,
+        spotlightHistoryIds: [],
+      };
+    }
+  },
+
+  async setSpotlightImdbTop200Auto(enabled: boolean) {
+    const db = getAdapter();
+    const now = new Date().toISOString();
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('spotlight_imdb_top200_auto', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [String(Boolean(enabled)), now]
+    );
+    await bumpConfigRevision().catch(() => {});
+    return this.getSpotlightGlobalConfig();
+  },
+
+  async shuffleAutoSpotlightsImdbTop200Now(): Promise<{
+    slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+    rotatedCount: number;
+    globalConfig: {
+      spotlightImdbTop200Auto: boolean;
+      spotlightRotationIstDate: string | null;
+      spotlightLastRotatedAt: string | null;
+      spotlightHistoryIds: string[];
+    };
+  }> {
+    const db = getAdapter();
+    const [slots, globalConfig] = await Promise.all([
+      this.getSpotlightSlotConfigs(),
+      this.getSpotlightGlobalConfig(),
+    ]);
+
+    const todayIst = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+
+    const targetIndices: number[] = [];
+    const untouchedIds = new Set<string>();
+    const currentTargetedIds = new Set<string>();
+
+    slots.forEach((s, idx) => {
+      if (s.autoRotate24h) {
+        targetIndices.push(idx);
+        if (s.contentId) currentTargetedIds.add(s.contentId);
+      } else if (s.contentId) {
+        untouchedIds.add(s.contentId);
+      }
+    });
+
+    if (targetIndices.length === 0) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('spotlight_rotation_ist_date', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+        [todayIst, nowIso]
+      );
+      return { slots, rotatedCount: 0, globalConfig: { ...globalConfig, spotlightRotationIstDate: todayIst } };
+    }
+
+    const top200 = await fetchEligibleNonSerialCandidates(db, {
+      limit: 200,
+      orderBySql: 'COALESCE(c.rating, 0) DESC, COALESCE(c.release_year, 0) DESC, c.id ASC',
+    });
+
+    const topMovies = top200.filter((c) => c.type === 'movie').map((c) => c.id);
+    const topSeries = top200.filter((c) => c.type === 'series').map((c) => c.id);
+
+    const shuffleIds = (arr: string[]): string[] => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    };
+
+    const historySet = new Set(globalConfig.spotlightHistoryIds || []);
+    const usedThisRun = new Set<string>();
+    const newlyPicked: string[] = [];
+    let historyWasReset = false;
+
+    const pickFromPool = (pool: string[]): string | null => {
+      if (pool.length === 0) return null;
+      const fresh = pool.filter(
+        (id) => !historySet.has(id) && !untouchedIds.has(id) && !currentTargetedIds.has(id) && !usedThisRun.has(id)
+      );
+      if (fresh.length > 0) {
+        return shuffleIds(fresh)[0];
+      }
+      historyWasReset = true;
+      const withoutCurrent = pool.filter(
+        (id) => !untouchedIds.has(id) && !currentTargetedIds.has(id) && !usedThisRun.has(id)
+      );
+      if (withoutCurrent.length > 0) {
+        return shuffleIds(withoutCurrent)[0];
+      }
+      const fallback = pool.filter((id) => !untouchedIds.has(id) && !usedThisRun.has(id));
+      return fallback.length > 0 ? shuffleIds(fallback)[0] : null;
+    };
+
+    const nextSlots = slots.map((s) => ({ ...s }));
+    let rotatedCount = 0;
+
+    for (let k = 0; k < targetIndices.length; k++) {
+      const slotIdx = targetIndices[k];
+      // Strictly alternating order: Movie -> Series -> Movie -> Series...
+      const wantMovie = k % 2 === 0;
+      let chosenId = wantMovie ? pickFromPool(topMovies) : pickFromPool(topSeries);
+      if (!chosenId) {
+        chosenId = wantMovie ? pickFromPool(topSeries) : pickFromPool(topMovies);
+      }
+      if (chosenId) {
+        usedThisRun.add(chosenId);
+        newlyPicked.push(chosenId);
+        nextSlots[slotIdx] = {
+          ...nextSlots[slotIdx],
+          contentId: chosenId,
+          lastRotatedAt: nowIso,
+        };
+        rotatedCount++;
+      }
+    }
+
+    const nextHistory = historyWasReset
+      ? Array.from(new Set([...Array.from(currentTargetedIds), ...newlyPicked])).slice(-180)
+      : Array.from(new Set([...(globalConfig.spotlightHistoryIds || []), ...Array.from(currentTargetedIds), ...newlyPicked])).slice(-180);
+
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('spotlight_rotation_ist_date', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [todayIst, nowIso]
+    );
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('spotlight_last_rotated_at', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [nowIso, nowIso]
+    );
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('spotlight_history_ids', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [JSON.stringify(nextHistory), nowIso]
+    );
+
+    const savedSlots = rotatedCount > 0 ? await this.setSpotlightSlotConfigs(nextSlots) : nextSlots;
+    return {
+      slots: savedSlots,
+      rotatedCount,
+      globalConfig: {
+        spotlightImdbTop200Auto: globalConfig.spotlightImdbTop200Auto,
+        spotlightRotationIstDate: todayIst,
+        spotlightLastRotatedAt: nowIso,
+        spotlightHistoryIds: nextHistory,
+      },
+    };
+  },
+
   async pickReplacementSpotlightId(excludedIds: Set<string>): Promise<string | null> {
     const db = getAdapter();
-    const { rows } = await db.query(`
-      SELECT id, rating, release_year
-      FROM content
-      WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
-        AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
-      ORDER BY COALESCE(rating, 0) DESC, COALESCE(display_priority, 0) DESC, COALESCE(release_year, 0) DESC
-      LIMIT 150;
-    `);
-    const candidates = (rows as Array<{ id: string }>).filter(r => !excludedIds.has(r.id));
-    if (candidates.length === 0) return null;
-    const pool = candidates.slice(0, Math.min(40, candidates.length));
+    const candidates = await fetchEligibleNonSerialCandidates(db, {
+      limit: 200,
+      orderBySql: 'COALESCE(c.rating, 0) DESC, COALESCE(c.display_priority, 0) DESC, COALESCE(c.release_year, 0) DESC, c.id ASC',
+    });
+    const fresh = candidates.filter((r) => !excludedIds.has(r.id));
+    if (fresh.length === 0) return null;
+    const pool = fresh.slice(0, Math.min(80, fresh.length));
     const chosen = pool[Math.floor(Math.random() * pool.length)];
     return chosen?.id || null;
   },
 
   async checkAndRotateDueSpotlights(): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {
-    const slots = await this.getSpotlightSlotConfigs();
+    const [slots, globalConfig] = await Promise.all([
+      this.getSpotlightSlotConfigs(),
+      this.getSpotlightGlobalConfig(),
+    ]);
     if (slots.length === 0) return slots;
+
+    if (globalConfig.spotlightImdbTop200Auto) {
+      const todayIst = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+      if (globalConfig.spotlightRotationIstDate !== todayIst) {
+        const res = await this.shuffleAutoSpotlightsImdbTop200Now();
+        return res.slots;
+      }
+      return slots;
+    }
 
     const ROTATE_MS = 24 * 60 * 60 * 1000;
     const nowMs = Date.now();

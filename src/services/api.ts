@@ -1800,15 +1800,46 @@ export const api = {
     async getSpotlightSlots(): Promise<{
       spotlights: ContentItem[];
       slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+      imdbTop200Config: {
+        spotlightImdbTop200Auto: boolean;
+        spotlightRotationIstDate: string | null;
+        spotlightLastRotatedAt: string | null;
+        spotlightHistoryIds?: string[];
+      };
     }> {
       try {
-        const data = await request<{ success: boolean; spotlights: any[]; slots?: any[] }>('/admin/spotlights');
+        const data = await request<{
+          success: boolean;
+          spotlights: any[];
+          slots?: any[];
+          imdbTop200Config?: {
+            spotlightImdbTop200Auto: boolean;
+            spotlightRotationIstDate: string | null;
+            spotlightLastRotatedAt: string | null;
+            spotlightHistoryIds?: string[];
+          };
+        }>('/admin/spotlights');
         return {
           spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
           slots: Array.isArray(data.slots) ? data.slots : [],
+          imdbTop200Config: data.imdbTop200Config || {
+            spotlightImdbTop200Auto: false,
+            spotlightRotationIstDate: null,
+            spotlightLastRotatedAt: null,
+            spotlightHistoryIds: [],
+          },
         };
       } catch {
-        return { spotlights: [], slots: [] };
+        return {
+          spotlights: [],
+          slots: [],
+          imdbTop200Config: {
+            spotlightImdbTop200Auto: false,
+            spotlightRotationIstDate: null,
+            spotlightLastRotatedAt: null,
+            spotlightHistoryIds: [],
+          },
+        };
       }
     },
 
@@ -1818,6 +1849,12 @@ export const api = {
         message: string;
         spotlights: any[];
         slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+        imdbTop200Config?: {
+          spotlightImdbTop200Auto: boolean;
+          spotlightRotationIstDate: string | null;
+          spotlightLastRotatedAt: string | null;
+          spotlightHistoryIds?: string[];
+        };
       }>(`/admin/spotlights/${slotIndex}/auto-rotate`, {
         method: 'PATCH',
         body: JSON.stringify({ autoRotate24h }),
@@ -1834,7 +1871,57 @@ export const api = {
         message: string;
         spotlights: any[];
         slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+        imdbTop200Config?: {
+          spotlightImdbTop200Auto: boolean;
+          spotlightRotationIstDate: string | null;
+          spotlightLastRotatedAt: string | null;
+          spotlightHistoryIds?: string[];
+        };
       }>(`/admin/spotlights/${slotIndex}/rotate-now`, {
+        method: 'POST',
+      });
+      return {
+        ...data,
+        spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
+      };
+    },
+
+    async setSpotlightImdbAuto(enabled: boolean) {
+      const data = await request<{
+        success: boolean;
+        message: string;
+        imdbTop200Config: {
+          spotlightImdbTop200Auto: boolean;
+          spotlightRotationIstDate: string | null;
+          spotlightLastRotatedAt: string | null;
+          spotlightHistoryIds?: string[];
+        };
+        spotlights: any[];
+        slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+      }>('/admin/spotlights/imdb-auto', {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      });
+      return {
+        ...data,
+        spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
+      };
+    },
+
+    async shuffleAutoSpotlightsNow() {
+      const data = await request<{
+        success: boolean;
+        rotatedCount: number;
+        message: string;
+        imdbTop200Config: {
+          spotlightImdbTop200Auto: boolean;
+          spotlightRotationIstDate: string | null;
+          spotlightLastRotatedAt: string | null;
+          spotlightHistoryIds?: string[];
+        };
+        spotlights: any[];
+        slots: Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>;
+      }>('/admin/spotlights/shuffle-now', {
         method: 'POST',
       });
       return {

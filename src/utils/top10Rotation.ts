@@ -1,4 +1,5 @@
 import { ContentItem } from '../types/content';
+import { isIndianTvSerial } from './contentFilters';
 
 /**
  * Returns the calendar date string in YYYY-MM-DD format for seed generation.
@@ -88,8 +89,8 @@ export function getDailyTop10(catalog: ContentItem[], dateStr: string = getDaySe
   const seed = stringToSeed(`flopshow_top10_${dateStr}`);
   const prng = createSeededPRNG(seed);
 
-  // Eligible pool: non-empty items with posters, prioritizing high ratings and popularity
-  const valid = catalog.filter(c => c && c.id && c.title);
+  // Eligible pool: non-empty items with titles, excluding all Indian TV serials / daily soaps
+  const valid = catalog.filter(c => c && c.id && c.title && !isIndianTvSerial(c));
   if (valid.length <= 10) return valid;
 
   // Split into premium tier (ratings >= 7.5 or top tier) and good tier
@@ -128,16 +129,16 @@ export function getResolvedTop10(catalog: ContentItem[]): {
 
           for (const id of savedIds) {
             const found = catalog.find(c => c.id === id);
-            if (found && !seen.has(found.id)) {
+            if (found && !isIndianTvSerial(found) && !seen.has(found.id)) {
               seen.add(found.id);
               selected.push(found);
             }
           }
 
-          // If fewer than 10, backfill with top rated items
+          // If fewer than 10, backfill with top rated non-serial items
           if (selected.length < 10) {
             const remaining = [...catalog]
-              .filter(c => !seen.has(c.id))
+              .filter(c => !seen.has(c.id) && !isIndianTvSerial(c))
               .sort((a, b) => (b.rating || 0) - (a.rating || 0));
 
             for (const cand of remaining) {

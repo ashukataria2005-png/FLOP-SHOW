@@ -1,6 +1,7 @@
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { bumpConfigRevision, getConfigRevision } from './configRevisionService.js';
+import { fetchEligibleNonSerialCandidates } from '../utils/contentFilters.js';
 
 export type HeroShuffleMode = 'imdb_top_100' | 'random';
 
@@ -39,6 +40,7 @@ export interface HomeCurationConfig {
   trendingTop3AutoRotate24h: boolean;
   trendingTop3LastRotatedAt: string | null;
   trendingTop3Ids: string[];
+  trendingHistoryIds?: string[];
   top10AutoRotate24h: boolean;
   top10LastRotatedAt: string | null;
   top10Ids: string[];
@@ -109,6 +111,7 @@ function buildDefaultConfig(): HomeCurationConfig {
     trendingTop3AutoRotate24h: false,
     trendingTop3LastRotatedAt: null,
     trendingTop3Ids: [],
+    trendingHistoryIds: [],
     top10AutoRotate24h: false,
     top10LastRotatedAt: null,
     top10Ids: [],
@@ -133,7 +136,7 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
     `SELECT key, value FROM app_settings WHERE key IN (
       ?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at',
       'hero_rotation_ist_date', 'hero_history_ids',
-      'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at', 'home_hero_id',
+      'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at', 'trending_history_ids', 'home_hero_id',
       'hero_carousel_ids', 'top10_auto_rotate_24h', 'top10_last_rotated_at', 'top10_ids', 'top10_position_index'
     );`,
     [SETTINGS_KEY]
@@ -210,6 +213,11 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
           .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
           .slice(0, 3);
       }
+      if (Array.isArray(parsed.trendingHistoryIds)) {
+        base.trendingHistoryIds = parsed.trendingHistoryIds
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .slice(-120);
+      }
       if (typeof parsed.top10AutoRotate24h === 'boolean') {
         base.top10AutoRotate24h = parsed.top10AutoRotate24h;
       }
@@ -267,6 +275,19 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   const tLast = map.get('trending_top3_last_rotated_at');
   if (tLast) {
     base.trendingTop3LastRotatedAt = tLast;
+  }
+  const rawTrendingHist = map.get('trending_history_ids');
+  if (rawTrendingHist) {
+    try {
+      const arr = JSON.parse(rawTrendingHist);
+      if (Array.isArray(arr)) {
+        base.trendingHistoryIds = arr
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .slice(-120);
+      }
+    } catch {
+      // ignore invalid JSON
+    }
   }
   const explicitHeroId = map.get('home_hero_id')?.trim() || '';
   if (explicitHeroId) {
@@ -337,45 +358,26 @@ async function pickDailyBalancedHeroSlides(
   yesterdayIds: string[] = []
 ): Promise<{ pickedIds: string[]; nextHistoryIds: string[] }> {
   const db = getAdapter();
-  const baseWhere = `
-    (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
-    AND COALESCE(release_year, 0) >= 2016
-    AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
-    AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
-    AND NOT EXISTS (
-      SELECT 1 FROM content_genres cg
-      JOIN genres g ON cg.genre_id = g.id
-      WHERE cg.content_id = content.id
-        AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
-    )
-    AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
-  `;
-
   const poolLimit = mode === 'imdb_top_100' ? 100 : 300;
+  const orderBySql = 'COALESCE(c.rating, 0) DESC, COALESCE(c.release_year, 0) DESC, c.id ASC';
 
-  const [{ rows: movieRows }, { rows: seriesRows }] = await Promise.all([
-    db.query(
-      `SELECT id, rating, release_year
-       FROM content
-       WHERE ${baseWhere}
-         AND LOWER(COALESCE(type, 'movie')) = 'movie'
-       ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, id ASC
-       LIMIT ?;`,
-      [poolLimit]
-    ),
-    db.query(
-      `SELECT id, rating, release_year
-       FROM content
-       WHERE ${baseWhere}
-         AND LOWER(COALESCE(type, '')) IN ('series', 'tv')
-       ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, id ASC
-       LIMIT ?;`,
-      [poolLimit]
-    ),
+  const [movieCandidates, seriesCandidates] = await Promise.all([
+    fetchEligibleNonSerialCandidates(db, {
+      minReleaseYear: 2016,
+      mediaType: 'movie',
+      limit: poolLimit,
+      orderBySql,
+    }),
+    fetchEligibleNonSerialCandidates(db, {
+      minReleaseYear: 2016,
+      mediaType: 'series',
+      limit: poolLimit,
+      orderBySql,
+    }),
   ]);
 
-  const topMovies = (movieRows as Array<{ id: string }>).map((r) => r.id);
-  const topSeries = (seriesRows as Array<{ id: string }>).map((r) => r.id);
+  const topMovies = movieCandidates.map((r) => r.id);
+  const topSeries = seriesCandidates.map((r) => r.id);
 
   const historySet = new Set(historyIds);
   const yesterdaySet = new Set(yesterdayIds);
@@ -586,6 +588,9 @@ export const homeCurationService = {
     const nextTrendingIds = Array.isArray(input.trendingTop3Ids)
       ? Array.from(new Set(input.trendingTop3Ids.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(0, 3)
       : current.trendingTop3Ids;
+    const nextTrendingHistoryIds = Array.isArray(input.trendingHistoryIds)
+      ? Array.from(new Set(input.trendingHistoryIds.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(-120)
+      : (current.trendingHistoryIds || []);
 
     const nextRotationIstDate =
       input.heroRotationIstDate !== undefined ? input.heroRotationIstDate : (current.heroRotationIstDate ?? null);
@@ -606,6 +611,7 @@ export const homeCurationService = {
       trendingTop3AutoRotate24h: nextTrendingAuto,
       trendingTop3LastRotatedAt: nextTrendingLast,
       trendingTop3Ids: nextTrendingIds,
+      trendingHistoryIds: nextTrendingHistoryIds,
       top10AutoRotate24h: nextTop10Auto,
       top10LastRotatedAt: nextTop10Last,
       top10Ids: nextTop10Ids,
@@ -668,6 +674,14 @@ export const homeCurationService = {
          VALUES ('trending_top3_last_rotated_at', ?, ?)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
         [nextTrendingLast, now]
+      );
+    }
+    if (input.trendingHistoryIds !== undefined) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('trending_history_ids', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+        [JSON.stringify(nextTrendingHistoryIds), now]
       );
     }
     await db.run(
@@ -778,30 +792,44 @@ export const homeCurationService = {
   async rotateTrendingTop3Now(autoRotateOverride?: boolean): Promise<HomeCurationConfig> {
     const db = getAdapter();
     const current = await readStoredConfigRaw();
-    const prevIds = new Set(current.trendingTop3Ids || []);
 
-    const { rows } = await db.query(`
-      SELECT id, rating, display_priority, release_year
-      FROM content
-      WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
-        AND COALESCE(release_year, 0) >= 2016
-        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
-        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
-        AND NOT EXISTS (
-          SELECT 1 FROM content_genres cg
-          JOIN genres g ON cg.genre_id = g.id
-          WHERE cg.content_id = content.id
-            AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
-        )
-        AND ((poster IS NOT NULL AND poster != '') OR (backdrop IS NOT NULL AND backdrop != ''))
-      ORDER BY COALESCE(rating, 0) DESC, COALESCE(display_priority, 0) DESC, COALESCE(release_year, 0) DESC
-      LIMIT 30;
-    `);
+    const { rows: currentDbTrending } = await db.query(
+      `SELECT id FROM content WHERE trending_position IN (1, 2, 3);`
+    ).catch(() => ({ rows: [] as Array<{ id: string }> }));
 
-    const allTop = rows as Array<{ id: string }>;
-    const freshTop = allTop.filter(r => !prevIds.has(r.id));
-    const chosenPool = freshTop.length >= 3 ? freshTop : allTop;
-    const picked3 = chosenPool.slice(0, 3).map(r => r.id);
+    const currentIds = Array.from(
+      new Set([
+        ...(current.trendingTop3Ids || []),
+        ...((currentDbTrending as Array<{ id: string }>).map((r) => String(r.id))),
+      ].filter(Boolean))
+    );
+    const currentTop3Set = new Set(currentIds);
+    const historySet = new Set(current.trendingHistoryIds || []);
+
+    const candidates = await fetchEligibleNonSerialCandidates(db, {
+      minReleaseYear: 2016,
+      limit: 160,
+      orderBySql: 'COALESCE(c.rating, 0) DESC, COALESCE(c.display_priority, 0) DESC, COALESCE(c.release_year, 0) DESC, c.id ASC',
+    });
+
+    const allIds = candidates.map((c) => c.id);
+    const freshPool = allIds.filter((id) => !historySet.has(id) && !currentTop3Set.has(id));
+
+    let picked3: string[] = [];
+    let nextHistoryIds: string[] = [];
+
+    if (freshPool.length >= 3) {
+      picked3 = fisherYatesShuffle(freshPool).slice(0, 3);
+      nextHistoryIds = Array.from(
+        new Set([...(current.trendingHistoryIds || []), ...currentIds, ...picked3])
+      ).slice(-120);
+    } else {
+      // Full eligible pool exhausted -> reset history while keeping the immediately previous 3 excluded
+      const withoutPrev = allIds.filter((id) => !currentTop3Set.has(id));
+      const restartedPool = withoutPrev.length >= 3 ? withoutPrev : allIds;
+      picked3 = fisherYatesShuffle(restartedPool).slice(0, 3);
+      nextHistoryIds = Array.from(new Set([...currentIds, ...picked3])).slice(-120);
+    }
 
     const now = new Date().toISOString();
     if (picked3.length > 0) {
@@ -819,6 +847,7 @@ export const homeCurationService = {
         typeof autoRotateOverride === 'boolean' ? autoRotateOverride : current.trendingTop3AutoRotate24h,
       trendingTop3LastRotatedAt: now,
       trendingTop3Ids: picked3,
+      trendingHistoryIds: nextHistoryIds,
     });
   },
 
@@ -896,25 +925,12 @@ export const homeCurationService = {
     const current = await readStoredConfigRaw();
     const prevSet = new Set(current.top10Ids || []);
 
-    const { rows } = await db.query(`
-      SELECT id, rating, release_year
-      FROM content
-      WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
-        AND COALESCE(release_year, 0) >= 2016
-        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
-        AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
-        AND NOT EXISTS (
-          SELECT 1 FROM content_genres cg
-          JOIN genres g ON cg.genre_id = g.id
-          WHERE cg.content_id = content.id
-            AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
-        )
-        AND ((poster IS NOT NULL AND poster != '') OR (backdrop IS NOT NULL AND backdrop != ''))
-      ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, created_at DESC
-      LIMIT 60;
-    `);
+    const allTop = await fetchEligibleNonSerialCandidates(db, {
+      minReleaseYear: 2016,
+      limit: 80,
+      orderBySql: 'COALESCE(c.rating, 0) DESC, COALESCE(c.release_year, 0) DESC, c.created_at DESC',
+    });
 
-    const allTop = rows as Array<{ id: string }>;
     const freshPool = allTop.filter((r) => !prevSet.has(r.id));
     const sourcePool = freshPool.length >= 10 ? freshPool : allTop;
     const picked10 = fisherYatesShuffle(sourcePool)

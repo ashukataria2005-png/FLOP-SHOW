@@ -13,6 +13,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import { ContentItem } from '../../types/content';
+import { isIndianTvSerial } from '../../utils/contentFilters';
 
 interface AdminTrendingTop3PageProps {
   onNavigateTab?: (tab: string, param?: string) => void;
@@ -110,7 +111,9 @@ export const AdminTrendingTop3Page: React.FC<AdminTrendingTop3PageProps> = ({ on
     );
 
     const modernPool = catalog.filter(
-      (c) => !otherSlotIds.has(c.id) && (q.length > 0 || (c.releaseYear || 0) >= 2016)
+      (c) =>
+        !otherSlotIds.has(c.id) &&
+        (q.length > 0 || ((c.releaseYear || 0) >= 2016 && !isIndianTvSerial(c)))
     );
     const filtered = q
       ? modernPool.filter(
@@ -205,7 +208,7 @@ export const AdminTrendingTop3Page: React.FC<AdminTrendingTop3PageProps> = ({ on
       if (res?.curation?.trendingTop3LastRotatedAt) {
         setLastRotatedAt(res.curation.trendingTop3LastRotatedAt);
       }
-      await refreshCatalog();
+      await Promise.all([loadConfig(), refreshCatalog()]);
       window.dispatchEvent(new Event('flopshow_home_curation_updated'));
       showToast('Trending #1, #2, #3 rotated using top modern IMDb titles!', 'success');
     } catch (err: unknown) {

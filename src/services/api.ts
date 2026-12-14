@@ -668,6 +668,8 @@ export const api = {
       heroAutoRotate24h?: boolean;
       heroShuffleMode?: 'imdb_top_100' | 'random';
       heroLastRotatedAt?: string | null;
+      heroRotationIstDate?: string | null;
+      heroHistoryIds?: string[];
       mainHeroId?: string | null;
       heroCarouselIds?: string[];
       trendingTop3AutoRotate24h?: boolean;
@@ -1282,6 +1284,8 @@ export const api = {
           heroAutoRotate24h?: boolean;
           heroShuffleMode?: 'imdb_top_100' | 'random';
           heroLastRotatedAt?: string | null;
+          heroRotationIstDate?: string | null;
+          heroHistoryIds?: string[];
           mainHeroId?: string | null;
           heroCarouselIds?: string[];
           trendingTop3AutoRotate24h?: boolean;
@@ -1698,6 +1702,27 @@ export const api = {
         success: data.success,
         message: data.message,
         hero: data.hero ? adaptDbContentToFrontend(data.hero) : null
+      };
+    },
+
+    async rotateHeroNow(mode?: 'imdb_top_100' | 'random', heroAutoRotate24h?: boolean): Promise<{
+      success: boolean;
+      message: string;
+      hero: ContentItem | null;
+      curation: any;
+    }> {
+      const data = await request<{ success: boolean; message: string; hero: any | null; curation: any }>(
+        '/admin/hero/rotate-now',
+        {
+          method: 'POST',
+          body: JSON.stringify({ mode, heroAutoRotate24h }),
+        }
+      );
+      return {
+        success: data.success,
+        message: data.message,
+        hero: data.hero ? adaptDbContentToFrontend(data.hero) : null,
+        curation: data.curation,
       };
     },
 

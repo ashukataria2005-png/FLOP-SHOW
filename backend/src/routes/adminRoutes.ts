@@ -939,6 +939,27 @@ adminRouter.put('/hero', requirePermission('catalog'), async (req, res, next) =>
   }
 });
 
+// Rotate Hero Banner Immediately (3 IMDb Top Movies + 3 IMDb Top Web Series = 6 Slides)
+adminRouter.post('/hero/rotate-now', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const rawMode = String(req.body?.mode || '').trim();
+    const mode: HeroShuffleMode | undefined =
+      rawMode === 'imdb_top_100' || rawMode === 'random' ? rawMode : undefined;
+    const autoRotate =
+      typeof req.body?.heroAutoRotate24h === 'boolean' ? req.body.heroAutoRotate24h : undefined;
+    const curation = await homeCurationService.rotateHeroNow(mode, autoRotate);
+    const hero = await adminService.getHero();
+    res.json({
+      success: true,
+      message: 'Rotated Hero Banner to 3 IMDb Top Movies + 3 IMDb Top Web Series!',
+      hero,
+      curation,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ----------------------------------------------------------------------------
 // 7B. DEDICATED CINEMATIC SPOTLIGHT CONTROL
 // ----------------------------------------------------------------------------

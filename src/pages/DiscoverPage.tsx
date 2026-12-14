@@ -36,6 +36,7 @@ interface HomeCurationState {
   heroAutoRotate24h?: boolean;
   heroShuffleMode?: 'imdb_top_100' | 'random';
   heroLastRotatedAt?: string | null;
+  heroRotationIstDate?: string | null;
   trendingTop3AutoRotate24h?: boolean;
   trendingTop3LastRotatedAt?: string | null;
   trendingTop3Ids?: string[];
@@ -103,7 +104,7 @@ function byGenre(catalog: ContentItem[], ...genres: string[]): ContentItem[] {
     item.genres.some(g => lower.includes(g.toLowerCase()))
   );
 }
- 
+
 const SPOTLIGHTS_CACHE_KEY = 'flopshow_spotlights_cache_v1';
 const HOME_CURATION_CACHE_KEY = 'flopshow_home_curation_cache_v1';
 const MAIN_HERO_CACHE_KEY = 'flopshow_main_hero_cache_v1';
@@ -178,7 +179,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
             // ignore storage errors
           }
         }
-      }).catch(() => {});
+      }).catch(() => { });
     };
     const loadMainHero = () => {
       api.content.getHero().then(hero => {
@@ -192,13 +193,26 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         } catch {
           // ignore storage errors
         }
-      }).catch(() => {});
+      }).catch(() => { });
     };
     loadCuration();
     loadMainHero();
+
+    // Auto-refresh hero slides when an open session crosses 12:00 AM IST midnight
+    let lastIstKey = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+    const midnightTimer = window.setInterval(() => {
+      const currentIstKey = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+      if (currentIstKey !== lastIstKey) {
+        lastIstKey = currentIstKey;
+        loadCuration();
+        loadMainHero();
+      }
+    }, 60_000);
+
     window.addEventListener('flopshow_home_curation_updated', loadCuration);
     window.addEventListener('flopshow_hero_updated', loadMainHero);
     return () => {
+      window.clearInterval(midnightTimer);
       window.removeEventListener('flopshow_home_curation_updated', loadCuration);
       window.removeEventListener('flopshow_hero_updated', loadMainHero);
     };
@@ -240,7 +254,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         try {
           const val = localStorage.getItem('flopshow_top10_position_index');
           setTop10PositionIndex(val !== null ? parseInt(val, 10) : 1);
-        } catch {}
+        } catch { }
       }
     };
     window.addEventListener('flopshow_hero_carousel_updated', handleUpdate);

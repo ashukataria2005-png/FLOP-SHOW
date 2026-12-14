@@ -16,7 +16,9 @@ import {
   Layers,
   Trash2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Clock,
+  RefreshCw,
 } from 'lucide-react';
 
 interface AdminHeroPageProps {
@@ -41,19 +43,25 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
     }
   });
 
-  const [heroAutoRotate24h, setHeroAutoRotate24h] = useState(false);
+  const [heroAutoRotate24h, setHeroAutoRotate24h] = useState(true);
   const [heroShuffleMode, setHeroShuffleMode] = useState<'imdb_top_100' | 'random'>('imdb_top_100');
   const [heroLastRotatedAt, setHeroLastRotatedAt] = useState<string | null>(null);
+  const [heroRotationIstDate, setHeroRotationIstDate] = useState<string | null>(null);
   const [heroShufflingMode, setHeroShufflingMode] = useState<'imdb_top_100' | 'random' | null>(null);
+
+  const liveIstDateKey = useMemo(() => {
+    return new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+  }, []);
 
   useEffect(() => {
     api.admin
       .getHomeCuration()
       .then((res) => {
         if (res?.curation) {
-          setHeroAutoRotate24h(Boolean(res.curation.heroAutoRotate24h));
+          setHeroAutoRotate24h(res.curation.heroAutoRotate24h !== false);
           setHeroShuffleMode(res.curation.heroShuffleMode === 'random' ? 'random' : 'imdb_top_100');
           setHeroLastRotatedAt(res.curation.heroLastRotatedAt || null);
+          setHeroRotationIstDate(res.curation.heroRotationIstDate || null);
           const dbPins = (res.curation.heroCarouselIds ?? res.curation.rows?.hero?.pinnedIds ?? []).slice(0, 6);
           setCarouselIds(dbPins);
           try {
@@ -121,30 +129,46 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
     }
   };
 
+  const applyRotationResponse = (res: { hero?: ContentItem | null; curation?: any }, modeUsed: 'imdb_top_100' | 'random') => {
+    const cur = res?.curation;
+    const nextIds = (cur?.heroCarouselIds ?? cur?.rows?.hero?.pinnedIds ?? []).slice(0, 5);
+    const mainHeroId = cur?.mainHeroId || res?.hero?.id || null;
+    if (res?.hero) {
+      setCurrentHero(res.hero);
+    } else if (mainHeroId) {
+      const matched = catalog.find(c => c.id === mainHeroId);
+      if (matched) setCurrentHero(matched);
+    }
+    if (mainHeroId) {
+      setCatalog(prev => prev.map(c => ({ ...c, isHero: c.id === mainHeroId })));
+    }
+    setCarouselIds(nextIds);
+    setHeroShuffleMode(modeUsed);
+    if (cur?.heroLastRotatedAt) setHeroLastRotatedAt(cur.heroLastRotatedAt);
+    if (cur?.heroRotationIstDate) setHeroRotationIstDate(cur.heroRotationIstDate);
+    try {
+      localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(nextIds));
+      window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: nextIds }));
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      window.dispatchEvent(new Event('flopshow_hero_updated'));
+      window.dispatchEvent(new Event('storage'));
+    } catch (_) { }
+    void refreshCatalog();
+  };
+
   const handleShuffleHeroPoolNow = async (mode: 'imdb_top_100' | 'random') => {
     setHeroShufflingMode(mode);
     try {
-      const res = await api.admin.shuffleHero(mode, heroAutoRotate24h);
-      const nextIds = (res?.curation?.heroCarouselIds ?? res?.curation?.rows?.hero?.pinnedIds ?? []).slice(0, 6);
-      setCarouselIds(nextIds);
-      setHeroShuffleMode(mode);
-      if (res?.curation?.heroLastRotatedAt) {
-        setHeroLastRotatedAt(res.curation.heroLastRotatedAt);
-      }
-      try {
-        localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(nextIds));
-        window.dispatchEvent(new CustomEvent('flopshow_hero_carousel_updated', { detail: nextIds }));
-        window.dispatchEvent(new Event('flopshow_home_curation_updated'));
-        window.dispatchEvent(new Event('storage'));
-      } catch (_) { }
+      const res = await api.admin.rotateHeroNow(mode, heroAutoRotate24h);
+      applyRotationResponse(res, mode);
       showToast(
         mode === 'imdb_top_100'
-          ? 'Shuffled 6 Hero Banners from IMDb Top 100!'
-          : 'Randomly shuffled 6 Hero Banners!',
+          ? 'Rotated Hero to 3 IMDb Top Movies + 3 IMDb Top Series!'
+          : 'Randomly rotated Hero to 3 Movies + 3 Series!',
         'success'
       );
     } catch (err: any) {
-      showToast(err?.message || 'Failed to shuffle Hero banners', 'error');
+      showToast(err?.message || 'Failed to rotate Hero banners', 'error');
     } finally {
       setHeroShufflingMode(null);
     }
@@ -586,48 +610,131 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
             : 'No titles explicitly selected. The homepage Hero Banner displays up to 6 posters automatically. Click "+ Carousel" below or use Auto-Rotation & Shuffle above.'}
         </p>
 
-        {/* 24-Hour Auto-Rotation & Shuffle Pool Controls (Strictly 6 Hero Posters) */}
+        {/* Daily 12:00 AM IST Hero Rotation Status Card (3 IMDb Top Movies + 3 IMDb Top Web Series = 6 Slides) */}
         <div
           style={{
             marginBottom: '18px',
-            padding: '14px',
-            borderRadius: '10px',
+            padding: '16px',
+            borderRadius: '12px',
             backgroundColor: 'rgba(245, 197, 24, 0.06)',
-            border: '1px solid rgba(245, 197, 24, 0.25)',
+            border: '1px solid rgba(245, 197, 24, 0.28)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '10px',
+            gap: '12px',
           }}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
             <div>
-              <div style={{ fontSize: '13px', fontWeight: 800, color: '#F5C518' }}>
-                24-Hour Hero Auto-Rotation &amp; Shuffle Pool (Max 6 Posters)
+              <div style={{ fontSize: '14px', fontWeight: 800, color: '#F5C518', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <Clock size={15} />
+                <span>Daily 12:00 AM IST Hero Rotation (3 IMDb Top Movies + 3 IMDb Top Series)</span>
               </div>
-              <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '2px' }}>
-                {heroLastRotatedAt ? `Last rotated: ${new Date(heroLastRotatedAt).toLocaleString()}` : 'Ready for automatic or instant shuffle.'}
+              <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '3px' }}>
+                Active IST Date: <strong style={{ color: '#FFFFFF' }}>{heroRotationIstDate || liveIstDateKey}</strong> (Asia/Kolkata)
+                {heroLastRotatedAt ? ` • Last rotated: ${new Date(heroLastRotatedAt).toLocaleString()}` : ''}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleToggleHeroAutoRotate24h}
-              style={{
-                padding: '6px 14px',
-                borderRadius: '999px',
-                backgroundColor: heroAutoRotate24h ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)',
-                border: heroAutoRotate24h ? '1px solid rgba(16, 185, 129, 0.6)' : '1px solid rgba(255, 255, 255, 0.16)',
-                color: heroAutoRotate24h ? '#34D399' : '#D1D5DB',
-                fontSize: '12px',
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              {heroAutoRotate24h ? '24H Auto-Rotate: ON' : '24H Auto-Rotate: OFF'}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleToggleHeroAutoRotate24h}
+                style={{
+                  padding: '7px 14px',
+                  borderRadius: '999px',
+                  backgroundColor: heroAutoRotate24h ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)',
+                  border: heroAutoRotate24h ? '1px solid rgba(16, 185, 129, 0.6)' : '1px solid rgba(255, 255, 255, 0.16)',
+                  color: heroAutoRotate24h ? '#34D399' : '#D1D5DB',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {heroAutoRotate24h ? '12:00 AM IST Auto-Rotate: ON' : '12:00 AM IST Auto-Rotate: OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleShuffleHeroPoolNow(heroShuffleMode)}
+                disabled={heroShufflingMode !== null}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  borderRadius: '9px',
+                  backgroundColor: '#F5C518',
+                  color: '#0E0E12',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {heroShufflingMode !== null ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                <span>{heroShufflingMode !== null ? 'Rotating...' : 'Rotate Hero Now'}</span>
+              </button>
+            </div>
           </div>
 
+          {/* Live 6-Slide Composition Preview (3 Movies + 3 Series) */}
+          {(() => {
+            const combinedIds = Array.from(
+              new Set([currentHero?.id || '', ...carouselIds].filter(Boolean))
+            ).slice(0, 6);
+            const resolvedSlides = combinedIds
+              .map(id => (currentHero?.id === id ? currentHero : catalog.find(c => c.id === id)))
+              .filter((item): item is ContentItem => Boolean(item));
+            const movieCount = resolvedSlides.filter(s => s.type === 'movie').length;
+            const seriesCount = resolvedSlides.filter(s => s.type === 'series').length;
+            if (resolvedSlides.length === 0) return null;
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#D1D5DB' }}>
+                  Live 6-Slide Mix: <span style={{ color: '#F5C518' }}>{movieCount} Movies</span> + <span style={{ color: '#60A5FA' }}>{seriesCount} Web Series</span> (Identical across Web &amp; Android App)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: '8px' }}>
+                  {resolvedSlides.map((slide, sIdx) => (
+                    <div
+                      key={slide.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '7px 9px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(0, 0, 0, 0.32)',
+                        border: sIdx === 0 ? '1px solid rgba(245, 197, 24, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 900,
+                          color: sIdx === 0 ? '#0E0E12' : '#F5C518',
+                          backgroundColor: sIdx === 0 ? '#F5C518' : 'rgba(245, 197, 24, 0.14)',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        #{sIdx + 1}
+                      </span>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {slide.title}
+                        </div>
+                        <div style={{ fontSize: '10.5px', color: slide.type === 'series' ? '#93C5FD' : '#FDE68A' }}>
+                          {slide.type === 'series' ? 'SERIES' : 'MOVIE'} • ★ {typeof slide.rating === 'number' ? slide.rating.toFixed(1) : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#9CA3AF' }}>Default Auto Pool:</span>
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#9CA3AF' }}>Daily Pool:</span>
             <button
               type="button"
               onClick={() => handleSetHeroShuffleMode('imdb_top_100')}
@@ -642,7 +749,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
                 cursor: 'pointer',
               }}
             >
-              ★ IMDb Top 100 Best Movies &amp; Series
+              ★ IMDb Top 100 (3 Movies + 3 Series)
             </button>
             <button
               type="button"
@@ -658,42 +765,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
                 cursor: 'pointer',
               }}
             >
-              ⇄ Random Shuffle Pool
-            </button>
-            <button
-              type="button"
-              onClick={() => handleShuffleHeroPoolNow('imdb_top_100')}
-              disabled={heroShufflingMode !== null}
-              style={{
-                marginLeft: 'auto',
-                padding: '7px 14px',
-                borderRadius: '8px',
-                backgroundColor: '#F5C518',
-                color: '#0E0E12',
-                fontSize: '12px',
-                fontWeight: 800,
-                border: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              {heroShufflingMode === 'imdb_top_100' ? 'Shuffling...' : 'Shuffle IMDb Top 100 Now'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleShuffleHeroPoolNow('random')}
-              disabled={heroShufflingMode !== null}
-              style={{
-                padding: '7px 14px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                color: '#FFFFFF',
-                fontSize: '12px',
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              {heroShufflingMode === 'random' ? 'Shuffling...' : 'Random Shuffle Now'}
+              ⇄ Random Pool (3 Movies + 3 Series)
             </button>
           </div>
         </div>

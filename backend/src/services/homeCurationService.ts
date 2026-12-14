@@ -6,6 +6,16 @@ export type HeroShuffleMode = 'imdb_top_100' | 'random';
 
 export const MAX_HERO_ITEMS = 6;
 const ROTATION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const HERO_SCHEDULER_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Returns today's calendar date string (YYYY-MM-DD) in Asia/Kolkata (IST, UTC+05:30).
+ * Used to trigger daily hero banner rotation strictly at 12:00 AM IST midnight.
+ */
+export function getIstDateKey(date = new Date()): string {
+  const istMs = date.getTime() + 330 * 60 * 1000;
+  return new Date(istMs).toISOString().slice(0, 10);
+}
 
 export interface HomeRowCurationEntry {
   key: string;
@@ -24,6 +34,8 @@ export interface HomeCurationConfig {
   heroAutoRotate24h: boolean;
   heroShuffleMode: HeroShuffleMode;
   heroLastRotatedAt: string | null;
+  heroRotationIstDate?: string | null;
+  heroHistoryIds?: string[];
   trendingTop3AutoRotate24h: boolean;
   trendingTop3LastRotatedAt: string | null;
   trendingTop3Ids: string[];
@@ -89,9 +101,11 @@ function buildDefaultConfig(): HomeCurationConfig {
     rowOrder: HOME_CURATION_ROW_DEFS.filter(d => d.key !== 'hero').map(d => d.key),
     mainHeroId: null,
     heroCarouselIds: [],
-    heroAutoRotate24h: false,
+    heroAutoRotate24h: true,
     heroShuffleMode: 'imdb_top_100',
     heroLastRotatedAt: null,
+    heroRotationIstDate: null,
+    heroHistoryIds: [],
     trendingTop3AutoRotate24h: false,
     trendingTop3LastRotatedAt: null,
     trendingTop3Ids: [],
@@ -114,10 +128,11 @@ function fisherYatesShuffle<T>(arr: T[]): T[] {
 
 async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   const db = getAdapter();
-  // Also check explicit setting keys (including home_hero_id and Top 10 sync keys)
+  // Also check explicit setting keys (including home_hero_id and Top 10 / IST rotation keys)
   const { rows: settingsRows } = await db.query(
     `SELECT key, value FROM app_settings WHERE key IN (
       ?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at',
+      'hero_rotation_ist_date', 'hero_history_ids',
       'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at', 'home_hero_id',
       'hero_carousel_ids', 'top10_auto_rotate_24h', 'top10_last_rotated_at', 'top10_ids', 'top10_position_index'
     );`,
@@ -176,6 +191,14 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
       if (parsed.heroLastRotatedAt) {
         base.heroLastRotatedAt = parsed.heroLastRotatedAt;
       }
+      if (parsed.heroRotationIstDate) {
+        base.heroRotationIstDate = parsed.heroRotationIstDate;
+      }
+      if (Array.isArray(parsed.heroHistoryIds)) {
+        base.heroHistoryIds = parsed.heroHistoryIds
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .slice(-90);
+      }
       if (typeof parsed.trendingTop3AutoRotate24h === 'boolean') {
         base.trendingTop3AutoRotate24h = parsed.trendingTop3AutoRotate24h;
       }
@@ -220,6 +243,23 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   const sLast = map.get('hero_last_rotated_at');
   if (sLast) {
     base.heroLastRotatedAt = sLast;
+  }
+  const sIstDate = map.get('hero_rotation_ist_date');
+  if (sIstDate) {
+    base.heroRotationIstDate = sIstDate;
+  }
+  const rawHistory = map.get('hero_history_ids');
+  if (rawHistory) {
+    try {
+      const arr = JSON.parse(rawHistory);
+      if (Array.isArray(arr)) {
+        base.heroHistoryIds = arr
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .slice(-90);
+      }
+    } catch {
+      // ignore invalid JSON
+    }
   }
   if (map.has('trending_top3_auto_rotate_24h')) {
     base.trendingTop3AutoRotate24h = map.get('trending_top3_auto_rotate_24h') === 'true';
@@ -291,39 +331,101 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   return base;
 }
 
-async function pickHeroPoolIds(
+async function pickDailyBalancedHeroSlides(
   mode: HeroShuffleMode,
-  excludeIds: string[] = []
-): Promise<string[]> {
+  historyIds: string[] = [],
+  yesterdayIds: string[] = []
+): Promise<{ pickedIds: string[]; nextHistoryIds: string[] }> {
   const db = getAdapter();
-  const { rows } = await db.query(`
-    SELECT id, rating, release_year
-    FROM content
-    WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
-      AND COALESCE(release_year, 0) >= 2016
-      AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
-      AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
-      AND NOT EXISTS (
-        SELECT 1 FROM content_genres cg
-        JOIN genres g ON cg.genre_id = g.id
-        WHERE cg.content_id = content.id
-          AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
-      )
-      AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
-    ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, created_at DESC
-    LIMIT 600;
-  `);
+  const baseWhere = `
+    (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
+    AND COALESCE(release_year, 0) >= 2016
+    AND LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
+    AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
+    AND NOT EXISTS (
+      SELECT 1 FROM content_genres cg
+      JOIN genres g ON cg.genre_id = g.id
+      WHERE cg.content_id = content.id
+        AND (LOWER(g.name) LIKE '%soap%' OR LOWER(g.name) LIKE '%serial%')
+    )
+    AND ((backdrop IS NOT NULL AND backdrop != '') OR (poster IS NOT NULL AND poster != ''))
+  `;
 
-  const allItems = rows as Array<{ id: string; rating: number | null; release_year: number | null }>;
-  if (allItems.length === 0) return [];
+  const poolLimit = mode === 'imdb_top_100' ? 100 : 300;
 
-  const pool = mode === 'imdb_top_100' ? allItems.slice(0, 100) : allItems;
-  const excludeSet = new Set(excludeIds);
-  const nonRepeatPool = pool.filter(i => !excludeSet.has(i.id));
-  const sourcePool = nonRepeatPool.length >= MAX_HERO_ITEMS ? nonRepeatPool : pool;
+  const [{ rows: movieRows }, { rows: seriesRows }] = await Promise.all([
+    db.query(
+      `SELECT id, rating, release_year
+       FROM content
+       WHERE ${baseWhere}
+         AND LOWER(COALESCE(type, 'movie')) = 'movie'
+       ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, id ASC
+       LIMIT ?;`,
+      [poolLimit]
+    ),
+    db.query(
+      `SELECT id, rating, release_year
+       FROM content
+       WHERE ${baseWhere}
+         AND LOWER(COALESCE(type, '')) IN ('series', 'tv')
+       ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, id ASC
+       LIMIT ?;`,
+      [poolLimit]
+    ),
+  ]);
 
-  const picked = fisherYatesShuffle(sourcePool).slice(0, MAX_HERO_ITEMS);
-  return picked.map(i => i.id);
+  const topMovies = (movieRows as Array<{ id: string }>).map((r) => r.id);
+  const topSeries = (seriesRows as Array<{ id: string }>).map((r) => r.id);
+
+  const historySet = new Set(historyIds);
+  const yesterdaySet = new Set(yesterdayIds);
+  let historyReset = false;
+
+  const selectDistinct3 = (pool: string[]): string[] => {
+    if (pool.length === 0) return [];
+    const fresh = pool.filter((id) => !historySet.has(id) && !yesterdaySet.has(id));
+    if (fresh.length >= 3) {
+      return fisherYatesShuffle(fresh).slice(0, 3);
+    }
+    // Reset history keeping only yesterday's IDs excluded so titles never repeat back-to-back
+    historyReset = true;
+    const withoutYesterday = pool.filter((id) => !yesterdaySet.has(id));
+    const source = withoutYesterday.length >= 3 ? withoutYesterday : pool;
+    return fisherYatesShuffle(source).slice(0, 3);
+  };
+
+  const pickedMovies = selectDistinct3(topMovies);
+  const pickedSeries = selectDistinct3(topSeries);
+
+  // Interleave cleanly: Movie 1 (Main Hero), Series 1, Movie 2, Series 2, Movie 3, Series 3
+  const interleaved: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < 3; i++) {
+    if (pickedMovies[i] && !seen.has(pickedMovies[i])) {
+      seen.add(pickedMovies[i]);
+      interleaved.push(pickedMovies[i]);
+    }
+    if (pickedSeries[i] && !seen.has(pickedSeries[i])) {
+      seen.add(pickedSeries[i]);
+      interleaved.push(pickedSeries[i]);
+    }
+  }
+
+  // Backfill if one catalog category has fewer than 3 titles
+  if (interleaved.length < MAX_HERO_ITEMS) {
+    for (const id of [...pickedMovies, ...pickedSeries, ...topMovies, ...topSeries]) {
+      if (interleaved.length >= MAX_HERO_ITEMS) break;
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        interleaved.push(id);
+      }
+    }
+  }
+
+  const final6 = interleaved.slice(0, MAX_HERO_ITEMS);
+  const baseHistory = historyReset ? yesterdayIds : historyIds;
+  const nextHistoryIds = Array.from(new Set([...baseHistory, ...final6])).slice(-90);
+  return { pickedIds: final6, nextHistoryIds };
 }
 
 let rotationInFlight: Promise<HomeCurationConfig> | null = null;
@@ -339,12 +441,12 @@ export const homeCurationService = {
     }
 
     if (cfg.heroAutoRotate24h) {
-      const lastMs = cfg.heroLastRotatedAt ? Date.parse(cfg.heroLastRotatedAt) : 0;
-      const isDue = !lastMs || Number.isNaN(lastMs) || (Date.now() - lastMs >= ROTATION_INTERVAL_MS);
+      const todayIst = getIstDateKey();
+      const isDue = cfg.heroRotationIstDate !== todayIst;
       if (isDue) {
         try {
           if (!rotationInFlight) {
-            rotationInFlight = this.rotateHeroNow(cfg.heroShuffleMode).finally(() => {
+            rotationInFlight = this.rotateHeroNow(cfg.heroShuffleMode, true).finally(() => {
               rotationInFlight = null;
             });
           }
@@ -485,6 +587,12 @@ export const homeCurationService = {
       ? Array.from(new Set(input.trendingTop3Ids.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(0, 3)
       : current.trendingTop3Ids;
 
+    const nextRotationIstDate =
+      input.heroRotationIstDate !== undefined ? input.heroRotationIstDate : (current.heroRotationIstDate ?? null);
+    const nextHeroHistoryIds = Array.isArray(input.heroHistoryIds)
+      ? Array.from(new Set(input.heroHistoryIds.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(-90)
+      : (current.heroHistoryIds || []);
+
     const nextConfig: HomeCurationConfig = {
       rows: mergedRows,
       rowOrder: nextRowOrder,
@@ -493,6 +601,8 @@ export const homeCurationService = {
       heroAutoRotate24h: nextAutoRotate,
       heroShuffleMode: nextMode,
       heroLastRotatedAt: nextLastRotated,
+      heroRotationIstDate: nextRotationIstDate,
+      heroHistoryIds: nextHeroHistoryIds,
       trendingTop3AutoRotate24h: nextTrendingAuto,
       trendingTop3LastRotatedAt: nextTrendingLast,
       trendingTop3Ids: nextTrendingIds,
@@ -528,6 +638,22 @@ export const homeCurationService = {
          VALUES ('hero_last_rotated_at', ?, ?)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
         [nextLastRotated, now]
+      );
+    }
+    if (nextRotationIstDate) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('hero_rotation_ist_date', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+        [nextRotationIstDate, now]
+      );
+    }
+    if (input.heroHistoryIds !== undefined) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('hero_history_ids', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+        [JSON.stringify(nextHeroHistoryIds), now]
       );
     }
     await db.run(
@@ -599,20 +725,49 @@ export const homeCurationService = {
         ? modeOverride
         : current.heroShuffleMode;
 
-    const currentHeroPins = current.rows.hero?.pinnedIds || [];
-    const pickedIds = await pickHeroPoolIds(effectiveMode, currentHeroPins);
+    const yesterdayIds = Array.from(
+      new Set(
+        [
+          current.mainHeroId || '',
+          ...(current.heroCarouselIds || current.rows.hero?.pinnedIds || []),
+        ].filter((id) => id.trim() !== '')
+      )
+    );
+    const { pickedIds, nextHistoryIds } = await pickDailyBalancedHeroSlides(
+      effectiveMode,
+      current.heroHistoryIds || [],
+      yesterdayIds
+    );
     const now = new Date().toISOString();
+    const istDate = getIstDateKey();
+
+    if (pickedIds.length === 0) {
+      return this.saveConfig({
+        heroShuffleMode: effectiveMode,
+        heroAutoRotate24h:
+          typeof autoRotateOverride === 'boolean' ? autoRotateOverride : current.heroAutoRotate24h,
+        heroLastRotatedAt: now,
+        heroRotationIstDate: istDate,
+      });
+    }
+
+    const slide1MainId = pickedIds[0];
+    const slides2To6Ids = pickedIds.slice(1, MAX_HERO_ITEMS);
 
     return this.saveConfig({
+      mainHeroId: slide1MainId,
+      heroCarouselIds: slides2To6Ids,
       heroShuffleMode: effectiveMode,
       heroAutoRotate24h:
         typeof autoRotateOverride === 'boolean' ? autoRotateOverride : current.heroAutoRotate24h,
       heroLastRotatedAt: now,
+      heroRotationIstDate: istDate,
+      heroHistoryIds: nextHistoryIds,
       rows: {
         hero: {
           key: 'hero',
           label: current.rows.hero?.label || 'Hero Slider',
-          pinnedIds: pickedIds.slice(0, MAX_HERO_ITEMS),
+          pinnedIds: slides2To6Ids,
           shuffleSeed: Date.now(),
           updatedAt: now,
         },
@@ -778,10 +933,12 @@ export const homeCurationService = {
 
 export function startHeroAutoRotationScheduler(): void {
   if (heroRotationInterval) return;
+  // Immediate startup check + 5-minute IST midnight rotation check
+  homeCurationService.getConfig().catch(() => {});
   heroRotationInterval = setInterval(() => {
     homeCurationService.getConfig().catch(() => {});
     contentRepository.checkAndRotateDueSpotlights().catch(() => {});
-  }, 60 * 60 * 1000);
+  }, HERO_SCHEDULER_INTERVAL_MS);
 }
 
 export function stopHeroAutoRotationScheduler(): void {

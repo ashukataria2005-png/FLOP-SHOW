@@ -10,11 +10,15 @@ import { adminService } from '../services/adminService.js';
 import { isSourceEngineConfigured } from '../config/env.js';
 import {
   checkProvidersHealth,
+  getPublicRemoteStreamConfig,
   getSourceEngineConfig,
+  recordBrokenStreamReport,
+  recordPlayerAnalyticsEvent,
   resolveCanonicalTmdbId,
   resolveSourcesForTitle,
   saveSourceEngineConfig,
 } from '../services/sourceEngineService.js';
+import { RemoteStreamConfig, StreamFeatureFlags } from '../../../lib/sources/remoteStreamConfig.js';
 import { ProviderConfig, SourceStrategy } from '../../../lib/sources/providers.js';
 
 export const sourcesRouter = Router();
@@ -112,20 +116,27 @@ sourcesRouter.get('/', optionalAuth, async (req: AuthenticatedRequest, res: Resp
 
 /**
  * GET /api/sources/public-config
- * Public read-only server chain (strategy + enabled/reordered provider baseUrls) for instant player init.
+ * Public read-only server chain & remote streaming config (no-store) for instant player init.
  */
 sourcesRouter.get(
   '/public-config',
   async (_req: AuthenticatedRequest, res: Response, next) => {
     try {
-      const cfg = await getSourceEngineConfig();
+      const [cfg, remoteConfig]: [Awaited<ReturnType<typeof getSourceEngineConfig>>, RemoteStreamConfig] = await Promise.all([
+        getSourceEngineConfig(),
+        getPublicRemoteStreamConfig(),
+      ]);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.json({
         success: true,
+        configVersion: remoteConfig.configVersion,
+        featureFlags: remoteConfig.featureFlags,
+        providers: remoteConfig.providers,
         config: {
           strategy: cfg.strategy,
           providers: cfg.providers,
+          remoteConfig,
         },
       });
     } catch (err) {
@@ -169,12 +180,16 @@ sourcesRouter.put(
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
       const body = req.body as {
+        configVersion?: number;
         strategy?: SourceStrategy;
+        featureFlags?: Partial<StreamFeatureFlags>;
         providers?: Partial<ProviderConfig>[];
         testTmdbId?: string;
       };
       const updated = await saveSourceEngineConfig({
+        configVersion: body?.configVersion,
         strategy: body?.strategy,
+        featureFlags: body?.featureFlags,
         providers: Array.isArray(body?.providers) ? body.providers : undefined,
         testTmdbId: body?.testTmdbId,
       });
@@ -182,6 +197,74 @@ sourcesRouter.put(
         success: true,
         upstreamConfigured: isSourceEngineConfigured(),
         config: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/sources/analytics
+ * Structured embed provider telemetry (provider_attempt, provider_failed, fallback_triggered, all_providers_failed).
+ */
+sourcesRouter.post(
+  '/analytics',
+  optionalAuth,
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      if (req.body && typeof req.body === 'object') {
+        recordPlayerAnalyticsEvent(req.body as Record<string, unknown>);
+      }
+    } catch {
+      // Never fail analytics writes
+    }
+    res.status(204).end();
+  }
+);
+
+/**
+ * POST /api/sources/report-broken
+ * Structured user report for unplayable streams with explicit forced source metadata.
+ */
+sourcesRouter.post(
+  '/report-broken',
+  optionalAuth,
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const body = (req.body || {}) as {
+        contentId?: string;
+        tmdbId?: string;
+        imdbId?: string;
+        mediaType?: 'movie' | 'tv';
+        season?: number;
+        episode?: number;
+        providerId?: string;
+        errorReason?: string;
+      };
+
+      if (!body.contentId && !body.tmdbId) {
+        res.status(400).json({
+          error: { code: 'BAD_REQUEST', message: 'contentId or tmdbId is required.' },
+        });
+        return;
+      }
+
+      await recordBrokenStreamReport({
+        contentId: String(body.contentId || body.tmdbId || ''),
+        tmdbId: body.tmdbId ? String(body.tmdbId) : undefined,
+        imdbId: body.imdbId ? String(body.imdbId) : undefined,
+        mediaType: body.mediaType === 'tv' ? 'tv' : 'movie',
+        season: typeof body.season === 'number' ? body.season : undefined,
+        episode: typeof body.episode === 'number' ? body.episode : undefined,
+        providerId: String(body.providerId || 'bingeapi'),
+        errorReason: body.errorReason ? String(body.errorReason) : undefined,
+        userId: req.user?.id,
+      });
+
+      res.json({
+        success: true,
+        message: 'Broken stream report submitted. Thank you for helping us improve playback!',
       });
     } catch (err) {
       next(err);

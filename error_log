@@ -1,1 +1,16 @@
 # FLOPSHOW Private Internal Error Log (developer-only)
+[2026-12-14T16:14:11.796Z] [SERVER] [Error]
+  route: /api/purchases | tmdbId: - | provider: - | status: 404
+  message: Content not found.
+  stack: Error: Content not found. \n     at Object.purchaseContent (C:\Users\ashok\3D Objects\FLOPSHOW\FLOPSHOW antigravity\backend\src\services\purchaseService.ts:28:19) \n     at process.processTicksAndRejections (node:internal/process/task_queues:104:5) \n     at async <anonymous> (C:\Users\ashok\3D Objects\FLOPSHOW\FLOPSHOW antigravity\backend\src\routes\purchaseRoutes.ts:23:20)
+---
+[2026-12-14T16:14:14.621Z] [SERVER] [Error]
+  route: /api/media/content/premiere-1797264852573?type=TRAILER | tmdbId: - | provider: - | status: 404
+  message: Content not found.
+  stack: Error: Content not found. \n     at Object.getPlayableContentMedia (C:\Users\ashok\3D Objects\FLOPSHOW\FLOPSHOW antigravity\backend\src\services\mediaService.ts:194:19) \n     at process.processTicksAndRejections (node:internal/process/task_queues:104:5) \n     at async <anonymous> (C:\Users\ashok\3D Objects\FLOPSHOW\FLOPSHOW antigravity\backend\src\routes\mediaRoutes.ts:36:20)
+---
+[2026-12-14T16:14:15.138Z] [SERVER] [Error]
+  route: /api/media/content/premiere-1797264852573?type=MAIN | tmdbId: - | provider: - | status: 404
+  message: Content not found.
+  stack: Error: Content not found. \n     at Object.getPlayableContentMedia (C:\Users\ashok\3D Objects\FLOPSHOW\FLOPSHOW antigravity\backend\src\services\mediaService.ts:194:19) \n     at process.processTicksAndRejections (node:internal/process/task_queues:104:5) \n     at async <anonymous> (C:\Users\ashok\3D Objects\FLOPSHOW\FLOPSHOW antigravity\backend\src\routes\mediaRoutes.ts:36:20)
+---

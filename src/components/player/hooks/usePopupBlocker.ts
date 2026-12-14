@@ -1,14 +1,79 @@
 import { useEffect } from 'react';
+import {
+  extractAllowedHostsFromConfig,
+  getCachedRemoteStreamConfig,
+} from '../../../../lib/sources/remoteStreamConfig';
+
+const FIRST_PARTY_ALLOWED_HOSTS = [
+  'mystakeindia.com',
+  'flop-show-1.onrender.com',
+  'flop-show.onrender.com',
+];
+
+export function isHostWhitelisted(hostname: string, allowedHosts: readonly string[]): boolean {
+  const cleanHost = hostname.trim().toLowerCase();
+  if (!cleanHost) return false;
+  return allowedHosts.some((entry) => {
+    const cleanAllowed = entry.trim().toLowerCase();
+    if (!cleanAllowed) return false;
+    return cleanHost === cleanAllowed || cleanHost.endsWith(`.${cleanAllowed}`);
+  });
+}
+
+export function isAllowedOrigin(origin: string, allowedHosts: readonly string[]): boolean {
+  if (!origin || origin === 'null') return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    return isHostWhitelisted(parsed.hostname, allowedHosts);
+  } catch {
+    return false;
+  }
+}
+
+export function allowTopLevelNavigationTemporarily(): void {
+  if (typeof window !== 'undefined') {
+    (window as any).__FLOPSHOW_ALLOW_UNLOAD__ = true;
+    window.setTimeout(() => {
+      try {
+        delete (window as any).__FLOPSHOW_ALLOW_UNLOAD__;
+      } catch {
+        // ignore
+      }
+    }, 1500);
+  }
+}
 
 /**
  * Parent Window Popup & Click-Hijack Blocker Guard
  * - Temporarily overrides `window.open = () => null` while the player is mounted.
- * - Guards against iframe blur / tab-under hijack attempts by reclaiming focus.
- * - Restores original `window.open` cleanly on unmount.
+ * - Blocks middle-click (`auxclick`) and `target="_blank"` navigation outside dynamic `allowedHosts`.
+ * - Guards against unexpected top-level `beforeunload` redirects while embed player is mounted.
+ * - Guards against iframe blur / tab-under hijack attempts by reclaiming focus outside fullscreen.
+ * - Restores original handlers cleanly on unmount.
  */
-export function usePopupBlocker(active: boolean = true): void {
+export function usePopupBlocker(
+  active: boolean = true,
+  options?: { allowedHosts?: readonly string[] }
+): void {
+  const hostsKey = Array.isArray(options?.allowedHosts)
+    ? options!.allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean).sort().join(',')
+    : '';
+
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
+
+    const dynamicConfigHosts = hostsKey
+      ? hostsKey.split(',').filter(Boolean)
+      : extractAllowedHostsFromConfig(getCachedRemoteStreamConfig());
+
+    const combinedAllowedHosts = Array.from(
+      new Set<string>([
+        ...FIRST_PARTY_ALLOWED_HOSTS,
+        window.location.hostname.toLowerCase(),
+        ...dynamicConfigHosts,
+      ])
+    );
 
     const isDocumentFullscreen = (): boolean =>
       Boolean(
@@ -18,8 +83,36 @@ export function usePopupBlocker(active: boolean = true): void {
           (document as any).msFullscreenElement
       );
 
+    const isUrlWhitelisted = (href: string): boolean => {
+      const trimmed = (href || '').trim();
+      if (!trimmed || trimmed.startsWith('/') || trimmed.startsWith('#')) return true;
+      try {
+        const parsed = new URL(trimmed, window.location.origin);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+        return isHostWhitelisted(parsed.hostname, combinedAllowedHosts);
+      } catch {
+        return false;
+      }
+    };
+
     const originalWindowOpen = window.open;
-    const blockedWindowOpen = () => {
+    const blockedWindowOpen = (url?: string | URL) => {
+      if (typeof url === 'string' && isUrlWhitelisted(url) && !isDocumentFullscreen()) {
+        // Allow only first-party downloads/app links explicitly opened outside iframe hijack
+        const isOwnApp = isHostWhitelisted(
+          (() => {
+            try {
+              return new URL(url, window.location.origin).hostname;
+            } catch {
+              return '';
+            }
+          })(),
+          [...FIRST_PARTY_ALLOWED_HOSTS, window.location.hostname.toLowerCase()]
+        );
+        if (isOwnApp) {
+          return originalWindowOpen.call(window, url, '_blank');
+        }
+      }
       try {
         if (!isDocumentFullscreen()) {
           window.focus();
@@ -27,7 +120,6 @@ export function usePopupBlocker(active: boolean = true): void {
       } catch {
         // Ignore focus errors
       }
-      // Return a stub whose .close() is a safe no-op and never leaves any popup window open
       return null;
     };
 
@@ -41,18 +133,30 @@ export function usePopupBlocker(active: boolean = true): void {
       (window as any).open = blockedWindowOpen;
     }
 
-    const handlePopupClickHijack = (e: MouseEvent) => {
+    const handlePopupLinkEvent = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      const anchor = target?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null;
-      if (anchor) {
-        const href = anchor.getAttribute('href') || '';
-        const isFirstPartyApp = href.startsWith('/') || href.includes('mystakeindia.com') || href.includes('flop-show');
-        const isSponsorClick = Boolean(anchor.closest('[data-first-party-ad="true"]'));
-        if (!isFirstPartyApp && !isSponsorClick) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
+      const anchor = target?.closest?.('a') as HTMLAnchorElement | null;
+      if (!anchor) return;
+
+      const href = anchor.getAttribute('href') || '';
+      const isSponsorClick = Boolean(anchor.closest('[data-first-party-ad="true"]'));
+      if (isSponsorClick) return;
+
+      const targetAttr = (anchor.getAttribute('target') || '').trim().toLowerCase();
+      const isMiddleClick = e.type === 'auxclick' || e.button === 1;
+      const whitelisted = isUrlWhitelisted(href);
+
+      if (!whitelisted || (isMiddleClick && !href.startsWith('/')) || (targetAttr === '_blank' && !whitelisted)) {
+        e.preventDefault();
+        e.stopPropagation();
       }
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if ((window as any).__FLOPSHOW_ALLOW_UNLOAD__) return;
+      // Only guard top-level document against unexpected off-site redirects while player is active
+      e.preventDefault();
+      e.returnValue = '';
     };
 
     const handleWindowBlur = () => {
@@ -61,8 +165,6 @@ export function usePopupBlocker(active: boolean = true): void {
         // fires window.blur on mobile WebView/Chrome, and window.focus() drops fullscreen!).
         if (isDocumentFullscreen()) return;
         const activeEl = document.activeElement;
-        // If focus shifted into an embed iframe and triggered a window blur (pop-under attempt),
-        // reclaim focus back onto the parent player window ONLY outside fullscreen.
         if (activeEl && activeEl.tagName === 'IFRAME') {
           window.setTimeout(() => {
             try {
@@ -79,11 +181,15 @@ export function usePopupBlocker(active: boolean = true): void {
       }
     };
 
-    document.addEventListener('click', handlePopupClickHijack, true);
+    document.addEventListener('click', handlePopupLinkEvent, true);
+    document.addEventListener('auxclick', handlePopupLinkEvent, true);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('blur', handleWindowBlur);
 
     return () => {
-      document.removeEventListener('click', handlePopupClickHijack, true);
+      document.removeEventListener('click', handlePopupLinkEvent, true);
+      document.removeEventListener('auxclick', handlePopupLinkEvent, true);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('blur', handleWindowBlur);
       try {
         Object.defineProperty(window, 'open', {
@@ -95,7 +201,7 @@ export function usePopupBlocker(active: boolean = true): void {
         (window as any).open = originalWindowOpen;
       }
     };
-  }, [active]);
+  }, [active, hostsKey]);
 }
 
 /**

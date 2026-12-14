@@ -1,6 +1,14 @@
 import { config, isSourceEngineConfigured } from '../config/env.js';
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
+import { bumpConfigRevision } from './configRevisionService.js';
+import { writeInternalErrorLog } from './errorLogService.js';
+import {
+  DEFAULT_REMOTE_STREAM_CONFIG,
+  RemoteStreamConfig,
+  StreamFeatureFlags,
+  normalizeRemoteStreamConfig,
+} from '../../../lib/sources/remoteStreamConfig.js';
 import {
   DEFAULT_SOURCE_ENGINE_CONFIG,
   DEFAULT_TEST_TMDB_ID,
@@ -14,8 +22,10 @@ import {
   buildGuaranteedFallbackIframes,
   buildProviderEmbedUrl,
   findConfiguredProvider,
+  fromRemoteStreamConfig,
   mergeWithDefaultProviders,
   normalizeProviderKey,
+  toRemoteStreamConfig,
 } from '../../../lib/sources/providers.js';
 
 const SOURCE_CONFIG_SETTING_KEY = 'source_engine_v2_config';
@@ -288,26 +298,46 @@ export async function getSourceEngineConfig(): Promise<SourceEngineConfig> {
             ? parsed.testTmdbId.trim()
             : DEFAULT_TEST_TMDB_ID;
 
-        return {
-          strategy,
-          providers: mergeWithDefaultProviders(rawProviders),
-          testTmdbId,
-        };
+        const mergedProviders = mergeWithDefaultProviders(rawProviders);
+        const remoteNormalized = normalizeRemoteStreamConfig({
+          configVersion: typeof parsed.configVersion === 'number' ? parsed.configVersion : 1,
+          featureFlags: parsed.featureFlags,
+          providers: mergedProviders.map((p) => ({
+            id: p.id,
+            name: p.label,
+            enabled: p.enabled,
+            priority: p.priority,
+            baseUrl: p.baseUrl,
+            allowedHosts: p.allowedHosts ?? [],
+            timeoutMs: p.timeoutMs ?? 12000,
+            maxAttempts: p.maxAttempts ?? 2,
+            cooldownMs: p.cooldownMs ?? 600000,
+            defaultParams: p.defaultParams ?? {},
+          })),
+        });
+
+        return fromRemoteStreamConfig(remoteNormalized, { strategy, testTmdbId });
       }
     }
   } catch {
     // Fall back cleanly to defaults if table or setting absent
   }
 
-  return {
+  return fromRemoteStreamConfig(DEFAULT_REMOTE_STREAM_CONFIG, {
     strategy: DEFAULT_SOURCE_ENGINE_CONFIG.strategy,
-    providers: mergeWithDefaultProviders(),
     testTmdbId: DEFAULT_TEST_TMDB_ID,
-  };
+  });
+}
+
+export async function getPublicRemoteStreamConfig(): Promise<RemoteStreamConfig> {
+  const cfg = await getSourceEngineConfig();
+  return toRemoteStreamConfig(cfg);
 }
 
 export async function saveSourceEngineConfig(next: {
+  configVersion?: number;
   strategy?: SourceStrategy;
+  featureFlags?: Partial<StreamFeatureFlags>;
   providers?: Partial<ProviderConfig>[];
   testTmdbId?: string;
 }): Promise<SourceEngineConfig> {
@@ -322,7 +352,42 @@ export async function saveSourceEngineConfig(next: {
       ? next.testTmdbId.trim()
       : current.testTmdbId;
 
-  const normalized: SourceEngineConfig = { strategy, providers, testTmdbId };
+  const featureFlags: StreamFeatureFlags = {
+    enableAutoFailover:
+      typeof next.featureFlags?.enableAutoFailover === 'boolean'
+        ? next.featureFlags.enableAutoFailover
+        : current.featureFlags?.enableAutoFailover ?? DEFAULT_REMOTE_STREAM_CONFIG.featureFlags.enableAutoFailover,
+    forceLegacyVidPrime:
+      typeof next.featureFlags?.forceLegacyVidPrime === 'boolean'
+        ? next.featureFlags.forceLegacyVidPrime
+        : current.featureFlags?.forceLegacyVidPrime ?? DEFAULT_REMOTE_STREAM_CONFIG.featureFlags.forceLegacyVidPrime,
+    allowManualServerSwitch:
+      typeof next.featureFlags?.allowManualServerSwitch === 'boolean'
+        ? next.featureFlags.allowManualServerSwitch
+        : current.featureFlags?.allowManualServerSwitch ?? DEFAULT_REMOTE_STREAM_CONFIG.featureFlags.allowManualServerSwitch,
+  };
+
+  const remote = normalizeRemoteStreamConfig({
+    configVersion:
+      typeof next.configVersion === 'number' && Number.isFinite(next.configVersion) && next.configVersion >= 1
+        ? Math.floor(next.configVersion)
+        : (current.configVersion ?? 1),
+    featureFlags,
+    providers: providers.map((p) => ({
+      id: p.id,
+      name: p.label,
+      enabled: p.enabled,
+      priority: p.priority,
+      baseUrl: p.baseUrl,
+      allowedHosts: p.allowedHosts ?? [],
+      timeoutMs: p.timeoutMs ?? 12000,
+      maxAttempts: p.maxAttempts ?? 2,
+      cooldownMs: p.cooldownMs ?? 600000,
+      defaultParams: p.defaultParams ?? {},
+    })),
+  });
+
+  const normalized: SourceEngineConfig = fromRemoteStreamConfig(remote, { strategy, testTmdbId });
   const serialized = JSON.stringify(normalized);
   const now = new Date().toISOString();
 
@@ -333,6 +398,7 @@ export async function saveSourceEngineConfig(next: {
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
     [SOURCE_CONFIG_SETTING_KEY, serialized, now]
   );
+  await bumpConfigRevision().catch(() => {});
 
   // Sync overrides upstream to TMDB-Embed-API if supported (non-blocking)
   if (isSourceEngineConfigured()) {
@@ -350,6 +416,91 @@ export async function saveSourceEngineConfig(next: {
 
   invalidateSourceEngineCache();
   return normalized;
+}
+
+export function recordPlayerAnalyticsEvent(payload: Record<string, unknown>): void {
+  const eventName = typeof payload.event === 'string' ? payload.event : 'unknown';
+  const providerId = typeof payload.providerId === 'string' ? payload.providerId : undefined;
+  const tmdbId =
+    typeof payload.tmdbId === 'string' || typeof payload.tmdbId === 'number'
+      ? String(payload.tmdbId)
+      : undefined;
+
+  if (
+    eventName === 'provider_failed' ||
+    eventName === 'fallback_triggered' ||
+    eventName === 'all_providers_failed'
+  ) {
+    writeInternalErrorLog({
+      source: 'player',
+      context: `Analytics:${eventName}`,
+      tmdbId,
+      provider: providerId || (typeof payload.fromProviderId === 'string' ? payload.fromProviderId : undefined),
+      message: `Player event ${eventName}: ${typeof payload.reason === 'string' ? payload.reason : JSON.stringify(payload).slice(0, 240)}`,
+      meta: payload,
+    });
+  }
+}
+
+export async function recordBrokenStreamReport(report: {
+  contentId: string;
+  tmdbId?: string;
+  imdbId?: string;
+  mediaType?: 'movie' | 'tv';
+  season?: number;
+  episode?: number;
+  providerId: string;
+  errorReason?: string;
+  userId?: string;
+}): Promise<void> {
+  const entry = {
+    id: `rep_${Date.now()}`,
+    contentId: String(report.contentId || '').slice(0, 120),
+    tmdbId: report.tmdbId ? String(report.tmdbId).slice(0, 40) : null,
+    imdbId: report.imdbId ? String(report.imdbId).slice(0, 40) : null,
+    mediaType: report.mediaType || 'movie',
+    season: report.season ?? null,
+    episode: report.episode ?? null,
+    providerId: String(report.providerId || 'unknown').slice(0, 40),
+    errorReason: String(report.errorReason || 'User reported unplayable stream').slice(0, 300),
+    userId: report.userId || null,
+    reportedAt: new Date().toISOString(),
+  };
+
+  writeInternalErrorLog({
+    source: 'player',
+    context: 'BrokenStreamReport',
+    tmdbId: entry.tmdbId || entry.contentId,
+    provider: entry.providerId,
+    message: entry.errorReason,
+    meta: entry,
+  });
+
+  try {
+    const db = getAdapter();
+    const { rows } = await db.query(
+      `SELECT value FROM app_settings WHERE key = ? LIMIT 1;`,
+      ['broken_stream_reports']
+    );
+    let list: unknown[] = [];
+    if (isRecord(rows?.[0]) && typeof rows[0].value === 'string') {
+      try {
+        const parsed = JSON.parse(rows[0].value);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {
+        list = [];
+      }
+    }
+    const nextList = [entry, ...list].slice(0, 50);
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      ['broken_stream_reports', JSON.stringify(nextList), entry.reportedAt]
+    );
+  } catch {
+    // Internal file log already persisted cleanly
+  }
 }
 
 export async function resolveCanonicalTmdbId(
@@ -612,8 +763,10 @@ function appendGuaranteedFallbacks(
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'vidprime') return 2;
-    return 3;
+    if (s.provider === 'bingeapi') return 2;
+    if (s.provider === 'embedwave') return 3;
+    if (s.provider === 'vidprime') return 4;
+    return 5;
   };
 
   const merged = [

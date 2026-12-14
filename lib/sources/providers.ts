@@ -1,4 +1,17 @@
 import lastKnownGoodData from './last-known-good.json' with { type: 'json' };
+import {
+  ProviderId as AdapterProviderId,
+  ProviderRemoteConfig,
+  StreamMediaRequest,
+} from './StreamSource.js';
+import { getStreamAdapter } from './adapters/index.js';
+import { resolveCanonicalIds } from './idResolver.js';
+import {
+  DEFAULT_REMOTE_STREAM_CONFIG,
+  RemoteStreamConfig,
+  StreamFeatureFlags,
+  normalizeRemoteStreamConfig,
+} from './remoteStreamConfig.js';
 
 export type SourceStrategy = 'direct-only' | 'direct-then-iframe' | 'iframe-only';
 
@@ -7,11 +20,11 @@ export type SourceKind = 'hls' | 'mp4' | 'iframe';
 export type ProviderHealthState = 'healthy' | 'degraded' | 'offline' | 'unknown';
 
 export type ProviderId =
+  | AdapterProviderId
   | 'autoembed'
   | 'embedsu'
   | 'vidlink'
   | 'vidsrc'
-  | 'vidprime'
   | 'vidnest'
   | 'vixsrc'
   | 'vidfast';
@@ -47,10 +60,15 @@ export interface ProviderConfig {
   label: string;
   baseUrl: string;
   fallbackHosts?: string[];
+  allowedHosts?: string[];
   priority: number;
   enabled: boolean;
   supportsDirect: boolean;
   supportsIframe: boolean;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  cooldownMs?: number;
+  defaultParams?: Record<string, string>;
 }
 
 export interface NormalizedSourceItem {
@@ -65,7 +83,9 @@ export interface NormalizedSourceItem {
 }
 
 export interface SourceEngineConfig {
+  configVersion?: number;
   strategy: SourceStrategy;
+  featureFlags?: StreamFeatureFlags;
   providers: ProviderConfig[];
   testTmdbId: string;
 }
@@ -90,18 +110,26 @@ export const DEFAULT_TEST_TMDB_ID = '27205';
 
 export const DEFAULT_ACCENT_HEX = 'F5A623';
 
-export const DEFAULT_PROVIDERS: readonly ProviderConfig[] = [
-  {
-    id: 'vidprime',
-    label: 'vidprime',
-    baseUrl: 'https://vidprime.top',
-    fallbackHosts: ['https://vidprime.top'],
-    priority: 1,
-    enabled: true,
+function toProviderConfig(remote: ProviderRemoteConfig): ProviderConfig {
+  return {
+    id: remote.id,
+    label: remote.name,
+    baseUrl: remote.baseUrl,
+    fallbackHosts: [remote.baseUrl],
+    allowedHosts: [...remote.allowedHosts],
+    priority: remote.priority,
+    enabled: remote.enabled,
     supportsDirect: false,
     supportsIframe: true,
-  },
-];
+    timeoutMs: remote.timeoutMs,
+    maxAttempts: remote.maxAttempts,
+    cooldownMs: remote.cooldownMs,
+    defaultParams: { ...remote.defaultParams },
+  };
+}
+
+export const DEFAULT_PROVIDERS: readonly ProviderConfig[] =
+  DEFAULT_REMOTE_STREAM_CONFIG.providers.map(toProviderConfig);
 
 export const PUBLIC_SOURCE_CONFIG_STORAGE_KEY = 'flopshow_public_source_config_v1';
 
@@ -120,7 +148,11 @@ export function getStoredPublicProviders(): ProviderConfig[] {
   } catch {
     // ignore storage parse failures
   }
-  return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
+  return DEFAULT_PROVIDERS.map((p) => ({
+    ...p,
+    allowedHosts: p.allowedHosts ? [...p.allowedHosts] : undefined,
+    defaultParams: p.defaultParams ? { ...p.defaultParams } : undefined,
+  }));
 }
 
 export function saveStoredPublicProviders(providers: readonly ProviderConfig[]): void {
@@ -137,146 +169,89 @@ export function saveStoredPublicProviders(providers: readonly ProviderConfig[]):
   }
 }
 
+function isModernAdapterId(id: string): id is AdapterProviderId {
+  return id === 'bingeapi' || id === 'embedwave' || id === 'vidprime';
+}
+
 export function buildProviderEmbedUrl(
   providerId: ProviderId | string,
   tmdbId: string,
   type: 'movie' | 'tv',
   season = 1,
   episode = 1,
-  options?: { themeHex?: string; startAt?: number; baseUrl?: string }
-): string {
-  const rawTrimmed = String(tmdbId ?? '').trim();
-  if (!/^\d+$/.test(rawTrimmed)) {
-    console.warn(`[id-trace] guard rejected non-numeric tmdbId="${rawTrimmed}" for provider=${providerId}`);
-    return '';
+  options?: {
+    themeHex?: string;
+    startAt?: number;
+    baseUrl?: string;
+    imdbId?: string | null;
+    subLang?: string;
+    preferredSubServer?: string;
+    defaultParams?: Record<string, string>;
   }
+): string {
+  const normId = String(providerId || '').trim().toLowerCase();
   if (type !== 'movie' && type !== 'tv') {
     console.warn(`[id-trace] guard rejected invalid media_type="${type}" for provider=${providerId}`);
     return '';
   }
 
-  const cleanId = encodeURIComponent(rawTrimmed);
-  const s = Math.max(1, season);
-  const e = Math.max(1, episode);
-  const theme = (options?.themeHex || DEFAULT_ACCENT_HEX).replace(/^#/, '');
-  const customBase =
-    typeof options?.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim())
-      ? options.baseUrl.trim().replace(/\/+$/, '')
-      : '';
-  const startAt =
-    typeof options?.startAt === 'number' && Number.isFinite(options.startAt) && options.startAt > 5
-      ? Math.floor(options.startAt)
-      : 0;
+  const canonical = resolveCanonicalIds({
+    tmdbId,
+    imdbId: options?.imdbId,
+  });
 
-  let builtUrl = '';
-  switch (providerId) {
-    case 'autoembed': {
-      const origin = customBase || 'https://player.autoembed.cc';
-      builtUrl =
-        type === 'tv'
-          ? `${origin}/embed/tv/${cleanId}/${s}/${e}`
-          : `${origin}/embed/movie/${cleanId}`;
-      break;
+  if (isModernAdapterId(normId)) {
+    const req: StreamMediaRequest = {
+      contentId: canonical.tmdbId || canonical.imdbId || String(tmdbId || ''),
+      mediaType: type,
+      tmdbId: canonical.tmdbId,
+      imdbId: canonical.imdbId,
+      season: Math.max(1, season),
+      episode: Math.max(1, episode),
+      resumeSeconds: options?.startAt,
+      subLang: options?.subLang,
+      themeColor: options?.themeHex || DEFAULT_ACCENT_HEX,
+      preferredSubServer: options?.preferredSubServer,
+    };
+    const adapter = getStreamAdapter(normId);
+    if (!adapter.canResolve(req)) {
+      return '';
     }
-    case 'embedsu': {
-      const origin = customBase || 'https://embed.su';
-      builtUrl =
-        type === 'tv'
-          ? `${origin}/embed/tv/${cleanId}/${s}/${e}`
-          : `${origin}/embed/movie/${cleanId}`;
-      break;
-    }
-    case 'vidsrc': {
-      const origin = customBase || 'https://vidsrc.cc';
-      builtUrl =
-        type === 'tv'
-          ? `${origin}/v2/embed/tv/${cleanId}/${s}/${e}`
-          : `${origin}/v2/embed/movie/${cleanId}`;
-      break;
-    }
-    case 'vidprime': {
-      const origin = customBase || 'https://vidprime.top';
-      const base =
-        type === 'tv'
-          ? `${origin}/tv/${cleanId}/${s}/${e}`
-          : `${origin}/movie/${cleanId}`;
-      const qs = new URLSearchParams({ autoplay: '1', theme });
-      if (type === 'tv') {
-        qs.set('episodes', '1');
-        qs.set('autonext', '1');
-      }
-      builtUrl = `${base}?${qs.toString()}`;
-      break;
-    }
-    case 'vidnest': {
-      const origin = customBase || 'https://vidnest.pro';
-      const base =
-        type === 'tv'
-          ? `${origin}/tv/${cleanId}/${s}/${e}`
-          : `${origin}/movie/${cleanId}`;
-      const qs = new URLSearchParams({ autoplay: '1', theme });
-      if (type === 'tv') {
-        qs.set('episodes', '1');
-        qs.set('autonext', '1');
-      }
-      if (startAt > 0) {
-        qs.set('startAt', String(startAt));
-      }
-      builtUrl = `${base}?${qs.toString()}`;
-      break;
-    }
-    case 'vixsrc': {
-      const origin = customBase || 'https://vixsrc.to';
-      const base =
-        type === 'tv'
-          ? `${origin}/tv/${cleanId}/${s}/${e}`
-          : `${origin}/movie/${cleanId}`;
-      builtUrl = `${base}?autoplay=true`;
-      break;
-    }
-    case 'vidfast': {
-      const origin = customBase || 'https://vidfast.in';
-      builtUrl =
-        type === 'tv'
-          ? `${origin}/tv/${cleanId}/${s}/${e}`
-          : `${origin}/movie/${cleanId}`;
-      break;
-    }
-    case 'vidlink': {
-      const origin = customBase || 'https://vidlink.pro';
-      const base =
-        type === 'tv'
-          ? `${origin}/tv/${cleanId}/${s}/${e}`
-          : `${origin}/movie/${cleanId}`;
-      const qs = new URLSearchParams({ primaryColor: theme, autoplay: 'true' });
-      builtUrl = `${base}?${qs.toString()}`;
-      break;
-    }
-    default: {
-      const origin = customBase || 'https://vidprime.top';
-      const base =
-        type === 'tv'
-          ? `${origin}/tv/${cleanId}/${s}/${e}`
-          : `${origin}/movie/${cleanId}`;
-      const qs = new URLSearchParams({ autoplay: '1', theme });
-      if (type === 'tv') {
-        qs.set('episodes', '1');
-        qs.set('autonext', '1');
-      }
-      builtUrl = `${base}?${qs.toString()}`;
-      break;
-    }
+    const baseCfg =
+      DEFAULT_REMOTE_STREAM_CONFIG.providers.find((p) => p.id === normId) ||
+      DEFAULT_REMOTE_STREAM_CONFIG.providers[0];
+    const effectiveCfg: ProviderRemoteConfig = {
+      ...baseCfg,
+      baseUrl:
+        typeof options?.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim())
+          ? options.baseUrl.trim().replace(/\/+$/, '')
+          : baseCfg.baseUrl,
+      defaultParams: {
+        ...baseCfg.defaultParams,
+        ...(options?.defaultParams || {}),
+      },
+    };
+    return adapter.buildEmbedUrl(req, effectiveCfg).url;
   }
 
-  if (
-    (type === 'movie' && builtUrl.includes('/tv/')) ||
-    (type === 'tv' && builtUrl.includes('/movie/'))
-  ) {
-    console.error(`[id-trace] guard mismatch: type=${type} produced incompatible URL "${builtUrl}"`);
+  if (!canonical.isValidTmdb || !canonical.tmdbId) {
+    console.warn(`[id-trace] guard rejected non-numeric tmdbId="${tmdbId}" for provider=${providerId}`);
     return '';
   }
 
-  return builtUrl;
+  // Fallback legacy adapter route
+  return getStreamAdapter('bingeapi').buildEmbedUrl(
+    {
+      contentId: canonical.tmdbId,
+      mediaType: type,
+      tmdbId: canonical.tmdbId,
+      imdbId: canonical.imdbId,
+      season: Math.max(1, season),
+      episode: Math.max(1, episode),
+      themeColor: options?.themeHex || DEFAULT_ACCENT_HEX,
+    },
+    DEFAULT_REMOTE_STREAM_CONFIG.providers[0]
+  ).url;
 }
 
 export function buildProviderChain(
@@ -287,8 +262,10 @@ export function buildProviderChain(
   options?: {
     themeHex?: string;
     startAt?: number;
+    imdbId?: string | null;
     customProviders?: readonly ProviderConfig[];
     customStreamUrl?: string;
+    forceLegacyVidPrime?: boolean;
   }
 ): NormalizedSourceItem[] {
   const results: NormalizedSourceItem[] = [];
@@ -312,29 +289,40 @@ export function buildProviderChain(
     });
   }
 
-  const rawTrimmed = String(tmdbId ?? '').trim();
-  if (!/^\d+$/.test(rawTrimmed)) {
+  const canonical = resolveCanonicalIds({
+    tmdbId,
+    imdbId: options?.imdbId,
+  });
+  if (!canonical.isValidTmdb && !canonical.isValidImdb) {
     return results;
   }
 
-  const cleanId = encodeURIComponent(rawTrimmed);
+  const cleanId = encodeURIComponent(canonical.tmdbId || canonical.imdbId || '');
   const configured =
     options?.customProviders && options.customProviders.length > 0
       ? mergeWithDefaultProviders(options.customProviders)
       : getStoredPublicProviders();
 
-  const activeProviders = configured
-    .filter((p) => p.enabled)
-    .sort((a, b) => a.priority - b.priority);
+  const sortedProviders = [...configured]
+    .filter((p) => p.enabled || (options?.forceLegacyVidPrime && p.id === 'vidprime'))
+    .sort((a, b) => {
+      if (options?.forceLegacyVidPrime) {
+        if (a.id === 'vidprime' && b.id !== 'vidprime') return -1;
+        if (b.id === 'vidprime' && a.id !== 'vidprime') return 1;
+      }
+      return a.priority - b.priority;
+    });
 
   const effectiveProviders =
-    activeProviders.length > 0 ? activeProviders : DEFAULT_PROVIDERS;
+    sortedProviders.length > 0 ? sortedProviders : DEFAULT_PROVIDERS;
 
   effectiveProviders.forEach((p, idx) => {
-    const url = buildProviderEmbedUrl(p.id, rawTrimmed, type, season, episode, {
+    const url = buildProviderEmbedUrl(p.id, canonical.tmdbId || '', type, season, episode, {
       themeHex: options?.themeHex,
       startAt: options?.startAt,
       baseUrl: p.baseUrl,
+      imdbId: canonical.imdbId,
+      defaultParams: p.defaultParams,
     });
     if (!url) return;
     results.push({
@@ -384,8 +372,14 @@ export function sendVidnestCommand(
 }
 
 export const DEFAULT_SOURCE_ENGINE_CONFIG: SourceEngineConfig = {
+  configVersion: DEFAULT_REMOTE_STREAM_CONFIG.configVersion,
   strategy: 'direct-then-iframe',
-  providers: DEFAULT_PROVIDERS.map((p) => ({ ...p })),
+  featureFlags: { ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags },
+  providers: DEFAULT_PROVIDERS.map((p) => ({
+    ...p,
+    allowedHosts: p.allowedHosts ? [...p.allowedHosts] : undefined,
+    defaultParams: p.defaultParams ? { ...p.defaultParams } : undefined,
+  })),
   testTmdbId: DEFAULT_TEST_TMDB_ID,
 };
 
@@ -411,24 +405,43 @@ export function mergeWithDefaultProviders(
   overrideProviders?: readonly Partial<ProviderConfig>[]
 ): ProviderConfig[] {
   if (!overrideProviders || overrideProviders.length === 0) {
-    return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
+    return DEFAULT_PROVIDERS.map((p) => ({
+      ...p,
+      allowedHosts: p.allowedHosts ? [...p.allowedHosts] : undefined,
+      defaultParams: p.defaultParams ? { ...p.defaultParams } : undefined,
+    }));
   }
 
-  // Always normalize to VidPrime as sole default embed provider (preserving admin baseUrl if explicitly customized for vidprime)
-  const vidprimeOverride = overrideProviders.find(
-    (p) => typeof p?.id === 'string' && p.id.trim().toLowerCase() === 'vidprime'
-  );
-  if (!vidprimeOverride || overrideProviders.some((p) => ['autoembed', 'embedsu', 'vidsrc', 'vidlink'].includes(String(p?.id || '').toLowerCase()))) {
-    if (vidprimeOverride && typeof vidprimeOverride.baseUrl === 'string' && /^https?:\/\//i.test(vidprimeOverride.baseUrl.trim())) {
-      const def = DEFAULT_PROVIDERS[0];
-      return [{
+  // Automatic migration from legacy vidprime-only or older multi-provider lists
+  // to BingeAPI (primary) + EmbedWave (fallback) + VidPrime (legacy rollback).
+  const hasModernProvider = overrideProviders.some((p) => {
+    const id = typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '';
+    return id === 'bingeapi' || id === 'embedwave';
+  });
+
+  if (!hasModernProvider) {
+    const vidprimeOverride = overrideProviders.find(
+      (p) => typeof p?.id === 'string' && p.id.trim().toLowerCase() === 'vidprime'
+    );
+    return DEFAULT_PROVIDERS.map((def) => {
+      if (def.id === 'vidprime' && vidprimeOverride) {
+        const customUrl =
+          typeof vidprimeOverride.baseUrl === 'string' &&
+          /^https?:\/\//i.test(vidprimeOverride.baseUrl.trim())
+            ? vidprimeOverride.baseUrl.trim().replace(/\/+$/, '')
+            : def.baseUrl;
+        return {
+          ...def,
+          baseUrl: customUrl,
+          fallbackHosts: [customUrl],
+        };
+      }
+      return {
         ...def,
-        baseUrl: vidprimeOverride.baseUrl.trim().replace(/\/+$/, ''),
-        enabled: typeof vidprimeOverride.enabled === 'boolean' ? vidprimeOverride.enabled : true,
-        priority: 1,
-      }];
-    }
-    return DEFAULT_PROVIDERS.map((p) => ({ ...p }));
+        allowedHosts: def.allowedHosts ? [...def.allowedHosts] : undefined,
+        defaultParams: def.defaultParams ? { ...def.defaultParams } : undefined,
+      };
+    });
   }
 
   const byId = new Map<string, ProviderConfig>(
@@ -443,16 +456,23 @@ export function mergeWithDefaultProviders(
     if (!id || seen.has(id) || !byId.has(id)) continue;
     seen.add(id);
     const base = byId.get(id)!;
+    const baseUrl =
+      typeof raw.baseUrl === 'string' && /^https?:\/\//i.test(raw.baseUrl.trim())
+        ? raw.baseUrl.trim().replace(/\/+$/, '')
+        : base.baseUrl;
+    const rawHosts = (raw as { allowedHosts?: unknown }).allowedHosts;
+    const allowedHosts = Array.isArray(rawHosts)
+      ? rawHosts.filter((h): h is string => typeof h === 'string' && h.trim().length > 0).map((h) => h.trim().toLowerCase())
+      : base.allowedHosts;
+
     ordered.push({
       id: base.id,
       label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : base.label,
-      baseUrl:
-        typeof raw.baseUrl === 'string' && /^https?:\/\//i.test(raw.baseUrl.trim())
-          ? raw.baseUrl.trim().replace(/\/+$/, '')
-          : base.baseUrl,
+      baseUrl,
       fallbackHosts: Array.isArray(raw.fallbackHosts)
         ? raw.fallbackHosts.filter((h): h is string => typeof h === 'string' && /^https?:\/\//i.test(h.trim()))
-        : base.fallbackHosts,
+        : [baseUrl],
+      allowedHosts: allowedHosts && allowedHosts.length > 0 ? allowedHosts : base.allowedHosts,
       priority:
         typeof raw.priority === 'number' && Number.isFinite(raw.priority)
           ? raw.priority
@@ -460,16 +480,68 @@ export function mergeWithDefaultProviders(
       enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
       supportsDirect: typeof raw.supportsDirect === 'boolean' ? raw.supportsDirect : base.supportsDirect,
       supportsIframe: typeof raw.supportsIframe === 'boolean' ? raw.supportsIframe : base.supportsIframe,
+      timeoutMs:
+        typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs) && raw.timeoutMs >= 3000
+          ? Math.floor(raw.timeoutMs)
+          : base.timeoutMs,
+      maxAttempts:
+        typeof raw.maxAttempts === 'number' && Number.isFinite(raw.maxAttempts) && raw.maxAttempts >= 1
+          ? Math.min(5, Math.floor(raw.maxAttempts))
+          : base.maxAttempts,
+      cooldownMs:
+        typeof raw.cooldownMs === 'number' && Number.isFinite(raw.cooldownMs) && raw.cooldownMs >= 5000
+          ? Math.floor(raw.cooldownMs)
+          : base.cooldownMs,
+      defaultParams:
+        raw.defaultParams && typeof raw.defaultParams === 'object'
+          ? { ...raw.defaultParams }
+          : base.defaultParams ? { ...base.defaultParams } : undefined,
     });
   }
 
   for (const def of DEFAULT_PROVIDERS) {
     if (!seen.has(def.id)) {
-      ordered.push({ ...def, priority: ordered.length + 1 });
+      ordered.push({
+        ...def,
+        priority: def.id === 'vidprime' ? 99 : ordered.length + 1,
+        allowedHosts: def.allowedHosts ? [...def.allowedHosts] : undefined,
+        defaultParams: def.defaultParams ? { ...def.defaultParams } : undefined,
+      });
     }
   }
 
-  return ordered
-    .sort((a, b) => a.priority - b.priority)
-    .map((p, idx) => ({ ...p, priority: idx + 1 }));
+  return ordered.sort((a, b) => a.priority - b.priority);
+}
+
+export function toRemoteStreamConfig(cfg: Partial<SourceEngineConfig> | undefined): RemoteStreamConfig {
+  const mergedProviders = mergeWithDefaultProviders(cfg?.providers);
+  return normalizeRemoteStreamConfig({
+    configVersion: cfg?.configVersion ?? DEFAULT_REMOTE_STREAM_CONFIG.configVersion,
+    featureFlags: cfg?.featureFlags ?? DEFAULT_REMOTE_STREAM_CONFIG.featureFlags,
+    providers: mergedProviders.map((p) => ({
+      id: p.id,
+      name: p.label,
+      enabled: p.enabled,
+      priority: p.priority,
+      baseUrl: p.baseUrl,
+      allowedHosts: p.allowedHosts ?? [],
+      timeoutMs: p.timeoutMs ?? 12000,
+      maxAttempts: p.maxAttempts ?? 2,
+      cooldownMs: p.cooldownMs ?? 600000,
+      defaultParams: p.defaultParams ?? {},
+    })),
+  });
+}
+
+export function fromRemoteStreamConfig(
+  remote: RemoteStreamConfig,
+  extra?: { strategy?: SourceStrategy; testTmdbId?: string }
+): SourceEngineConfig {
+  return {
+    configVersion: remote.configVersion,
+    strategy: extra?.strategy ?? DEFAULT_SOURCE_ENGINE_CONFIG.strategy,
+    featureFlags: { ...remote.featureFlags },
+    providers: remote.providers.map(toProviderConfig),
+    testTmdbId: extra?.testTmdbId ?? DEFAULT_TEST_TMDB_ID,
+  };
 }

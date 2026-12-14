@@ -54,7 +54,15 @@ class MainActivity : Activity() {
             "google.com",
             "gstatic.com"
         )
+        private val DEFAULT_EMBED_HOST_SUFFIXES = listOf(
+            "bingeapi.st",
+            "embedwave.cc",
+            "vidprime.top"
+        )
     }
+
+    @Volatile
+    private var dynamicEmbedHostSuffixes: List<String> = DEFAULT_EMBED_HOST_SUFFIXES
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var swipeRefreshLayout: SwipeRefreshLayout
@@ -90,6 +98,13 @@ class MainActivity : Activity() {
     private fun isTopLevelHostAllowed(hostRaw: String?): Boolean {
         val host = hostRaw?.lowercase()?.trim() ?: return false
         return ALLOWED_TOP_LEVEL_HOST_SUFFIXES.any { suffix ->
+            host == suffix || host.endsWith(".$suffix")
+        }
+    }
+
+    private fun isEmbedHostAllowed(hostRaw: String?): Boolean {
+        val host = hostRaw?.lowercase()?.trim() ?: return false
+        return dynamicEmbedHostSuffixes.any { suffix ->
             host == suffix || host.endsWith(".$suffix")
         }
     }
@@ -171,13 +186,7 @@ class MainActivity : Activity() {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        val defaultUa = settings.userAgentString ?: ""
-        if (defaultUa.isNotEmpty()) {
-            settings.userAgentString = defaultUa
-                .replace("; wv", "")
-                .replace("Version/4.0 ", "")
-                .trim()
-        }
+        // Preserve the default Android WebView User-Agent untouched (no UA spoofing)
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = false
 
@@ -188,25 +197,33 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: ""
+                val isMainFrame = request.isForMainFrame == true
 
+                // Only allow native UPI/mailto/tel intents when initiated directly in main app frame
                 if (scheme == "upi" || scheme == "mailto" || scheme == "tel") {
+                    if (!isMainFrame) return true
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
                     } catch (_: Exception) {}
                     return true
                 }
 
-                // Allow embedded iframe & sub-frame stream/token loads freely without blocking players
-                if (request.isForMainFrame == false) {
-                    return false
+                // Block non-HTTPS schemes including intent://, market://, http://, javascript:, etc.
+                if (scheme != "https") {
+                    return true
                 }
 
-                // Top-level navigation guard: permit only first-party app, Render API, and auth/payment hosts
-                if (scheme == "http" || scheme == "https") {
+                // Main frame navigation guard: stay strictly inside app/auth/payment hosts
+                if (isMainFrame) {
                     if (isTopLevelHostAllowed(uri.host)) {
                         return false
                     }
                     return true
+                }
+
+                // Sub-frame navigation guard: permit only first-party or remote-config-whitelisted embed hosts
+                if (isTopLevelHostAllowed(uri.host) || isEmbedHostAllowed(uri.host)) {
+                    return false
                 }
 
                 return true
@@ -487,6 +504,17 @@ class MainActivity : Activity() {
     }
 
     inner class AndroidAppBridge {
+        @JavascriptInterface
+        fun setAllowedEmbedHosts(hostsCsv: String) {
+            val parsed = hostsCsv.split(",")
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() && !it.contains(" ") && it.contains(".") }
+                .distinct()
+            if (parsed.isNotEmpty()) {
+                dynamicEmbedHostSuffixes = (DEFAULT_EMBED_HOST_SUFFIXES + parsed).distinct()
+            }
+        }
+
         @JavascriptInterface
         fun setPlaybackActive(active: Boolean) {
             mainHandler.post {

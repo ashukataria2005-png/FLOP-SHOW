@@ -25,7 +25,13 @@ import {
   SourceStrategy,
   mergeWithDefaultProviders,
   saveStoredPublicProviders,
+  toRemoteStreamConfig,
 } from '../../../lib/sources/providers';
+import {
+  DEFAULT_REMOTE_STREAM_CONFIG,
+  StreamFeatureFlags,
+  saveCachedRemoteStreamConfig,
+} from '../../../lib/sources/remoteStreamConfig';
 import { api } from '../../services/api';
 import { isHlsStreamUrl } from '../../utils/mediaUrl';
 import { TtffMeasurement, clearTtffHistory, getTtffHistory } from '../../utils/ttff';
@@ -79,6 +85,9 @@ function healthDotColor(state: ProviderHealthState): string {
 
 export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast }) => {
   const [strategy, setStrategy] = useState<SourceStrategy>(DEFAULT_SOURCE_ENGINE_CONFIG.strategy);
+  const [featureFlags, setFeatureFlags] = useState<StreamFeatureFlags>(() => ({
+    ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags,
+  }));
   const [providers, setProviders] = useState<ProviderConfig[]>(() =>
     DEFAULT_PROVIDERS.map((p) => ({ ...p }))
   );
@@ -123,6 +132,11 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
         const local = loadLocalOverride();
         const cfg = res.config;
         setStrategy(cfg.strategy || local?.strategy || DEFAULT_SOURCE_ENGINE_CONFIG.strategy);
+        if (cfg.featureFlags) {
+          setFeatureFlags({ ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags, ...cfg.featureFlags });
+        } else if (local?.featureFlags) {
+          setFeatureFlags({ ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags, ...local.featureFlags });
+        }
         setTestTmdbId(cfg.testTmdbId || local?.testTmdbId || DEFAULT_TEST_TMDB_ID);
         const sorted = mergeWithDefaultProviders(
           cfg.providers?.length ? cfg.providers : DEFAULT_PROVIDERS
@@ -132,6 +146,9 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
         const local = loadLocalOverride();
         if (local) {
           if (local.strategy) setStrategy(local.strategy);
+          if (local.featureFlags) {
+            setFeatureFlags({ ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags, ...local.featureFlags });
+          }
           if (local.testTmdbId) setTestTmdbId(local.testTmdbId);
           if (Array.isArray(local.providers) && local.providers.length > 0) {
             setProviders(
@@ -226,6 +243,20 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
     );
   };
 
+  const handleUpdateProviderTimeoutMs = (providerId: string, timeoutMs: number) => {
+    const safeTimeout = Math.max(3000, Math.min(60000, Math.round(timeoutMs || 12000)));
+    setProviders((prev) =>
+      prev.map((p) => (p.id === providerId ? { ...p, timeoutMs: safeTimeout } : p))
+    );
+  };
+
+  const handleUpdateProviderCooldownMins = (providerId: string, mins: number) => {
+    const safeMs = Math.max(1, Math.min(120, Math.round(mins || 10))) * 60_000;
+    setProviders((prev) =>
+      prev.map((p) => (p.id === providerId ? { ...p, cooldownMs: safeMs } : p))
+    );
+  };
+
   const handleSaveSourceConfig = async () => {
     const cleanTmdb = /^\d+$/.test(testTmdbId.trim())
       ? testTmdbId.trim()
@@ -237,13 +268,16 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
       priority: idx + 1,
     }));
     const nextConfig: SourceEngineConfig = {
+      configVersion: 1,
       strategy,
+      featureFlags,
       providers: normalizedProviders,
       testTmdbId: cleanTmdb,
     };
 
     saveLocalOverride(nextConfig);
     saveStoredPublicProviders(normalizedProviders);
+    saveCachedRemoteStreamConfig(toRemoteStreamConfig(nextConfig));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('flopshow_source_config_updated'));
     }
@@ -256,12 +290,16 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
           .sort((a, b) => a.priority - b.priority)
           .map((p, idx) => ({ ...p, priority: idx + 1 }));
         setProviders(synced);
+        if (res.config.featureFlags) {
+          setFeatureFlags({ ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags, ...res.config.featureFlags });
+        }
         saveStoredPublicProviders(synced);
+        saveCachedRemoteStreamConfig(toRemoteStreamConfig(res.config));
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new Event('flopshow_source_config_updated'));
         }
       }
-      onToast('Source Engine v2 config saved & applied live!', 'success');
+      onToast('Remote stream config & feature flags saved live!', 'success');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Backend sync failed';
       onToast(`Saved local override; server sync warning: ${msg}`, 'info');
@@ -272,15 +310,18 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
 
   const handleResetDefaults = () => {
     const defaults: SourceEngineConfig = {
+      configVersion: 1,
       strategy: DEFAULT_SOURCE_ENGINE_CONFIG.strategy,
+      featureFlags: { ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags },
       providers: DEFAULT_PROVIDERS.map((p, idx) => ({ ...p, priority: idx + 1 })),
       testTmdbId: DEFAULT_TEST_TMDB_ID,
     };
     setStrategy(defaults.strategy);
+    setFeatureFlags({ ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags });
     setProviders(defaults.providers);
     setTestTmdbId(defaults.testTmdbId);
     saveLocalOverride(defaults);
-    onToast('Reset Source Engine v2 providers & strategy to defaults (click Save to persist).', 'info');
+    onToast('Reset BingeAPI + EmbedWave + VidPrime defaults (click Save to persist).', 'info');
   };
 
   const handleOpenTestModal = async (provider: ProviderConfig) => {
@@ -640,6 +681,50 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
         </div>
       </div>
 
+      {/* Remote Stream Feature Flags & Legacy Rollback Controls */}
+      <div
+        style={{
+          marginBottom: '18px',
+          padding: '14px',
+          borderRadius: '12px',
+          backgroundColor: featureFlags.forceLegacyVidPrime ? 'rgba(245, 158, 11, 0.08)' : 'rgba(255, 255, 255, 0.03)',
+          border: featureFlags.forceLegacyVidPrime ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+          gap: '12px',
+        }}
+      >
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#E5E7EB', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={featureFlags.enableAutoFailover}
+            onChange={(e) => setFeatureFlags((f) => ({ ...f, enableAutoFailover: e.target.checked }))}
+            style={{ accentColor: '#10B981', cursor: 'pointer' }}
+          />
+          <span><strong>Auto-Failover</strong> (switch after 2 failures / 12s timeout)</span>
+        </label>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: featureFlags.forceLegacyVidPrime ? '#FBBF24' : '#E5E7EB', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={featureFlags.forceLegacyVidPrime}
+            onChange={(e) => setFeatureFlags((f) => ({ ...f, forceLegacyVidPrime: e.target.checked }))}
+            style={{ accentColor: '#F59E0B', cursor: 'pointer' }}
+          />
+          <span><strong>Force Legacy VidPrime Rollback</strong> (instant override)</span>
+        </label>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#E5E7EB', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={featureFlags.allowManualServerSwitch}
+            onChange={(e) => setFeatureFlags((f) => ({ ...f, allowManualServerSwitch: e.target.checked }))}
+            style={{ accentColor: '#60A5FA', cursor: 'pointer' }}
+          />
+          <span>Show <strong>Switch Server</strong> button in Player</span>
+        </label>
+      </div>
+
       {/* Drag-to-reorder Provider Priority List */}
       {loadingConfig ? (
         <div
@@ -790,27 +875,69 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
                         </span>
                       )}
                     </div>
-                    <input
-                      type="url"
-                      value={provider.baseUrl}
-                      onChange={(e) => handleUpdateProviderBaseUrl(provider.id, e.target.value)}
-                      onClick={(e) => e.stopPropagation()}
-                      placeholder="https://..."
-                      aria-label={`${provider.label} base URL`}
-                      className="selectable-text"
-                      style={{
-                        width: '100%',
-                        maxWidth: '340px',
-                        padding: '5px 9px',
-                        borderRadius: '6px',
-                        backgroundColor: 'rgba(0, 0, 0, 0.35)',
-                        border: '1px solid rgba(255, 255, 255, 0.12)',
-                        color: '#93C5FD',
-                        fontSize: '11.5px',
-                        fontFamily: 'monospace',
-                        boxSizing: 'border-box',
-                      }}
-                    />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <input
+                        type="url"
+                        value={provider.baseUrl}
+                        onChange={(e) => handleUpdateProviderBaseUrl(provider.id, e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        placeholder="https://..."
+                        aria-label={`${provider.label} base URL`}
+                        className="selectable-text"
+                        style={{
+                          flex: '1 1 200px',
+                          maxWidth: '280px',
+                          padding: '5px 9px',
+                          borderRadius: '6px',
+                          backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          color: '#93C5FD',
+                          fontSize: '11.5px',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#9CA3AF' }}>
+                        <span>Timeout(s):</span>
+                        <input
+                          type="number"
+                          min={3}
+                          max={60}
+                          value={Math.round((provider.timeoutMs ?? 12000) / 1000)}
+                          onChange={(e) => handleUpdateProviderTimeoutMs(provider.id, Number(e.target.value) * 1000)}
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            width: '46px',
+                            padding: '4px 6px',
+                            borderRadius: '5px',
+                            backgroundColor: 'rgba(0,0,0,0.4)',
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            color: '#FFFFFF',
+                            fontSize: '11px',
+                          }}
+                        />
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#9CA3AF' }}>
+                        <span>Cooldown(m):</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={120}
+                          value={Math.round((provider.cooldownMs ?? 600000) / 60000)}
+                          onChange={(e) => handleUpdateProviderCooldownMins(provider.id, Number(e.target.value))}
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            width: '46px',
+                            padding: '4px 6px',
+                            borderRadius: '5px',
+                            backgroundColor: 'rgba(0,0,0,0.4)',
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            color: '#FFFFFF',
+                            fontSize: '11px',
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
                 </div>
 

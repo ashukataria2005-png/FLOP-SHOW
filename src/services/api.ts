@@ -1048,9 +1048,17 @@ export const api = {
     async getPublicConfig() {
       return request<{
         success: boolean;
+        configVersion?: number;
+        featureFlags?: {
+          enableAutoFailover: boolean;
+          forceLegacyVidPrime: boolean;
+          allowManualServerSwitch: boolean;
+        };
+        providers?: any[];
         config: {
           strategy: SourceStrategy;
           providers: ProviderConfig[];
+          remoteConfig?: import('../../lib/sources/remoteStreamConfig').RemoteStreamConfig;
         };
       }>('/sources/public-config');
     },
@@ -1064,7 +1072,13 @@ export const api = {
     },
 
     async updateConfig(payload: {
+      configVersion?: number;
       strategy?: SourceStrategy;
+      featureFlags?: {
+        enableAutoFailover: boolean;
+        forceLegacyVidPrime: boolean;
+        allowManualServerSwitch: boolean;
+      };
       providers?: Partial<ProviderConfig>[];
       testTmdbId?: string;
     }) {
@@ -1075,6 +1089,45 @@ export const api = {
       }>('/sources/config', {
         method: 'PUT',
         body: JSON.stringify(payload),
+      });
+    },
+
+    trackAnalytics(payload: Record<string, unknown>): void {
+      try {
+        void fetch(buildApiUrl('/sources/analytics'), {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // Silent telemetry only
+      }
+    },
+
+    async reportBroken(payload: {
+      contentId: string;
+      tmdbId?: string | null;
+      imdbId?: string | null;
+      mediaType: 'movie' | 'tv';
+      season?: number;
+      episode?: number;
+      providerId: string;
+      errorReason?: string;
+    }) {
+      return request<{ success: boolean; message: string }>('/sources/report-broken', {
+        method: 'POST',
+        body: JSON.stringify({
+          contentId: payload.contentId,
+          tmdbId: payload.tmdbId || undefined,
+          imdbId: payload.imdbId || undefined,
+          mediaType: payload.mediaType,
+          season: payload.season,
+          episode: payload.episode,
+          providerId: payload.providerId,
+          errorReason: payload.errorReason,
+        }),
       });
     },
 

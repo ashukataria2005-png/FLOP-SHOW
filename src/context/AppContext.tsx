@@ -21,6 +21,12 @@ import {
   PlayerServerOption,
 } from '../utils/mediaUrl';
 import { buildProviderChain, saveStoredPublicProviders } from '../../lib/sources/providers';
+import {
+  extractAllowedHostsFromConfig,
+  getCachedRemoteStreamConfig,
+  normalizeRemoteStreamConfig,
+  saveCachedRemoteStreamConfig,
+} from '../../lib/sources/remoteStreamConfig';
 
 const ENTITLEMENT_CACHE_PREFIX = 'flopshow_entitlement_cache_';
 
@@ -1042,8 +1048,42 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ),
       withStartupTimeout(
         api.sources.getPublicConfig().then(res => {
+          const remoteCfg = res?.config?.remoteConfig
+            ? normalizeRemoteStreamConfig(res.config.remoteConfig)
+            : res?.config?.providers?.length
+              ? normalizeRemoteStreamConfig({
+                  configVersion: res.configVersion ?? 1,
+                  featureFlags: res.featureFlags,
+                  providers: res.config.providers.map((p: any) => ({
+                    id: p.id,
+                    name: p.label,
+                    enabled: p.enabled,
+                    priority: p.priority,
+                    baseUrl: p.baseUrl,
+                    allowedHosts: p.allowedHosts ?? [],
+                    timeoutMs: p.timeoutMs ?? 12000,
+                    maxAttempts: p.maxAttempts ?? 2,
+                    cooldownMs: p.cooldownMs ?? 600000,
+                    defaultParams: p.defaultParams ?? {},
+                  })),
+                })
+              : null;
+          if (remoteCfg) {
+            saveCachedRemoteStreamConfig(remoteCfg);
+            try {
+              const bridge = typeof window !== 'undefined' ? (window as any).AndroidBridge : undefined;
+              if (bridge && typeof bridge.setAllowedEmbedHosts === 'function') {
+                bridge.setAllowedEmbedHosts(extractAllowedHostsFromConfig(remoteCfg).join(','));
+              }
+            } catch {
+              // Ignore outside Android APK
+            }
+          }
           if (res?.config?.providers?.length) {
-            lastSourceConfigSigRef.current = JSON.stringify(res.config.providers);
+            lastSourceConfigSigRef.current = JSON.stringify({
+              providers: res.config.providers,
+              featureFlags: remoteCfg?.featureFlags || null,
+            });
             saveStoredPublicProviders(res.config.providers);
             window.dispatchEvent(new Event('flopshow_source_config_updated'));
           }
@@ -1211,10 +1251,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (cancelled) return;
 
       if (srcRes.status === 'fulfilled' && srcRes.value?.config?.providers?.length) {
-        const sig = JSON.stringify(srcRes.value.config.providers);
+        const val = srcRes.value;
+        const remoteCfg = val.config.remoteConfig
+          ? normalizeRemoteStreamConfig(val.config.remoteConfig)
+          : normalizeRemoteStreamConfig({
+              configVersion: val.configVersion ?? 1,
+              featureFlags: val.featureFlags,
+              providers: val.config.providers.map((p: any) => ({
+                id: p.id,
+                name: p.label,
+                enabled: p.enabled,
+                priority: p.priority,
+                baseUrl: p.baseUrl,
+                allowedHosts: p.allowedHosts ?? [],
+                timeoutMs: p.timeoutMs ?? 12000,
+                maxAttempts: p.maxAttempts ?? 2,
+                cooldownMs: p.cooldownMs ?? 600000,
+                defaultParams: p.defaultParams ?? {},
+              })),
+            });
+        const sig = JSON.stringify({
+          providers: val.config.providers,
+          featureFlags: remoteCfg.featureFlags,
+        });
         if (revisionChanged || sig !== lastSourceConfigSigRef.current) {
           lastSourceConfigSigRef.current = sig;
-          saveStoredPublicProviders(srcRes.value.config.providers);
+          saveCachedRemoteStreamConfig(remoteCfg);
+          saveStoredPublicProviders(val.config.providers);
+          try {
+            const bridge = typeof window !== 'undefined' ? (window as any).AndroidBridge : undefined;
+            if (bridge && typeof bridge.setAllowedEmbedHosts === 'function') {
+              bridge.setAllowedEmbedHosts(extractAllowedHostsFromConfig(remoteCfg).join(','));
+            }
+          } catch {
+            // Ignore outside Android APK
+          }
           window.dispatchEvent(new Event('flopshow_source_config_updated'));
         }
       }
@@ -1887,7 +1958,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? String(tmdbIdCandidate).trim()
           : contentId;
 
-      const servers = buildProviderChain(lookupId, mediaType, season, episodeNum).map((item) => ({
+      const remoteCfg = getCachedRemoteStreamConfig();
+      const servers = buildProviderChain(lookupId, mediaType, season, episodeNum, {
+        imdbId: content.extendedDetails?.imdbId,
+        forceLegacyVidPrime: remoteCfg.featureFlags.forceLegacyVidPrime,
+      }).map((item) => ({
         id: item.id,
         label: item.label,
         provider: item.provider,

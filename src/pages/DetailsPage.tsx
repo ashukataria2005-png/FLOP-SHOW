@@ -7,17 +7,39 @@ import { AdPreroll } from '../components/player/AdPreroll';
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../utils/adSessionTracker';
 import {
   usePopupBlocker,
+  isAllowedOrigin,
   enterLandscapeFullscreen,
   exitLandscapeFullscreen,
 } from '../components/player/hooks/usePopupBlocker';
 import { isDirectMediaStreamUrl } from '../utils/mediaUrl';
+import { DEFAULT_ACCENT_HEX } from '../../lib/sources/providers';
 import {
-  DEFAULT_ACCENT_HEX,
-  ProviderConfig,
-  buildProviderChain,
-  getStoredPublicProviders,
-  sendVidnestCommand,
-} from '../../lib/sources/providers';
+  BuiltEmbedSource,
+  ProviderId,
+  ProviderRemoteConfig,
+  StreamMediaRequest,
+} from '../../lib/sources/StreamSource';
+import {
+  resolveCanonicalIds,
+  toStreamMediaRequest,
+} from '../../lib/sources/idResolver';
+import {
+  EMBEDWAVE_SUB_SERVERS,
+  EmbedWaveSubServer,
+} from '../../lib/sources/adapters/index';
+import {
+  RemoteStreamConfig,
+  extractAllowedHostsFromConfig,
+  getCachedRemoteStreamConfig,
+  normalizeRemoteStreamConfig,
+  saveCachedRemoteStreamConfig,
+} from '../../lib/sources/remoteStreamConfig';
+import { providerCooldownStore } from '../../lib/sources/providerCooldownStore';
+import {
+  ProviderFailureReason,
+  ProviderResolver,
+} from '../../lib/sources/ProviderResolver';
+import { emitPlayerAnalyticsEvent } from '../services/sources/playerAnalytics';
 import { recordTtffMeasurement } from '../utils/ttff';
 import {
   ArrowLeft,
@@ -33,7 +55,10 @@ import {
   Volume2,
   Maximize2,
   AlertCircle,
-  RotateCcw
+  RotateCcw,
+  Server,
+  Flag,
+  ChevronDown
 } from 'lucide-react';
 
 interface DetailsPageProps {
@@ -135,26 +160,87 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     initialSeasonNumber || getInitialSeasonNumber(item.seasons)
   );
 
-  // Inline prefetch + reveal state (stays inside .details-hero-container; never position:fixed)
+  // Inline player state (stays inside .details-hero-container; never position:fixed)
   const heroBoxRef = useRef<HTMLDivElement | null>(null);
   const inlineIframeRef = useRef<HTMLIFrameElement | null>(null);
   const iframeLoadedRef = useRef<boolean>(false);
   const iframeErroredRef = useRef<boolean>(false);
+  const playbackConfirmedRef = useRef<boolean>(false);
+  const bingepostMessageActiveRef = useRef<boolean>(false);
+  const bingeDurationRef = useRef<number | null>(null);
+  const pendingResumeSeekRef = useRef<number>(0);
+  const didSendResumeSeekRef = useRef<boolean>(false);
+  const lastPostMessageProgressAtRef = useRef<number>(0);
+  const attemptStartedAtRef = useRef<number>(0);
+  const watchdogTimerRef = useRef<number | null>(null);
+  const embedSettleTimerRef = useRef<number | null>(null);
   const ttffRecordedRef = useRef<boolean>(false);
   const playStartPerfRef = useRef<number | null>(null);
+
+  const [remoteStreamConfig, setRemoteStreamConfig] = useState<RemoteStreamConfig>(() =>
+    getCachedRemoteStreamConfig()
+  );
+  const resolverRef = useRef<ProviderResolver>(
+    new ProviderResolver(remoteStreamConfig, providerCooldownStore)
+  );
+  resolverRef.current.updateConfig(remoteStreamConfig);
 
   const [hasStartedPlayback, setHasStartedPlayback] = useState<boolean>(false);
   const [isInlineRevealed, setIsInlineRevealed] = useState<boolean>(false);
   const [inlineEpisode, setInlineEpisode] = useState<Episode | undefined>(undefined);
   const [inlineEmbedUrl, setInlineEmbedUrl] = useState<string>('');
-  const [providerIndex, setProviderIndex] = useState<number>(0);
+  const [activeBuiltSource, setActiveBuiltSource] = useState<BuiltEmbedSource | null>(null);
+  const [activeProviderId, setActiveProviderId] = useState<ProviderId>('bingeapi');
+  const [activeAttemptNumber, setActiveAttemptNumber] = useState<number>(1);
+  const [activeSubServer, setActiveSubServer] = useState<EmbedWaveSubServer | undefined>(undefined);
   const [allProvidersFailed, setAllProvidersFailed] = useState<boolean>(false);
-  const [customProviders, setCustomProviders] = useState<ProviderConfig[]>(() => getStoredPublicProviders());
+  const [isServerMenuOpen, setIsServerMenuOpen] = useState<boolean>(false);
+  const [showReportForm, setShowReportForm] = useState<boolean>(false);
+  const [reportProviderId, setReportProviderId] = useState<ProviderId>('bingeapi');
+  const [reportReason, setReportReason] = useState<string>('Stream timed out or failed to load');
+  const [reportSubmitting, setReportSubmitting] = useState<boolean>(false);
+  const [reportSubmitted, setReportSubmitted] = useState<boolean>(false);
 
   useEffect(() => {
-    const syncProviders = () => setCustomProviders(getStoredPublicProviders());
-    window.addEventListener('flopshow_source_config_updated', syncProviders);
-    return () => window.removeEventListener('flopshow_source_config_updated', syncProviders);
+    const syncRemoteConfig = () => {
+      setRemoteStreamConfig(getCachedRemoteStreamConfig());
+    };
+    window.addEventListener('flopshow_source_config_updated', syncRemoteConfig);
+
+    // Non-blocking fresh fetch from backend remote config endpoint
+    api.sources
+      .getPublicConfig()
+      .then((res) => {
+        if (res?.config?.remoteConfig) {
+          const normalized = normalizeRemoteStreamConfig(res.config.remoteConfig);
+          saveCachedRemoteStreamConfig(normalized);
+          setRemoteStreamConfig(normalized);
+        } else if (res?.config?.providers?.length) {
+          const normalized = normalizeRemoteStreamConfig({
+            configVersion: res.configVersion ?? 1,
+            featureFlags: res.featureFlags,
+            providers: res.config.providers.map((p: any) => ({
+              id: p.id,
+              name: p.label,
+              enabled: p.enabled,
+              priority: p.priority,
+              baseUrl: p.baseUrl,
+              allowedHosts: p.allowedHosts ?? [],
+              timeoutMs: p.timeoutMs ?? 12000,
+              maxAttempts: p.maxAttempts ?? 2,
+              cooldownMs: p.cooldownMs ?? 600000,
+              defaultParams: p.defaultParams ?? {},
+            })),
+          });
+          saveCachedRemoteStreamConfig(normalized);
+          setRemoteStreamConfig(normalized);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      window.removeEventListener('flopshow_source_config_updated', syncRemoteConfig);
+    };
   }, []);
 
   // Ensure html/body never retain overflow:hidden on detail pages
@@ -271,12 +357,28 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const canWatch = !plansEnabled || isFreeItem || owned || hasPass || hasActiveSubscription;
   const checkingAccess = Boolean(isAuthenticated && !canWatch && (entitlementLoading || passStatusLoading));
 
-  const resolvedTmdbId = useMemo(() => {
-    const raw = currentItem.tmdbId || currentItem.tmdb_id;
-    if (raw && /^\d+$/.test(String(raw).trim())) return String(raw).trim();
-    if (/^\d+$/.test(String(currentItem.id).trim())) return String(currentItem.id).trim();
-    return '';
-  }, [currentItem.tmdbId, currentItem.tmdb_id, currentItem.id]);
+  const canonicalIds = useMemo(
+    () =>
+      resolveCanonicalIds({
+        id: currentItem.id,
+        type: currentItem.type,
+        tmdbId: currentItem.tmdbId,
+        tmdb_id: currentItem.tmdb_id,
+        imdbId: currentItem.extendedDetails?.imdbId,
+        extendedDetails: currentItem.extendedDetails,
+        videoUrl: currentItem.videoUrl,
+      }),
+    [
+      currentItem.id,
+      currentItem.type,
+      currentItem.tmdbId,
+      currentItem.tmdb_id,
+      currentItem.extendedDetails,
+      currentItem.videoUrl,
+    ]
+  );
+
+  const resolvedTmdbId = canonicalIds.tmdbId || '';
 
   const defaultSeriesEpisode = useMemo(() => {
     if (currentItem.type !== 'series' || !currentItem.seasons?.length) return undefined;
@@ -308,123 +410,321 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     [currentItem.videoUrl, currentItem.trailerUrl]
   );
 
-  const activeProviderChain = useMemo(() => {
+  const clearPlaybackTimers = useCallback(() => {
+    if (watchdogTimerRef.current !== null) {
+      window.clearTimeout(watchdogTimerRef.current);
+      watchdogTimerRef.current = null;
+    }
+    if (embedSettleTimerRef.current !== null) {
+      window.clearTimeout(embedSettleTimerRef.current);
+      embedSettleTimerRef.current = null;
+    }
+  }, []);
+
+  const currentMediaRequest = useMemo<StreamMediaRequest>(() => {
     const ep = inlineEpisode || defaultSeriesEpisode;
-    const customUrl = getCustomStreamUrlFor(ep);
-    const customEmbedUrl = customUrl && !isDirectMediaStreamUrl(customUrl) ? customUrl : undefined;
-    if (!resolvedTmdbId && !customEmbedUrl) return [];
-    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
     const saved = getProgressRef.current(currentItem.id, ep?.id);
     const resumeSec =
       saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
-    return buildProviderChain(
-      resolvedTmdbId,
-      mediaType,
-      ep?.seasonNumber || 1,
-      ep?.episodeNumber || 1,
+    return toStreamMediaRequest(
       {
-        themeHex: accentHex,
-        startAt: resumeSec,
-        customProviders,
-        customStreamUrl: customEmbedUrl,
+        contentId: currentItem.id,
+        id: currentItem.id,
+        type: currentItem.type,
+        tmdbId: currentItem.tmdbId,
+        tmdb_id: currentItem.tmdb_id,
+        imdbId: currentItem.extendedDetails?.imdbId,
+        extendedDetails: currentItem.extendedDetails,
+      },
+      {
+        season: ep?.seasonNumber || 1,
+        episode: ep?.episodeNumber || 1,
+        resumeSeconds: resumeSec,
+        themeColor: accentHex,
+        preferredSubServer: activeSubServer,
       }
     );
   }, [
-    resolvedTmdbId,
-    currentItem.type,
     currentItem.id,
+    currentItem.type,
+    currentItem.tmdbId,
+    currentItem.tmdb_id,
+    currentItem.extendedDetails,
     inlineEpisode?.id,
     inlineEpisode?.seasonNumber,
     inlineEpisode?.episodeNumber,
-    inlineEpisode?.videoUrl,
     defaultSeriesEpisode?.id,
-    defaultSeriesEpisode?.videoUrl,
     accentHex,
-    customProviders,
-    getCustomStreamUrlFor,
+    activeSubServer,
   ]);
 
-  const activeProviderChainRef = useRef(activeProviderChain);
-  activeProviderChainRef.current = activeProviderChain;
+  const manualSwitchOptions = useMemo<ProviderRemoteConfig[]>(
+    () => resolverRef.current.getManualSwitchOptions(currentMediaRequest),
+    [remoteStreamConfig, currentMediaRequest]
+  );
 
-  const activeProvider = activeProviderChain[providerIndex] || activeProviderChain[0];
-  const finalResolvedIframeSrc = hasStartedPlayback ? (inlineEmbedUrl || activeProvider?.url || '') : '';
+  const allowedEmbedHosts = useMemo<string[]>(
+    () => extractAllowedHostsFromConfig(remoteStreamConfig),
+    [remoteStreamConfig]
+  );
 
   useEffect(() => {
     if (!hasStartedPlayback) return;
     const routeParam =
       typeof window !== 'undefined' ? window.location.pathname : currentItem.id;
     const dbMatchLabel = currentItem?.id ? `matched(${currentItem.id})` : 'none';
-    const rawTmdb = currentItem.tmdbId || currentItem.tmdb_id || 'NULL';
+    const rawTmdb = canonicalIds.tmdbId || currentItem.tmdbId || currentItem.tmdb_id || 'NULL';
     const mediaTypeLabel = currentItem.type === 'series' ? 'tv' : 'movie';
     console.log(`[id-trace] route param: ${routeParam}`);
     console.log(`[id-trace] DB lookup: ${dbMatchLabel}`);
     console.log(`[id-trace] content.id: ${currentItem.id}`);
-    console.log(`[id-trace] content.tmdb_id: ${rawTmdb}`);
+    console.log(`[id-trace] content.tmdb_id: ${rawTmdb} | imdb_id: ${canonicalIds.imdbId || 'NULL'}`);
     console.log(`[id-trace] content.media_type: ${mediaTypeLabel}`);
-    console.log(`[id-trace] final iframe src: ${finalResolvedIframeSrc}`);
-  }, [hasStartedPlayback, currentItem.id, currentItem.tmdbId, currentItem.tmdb_id, currentItem.type, finalResolvedIframeSrc]);
+    console.log(`[id-trace] final iframe src (${activeProviderId}#${activeAttemptNumber}): ${inlineEmbedUrl}`);
+  }, [
+    hasStartedPlayback,
+    currentItem.id,
+    currentItem.tmdbId,
+    currentItem.tmdb_id,
+    currentItem.type,
+    canonicalIds.tmdbId,
+    canonicalIds.imdbId,
+    activeProviderId,
+    activeAttemptNumber,
+    inlineEmbedUrl,
+  ]);
 
-  const advanceToNextProvider = useCallback(() => {
-    const chain = activeProviderChainRef.current;
-    const failedProvider = chain[providerIndex]?.provider || 'unknown';
-    const nextIdx = providerIndex + 1;
-    if (nextIdx < chain.length) {
-      const nextProvider = chain[nextIdx];
-      api.logs.reportClientError({
-        source: 'player',
-        context: 'ProviderFailover',
-        route: typeof window !== 'undefined' ? window.location.pathname : undefined,
-        tmdbId: resolvedTmdbId || currentItem.id,
-        provider: failedProvider,
-        message: 'Provider failed or timed out; advancing to next source',
+  const emitInlineTtff = useCallback(
+    (modeLabel: string) => {
+      if (ttffRecordedRef.current || playStartPerfRef.current === null) return;
+      ttffRecordedRef.current = true;
+      const elapsed = Math.max(1, Math.round(performance.now() - playStartPerfRef.current));
+      recordTtffMeasurement({
+        tmdbId: resolvedTmdbId || canonicalIds.imdbId || currentItem.id,
+        title: currentItem.title,
+        ms: elapsed,
+        mode: modeLabel,
       });
-      setProviderIndex(nextIdx);
-      setInlineEmbedUrl(nextProvider.url);
+    },
+    [resolvedTmdbId, canonicalIds.imdbId, currentItem.id, currentItem.title]
+  );
+
+  const activateAttempt = useCallback(
+    (
+      built: BuiltEmbedSource,
+      attemptNumber: number,
+      reqMeta: { mediaType: 'movie' | 'tv'; season?: number; episode?: number }
+    ) => {
+      clearPlaybackTimers();
       iframeLoadedRef.current = false;
       iframeErroredRef.current = false;
+      playbackConfirmedRef.current = false;
+      bingepostMessageActiveRef.current = false;
+      didSendResumeSeekRef.current = false;
+      attemptStartedAtRef.current = Date.now();
+      playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+      ttffRecordedRef.current = false;
+
+      setActiveBuiltSource(built);
+      setActiveProviderId(built.providerId);
+      setActiveAttemptNumber(attemptNumber);
+      setReportProviderId(built.providerId);
+      setAllProvidersFailed(false);
+      setShowReportForm(false);
+      setReportSubmitted(false);
+      setInlineEmbedUrl(built.url);
+
       if (inlineIframeRef.current) {
-        inlineIframeRef.current.src = nextProvider.url;
+        const curSrc = inlineIframeRef.current.getAttribute('src') || '';
+        if (curSrc !== built.url) {
+          inlineIframeRef.current.src = built.url;
+        }
       }
-    } else {
+
+      emitPlayerAnalyticsEvent({
+        event: 'provider_attempt',
+        contentId: currentItem.id,
+        tmdbId: canonicalIds.tmdbId,
+        imdbId: canonicalIds.imdbId,
+        mediaType: reqMeta.mediaType,
+        season: reqMeta.season,
+        episode: reqMeta.episode,
+        providerId: built.providerId,
+        attemptNumber,
+      });
+
+      const timeoutMs = built.timeoutMs > 0 ? built.timeoutMs : 12000;
+      watchdogTimerRef.current = window.setTimeout(() => {
+        if (!playbackConfirmedRef.current) {
+          triggerProviderFailureRef.current('timeout');
+        }
+      }, timeoutMs);
+    },
+    [clearPlaybackTimers, currentItem.id, canonicalIds.tmdbId, canonicalIds.imdbId]
+  );
+
+  const triggerProviderFailure = useCallback(
+    (reason: ProviderFailureReason) => {
+      if (!hasStartedPlayback || !isInlineRevealed || allProvidersFailed) return;
+      clearPlaybackTimers();
+
+      const failedProviderId = activeBuiltSource?.providerId || activeProviderId;
+      const durationMs = Math.max(0, Date.now() - (attemptStartedAtRef.current || Date.now()));
+
+      emitPlayerAnalyticsEvent({
+        event: 'provider_failed',
+        contentId: currentItem.id,
+        tmdbId: canonicalIds.tmdbId,
+        imdbId: canonicalIds.imdbId,
+        providerId: failedProviderId,
+        attemptNumber: activeAttemptNumber,
+        reason,
+        durationMs,
+      });
+
+      const res = resolverRef.current.recordFailureAndAdvance(failedProviderId, reason);
+
+      if (res.action === 'retry_same') {
+        activateAttempt(res.source, res.attemptNumber, {
+          mediaType: currentMediaRequest.mediaType,
+          season: currentMediaRequest.season,
+          episode: currentMediaRequest.episode,
+        });
+        return;
+      }
+
+      if (res.action === 'fallback') {
+        emitPlayerAnalyticsEvent({
+          event: 'fallback_triggered',
+          contentId: currentItem.id,
+          tmdbId: canonicalIds.tmdbId,
+          imdbId: canonicalIds.imdbId,
+          fromProviderId: res.fromProviderId,
+          toProviderId: res.toProviderId,
+          reason,
+        });
+        api.logs.reportClientError({
+          source: 'player',
+          context: 'ProviderFailover',
+          route: typeof window !== 'undefined' ? window.location.pathname : undefined,
+          tmdbId: canonicalIds.tmdbId || canonicalIds.imdbId || currentItem.id,
+          provider: res.fromProviderId,
+          message: `Failover ${res.fromProviderId} -> ${res.toProviderId} (${reason})`,
+        });
+        activateAttempt(res.source, res.attemptNumber, {
+          mediaType: currentMediaRequest.mediaType,
+          season: currentMediaRequest.season,
+          episode: currentMediaRequest.episode,
+        });
+        return;
+      }
+
+      emitPlayerAnalyticsEvent({
+        event: 'all_providers_failed',
+        contentId: currentItem.id,
+        tmdbId: canonicalIds.tmdbId,
+        imdbId: canonicalIds.imdbId,
+        attemptedProviders: res.attemptedProviders,
+        cooldownsActive: res.cooldownsActive,
+      });
       api.logs.reportClientError({
         source: 'player',
         context: 'AllSourcesFailed',
         route: typeof window !== 'undefined' ? window.location.pathname : undefined,
-        tmdbId: resolvedTmdbId || currentItem.id,
-        provider: failedProvider,
-        message: `All playback sources failed for title "${currentItem.title}"`,
+        tmdbId: canonicalIds.tmdbId || canonicalIds.imdbId || currentItem.id,
+        provider: failedProviderId,
+        message: `All playback sources exhausted (${res.attemptedProviders.join(', ')}) reason=${reason}`,
       });
       setAllProvidersFailed(true);
-    }
-  }, [providerIndex, resolvedTmdbId, currentItem.id, currentItem.title]);
+    },
+    [
+      hasStartedPlayback,
+      isInlineRevealed,
+      allProvidersFailed,
+      clearPlaybackTimers,
+      activeBuiltSource,
+      activeProviderId,
+      activeAttemptNumber,
+      currentItem.id,
+      canonicalIds.tmdbId,
+      canonicalIds.imdbId,
+      currentMediaRequest.mediaType,
+      currentMediaRequest.season,
+      currentMediaRequest.episode,
+      activateAttempt,
+    ]
+  );
+
+  const triggerProviderFailureRef = useRef(triggerProviderFailure);
+  triggerProviderFailureRef.current = triggerProviderFailure;
+
+  const sendBingeCommand = useCallback(
+    (
+      command: 'play' | 'pause' | 'seek' | 'volume' | 'mute' | 'fullscreen',
+      value?: unknown
+    ) => {
+      const iframe = inlineIframeRef.current;
+      if (!iframe?.contentWindow) return;
+      let targetOrigin = 'https://bingeapi.st';
+      try {
+        if (activeBuiltSource?.url) {
+          targetOrigin = new URL(activeBuiltSource.url).origin;
+        }
+      } catch {
+        // fallback origin
+      }
+      try {
+        iframe.contentWindow.postMessage(
+          value !== undefined
+            ? { source: 'bingeapi_player_command', command, value }
+            : { source: 'bingeapi_player_command', command },
+          targetOrigin
+        );
+      } catch {
+        // ignore cross-origin postMessage errors
+      }
+    },
+    [activeBuiltSource?.url]
+  );
 
   // Reset inline player state when navigating to a different title (strictly click-to-play)
   useEffect(() => {
+    clearPlaybackTimers();
     setHasStartedPlayback(false);
     setIsInlineRevealed(false);
     setIsInlinePlayerActive(false);
     setInlineEpisode(undefined);
     setInlineEmbedUrl('');
-    setProviderIndex(0);
+    setActiveBuiltSource(null);
     setAllProvidersFailed(false);
+    setIsServerMenuOpen(false);
+    setShowReportForm(false);
+    setReportSubmitted(false);
     iframeLoadedRef.current = false;
     iframeErroredRef.current = false;
+    playbackConfirmedRef.current = false;
+    bingepostMessageActiveRef.current = false;
+    bingeDurationRef.current = null;
+    pendingResumeSeekRef.current = 0;
+    didSendResumeSeekRef.current = false;
     ttffRecordedRef.current = false;
     playStartPerfRef.current = null;
     autoResumeTriggeredRef.current = false;
     return () => {
+      clearPlaybackTimers();
       setIsInlinePlayerActive(false);
     };
-  }, [item.id, setIsInlinePlayerActive]);
+  }, [item.id, setIsInlinePlayerActive, clearPlaybackTimers]);
 
   const inlineElapsedRef = useRef<number>(0);
   const autoResumeTriggeredRef = useRef<boolean>(false);
   const [showInlineAd, setShowInlineAd] = useState<boolean>(false);
   const pendingAdEpisodeRef = useRef<Episode | undefined>(undefined);
 
-  // Intercept any ad popups / window.open redirects while inline player or pre-roll ad is active
-  usePopupBlocker(Boolean(isInlineRevealed || showInlineAd));
+  // Dynamic host-whitelisted anti-popup, middle-click & redirect blocker while embed player is active
+  usePopupBlocker(Boolean(isInlineRevealed || showInlineAd), {
+    allowedHosts: allowedEmbedHosts,
+  });
 
   // Reset per-launch ad guard when navigating between titles
   useEffect(() => {
@@ -433,14 +733,18 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   }, [item.id]);
 
   const persistInlineProgress = useCallback(
-    (curSeconds: number, ep?: Episode) => {
+    (curSeconds: number, ep?: Episode, durationOverrideSec?: number | null) => {
       const durSec =
-        ep?.durationSeconds && ep.durationSeconds > 60
-          ? ep.durationSeconds
-          : (currentItem.extendedDetails?.runtimeMinutes
+        typeof durationOverrideSec === 'number' && Number.isFinite(durationOverrideSec) && durationOverrideSec > 60
+          ? durationOverrideSec
+          : ep?.durationSeconds && ep.durationSeconds > 60
+            ? ep.durationSeconds
+            : currentItem.extendedDetails?.runtimeMinutes
               ? Number(currentItem.extendedDetails.runtimeMinutes) * 60
-              : (currentItem.type === 'series' ? 2700 : 6600));
-      const safeDur = Math.max(600, durSec);
+              : currentItem.type === 'series'
+                ? 2700
+                : 6600;
+      const safeDur = Math.max(600, Math.round(durSec));
       const safeCur = Math.min(safeDur - 30, Math.max(15, Math.round(curSeconds)));
       const percent = Math.min(88, Math.max(5, Math.round((safeCur / safeDur) * 100)));
 
@@ -471,7 +775,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     [currentItem, isAuthenticated, saveWatchProgress]
   );
 
-  // Live Continue Watching tracking during inline iframe playback (saves immediately + every 15s + on close)
+  // Live Continue Watching tracking during inline iframe playback (fallback timer when BingeAPI postMessage isn't driving time updates)
   useEffect(() => {
     if (!isInlineRevealed || allProvidersFailed) return;
     const ep = inlineEpisode || defaultSeriesEpisode;
@@ -479,16 +783,18 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     const startSec = Math.max(25, saved && !saved.completed ? saved.currentTime || 25 : 25);
     inlineElapsedRef.current = startSec;
 
-    persistInlineProgress(startSec, ep);
+    persistInlineProgress(startSec, ep, bingeDurationRef.current);
 
     const timer = window.setInterval(() => {
-      inlineElapsedRef.current += 15;
-      persistInlineProgress(inlineElapsedRef.current, ep);
+      if (!bingepostMessageActiveRef.current) {
+        inlineElapsedRef.current += 15;
+        persistInlineProgress(inlineElapsedRef.current, ep, bingeDurationRef.current);
+      }
     }, 15000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        persistInlineProgress(inlineElapsedRef.current, ep);
+        persistInlineProgress(inlineElapsedRef.current, ep, bingeDurationRef.current);
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -496,9 +802,113 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
-      persistInlineProgress(inlineElapsedRef.current, ep);
+      persistInlineProgress(inlineElapsedRef.current, ep, bingeDurationRef.current);
     };
   }, [isInlineRevealed, allProvidersFailed, currentItem.id, inlineEpisode?.id]);
+
+  // Two-way BingeAPI postMessage listener filtered strictly by allowedHosts & source === 'bingeapi_player'
+  useEffect(() => {
+    if (!hasStartedPlayback || !isInlineRevealed) return;
+
+    const handleWindowMessage = (event: MessageEvent) => {
+      if (!isAllowedOrigin(event.origin, allowedEmbedHosts)) return;
+      const raw = event.data;
+      let parsed: Record<string, unknown> | null = null;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        parsed = raw as Record<string, unknown>;
+      } else if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+        try {
+          const obj = JSON.parse(raw);
+          if (obj && typeof obj === 'object') parsed = obj as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+      if (!parsed || parsed.source !== 'bingeapi_player') return;
+
+      const evName = String(parsed.event || '').trim().toLowerCase();
+      const ep = inlineEpisode || defaultSeriesEpisode;
+
+      if (evName === 'play') {
+        playbackConfirmedRef.current = true;
+        clearPlaybackTimers();
+        emitInlineTtff('bingeapi-play');
+        if (pendingResumeSeekRef.current > 5 && !didSendResumeSeekRef.current) {
+          didSendResumeSeekRef.current = true;
+          sendBingeCommand('seek', pendingResumeSeekRef.current);
+        }
+        return;
+      }
+
+      if (evName === 'pause') {
+        persistInlineProgress(inlineElapsedRef.current, ep, bingeDurationRef.current);
+        return;
+      }
+
+      if (evName === 'ended') {
+        const finalTime = bingeDurationRef.current ? Math.max(inlineElapsedRef.current, bingeDurationRef.current - 30) : inlineElapsedRef.current;
+        persistInlineProgress(finalTime, ep, bingeDurationRef.current);
+        return;
+      }
+
+      if (evName === 'time' || evName === 'duration') {
+        const durVal = Number(parsed.duration ?? parsed.totalTime);
+        if (Number.isFinite(durVal) && durVal > 0) {
+          bingeDurationRef.current = durVal;
+        }
+        const curVal = Number(parsed.currentTime ?? parsed.time ?? parsed.position);
+        if (Number.isFinite(curVal) && curVal >= 0) {
+          bingepostMessageActiveRef.current = true;
+          if (curVal > 0) {
+            playbackConfirmedRef.current = true;
+            clearPlaybackTimers();
+            emitInlineTtff('bingeapi-time');
+          }
+          inlineElapsedRef.current = curVal;
+          const nowMs = Date.now();
+          if (nowMs - lastPostMessageProgressAtRef.current >= 5000) {
+            lastPostMessageProgressAtRef.current = nowMs;
+            persistInlineProgress(curVal, ep, bingeDurationRef.current);
+          }
+        }
+        return;
+      }
+
+      if (evName === 'server') {
+        const internalServer = String(parsed.server ?? parsed.name ?? parsed.value ?? 'unknown');
+        console.info('[BingeAPI:server]', internalServer, parsed);
+        emitPlayerAnalyticsEvent({
+          event: 'server_selected',
+          contentId: currentItem.id,
+          tmdbId: canonicalIds.tmdbId,
+          providerId: 'bingeapi',
+          server: internalServer,
+        });
+        return;
+      }
+
+      if (evName === 'error') {
+        triggerProviderFailureRef.current('postmessage_error');
+      }
+    };
+
+    window.addEventListener('message', handleWindowMessage);
+    return () => {
+      window.removeEventListener('message', handleWindowMessage);
+    };
+  }, [
+    hasStartedPlayback,
+    isInlineRevealed,
+    allowedEmbedHosts,
+    inlineEpisode,
+    defaultSeriesEpisode,
+    clearPlaybackTimers,
+    emitInlineTtff,
+    sendBingeCommand,
+    persistInlineProgress,
+    currentItem.id,
+    canonicalIds.tmdbId,
+  ]);
 
   // Detect whether user has saved Continue Watching progress or ?resume=1 (never auto-plays without a click)
   const savedTitleProgress = getProgressRef.current(currentItem.id, defaultSeriesEpisode?.id) || getProgressRef.current(currentItem.id);
@@ -525,58 +935,33 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     setIsInlinePlayerActive(isInlineRevealed);
   }, [isInlineRevealed, setIsInlinePlayerActive]);
 
-  const emitInlineTtff = useCallback(
-    (modeLabel: string) => {
-      if (ttffRecordedRef.current || playStartPerfRef.current === null) return;
-      ttffRecordedRef.current = true;
-      const elapsed = Math.max(1, Math.round(performance.now() - playStartPerfRef.current));
-      recordTtffMeasurement({
-        tmdbId: resolvedTmdbId || currentItem.id,
-        title: currentItem.title,
-        ms: elapsed,
-        mode: modeLabel,
-      });
-    },
-    [resolvedTmdbId, currentItem.id, currentItem.title]
-  );
-
-  // Explicit 12-second fetch/load fallback (silent only — no slow-server banner UI)
-  useEffect(() => {
-    if (!hasStartedPlayback || !isInlineRevealed || allProvidersFailed) {
-      return;
-    }
-    const chain = activeProviderChainRef.current;
-    if (chain.length <= 1) return;
-
-    const timer = window.setTimeout(() => {
-      if (!iframeLoadedRef.current || iframeErroredRef.current) {
-        advanceToNextProvider();
-      }
-    }, 12000);
-    return () => window.clearTimeout(timer);
-  }, [hasStartedPlayback, isInlineRevealed, providerIndex, allProvidersFailed, advanceToNextProvider]);
+  // Removed legacy unconditional 12s index-based timeout; per-provider watchdog runs strictly inside activateAttempt & clearPlaybackTimers
 
   const stopInlinePlaybackToBanner = useCallback(() => {
     if (fsExitConfirmTimerRef.current !== null) {
       window.clearTimeout(fsExitConfirmTimerRef.current);
       fsExitConfirmTimerRef.current = null;
     }
+    clearPlaybackTimers();
     wasInlineFullscreenRef.current = false;
     setShowInlineAd(false);
     pendingAdEpisodeRef.current = undefined;
     setHasStartedPlayback(false);
     setIsInlineRevealed(false);
     setIsInlinePlayerActive(false);
+    setIsServerMenuOpen(false);
     setInlineEmbedUrl('');
     iframeLoadedRef.current = false;
     iframeErroredRef.current = false;
+    playbackConfirmedRef.current = false;
+    bingepostMessageActiveRef.current = false;
     if (inlineIframeRef.current) {
       try {
         inlineIframeRef.current.src = 'about:blank';
       } catch {}
     }
     void exitLandscapeFullscreen();
-  }, [setIsInlinePlayerActive]);
+  }, [setIsInlinePlayerActive, clearPlaybackTimers]);
 
   // Portrait-First -> Fullscreen Landscape -> Back/Exit stops playback back to Portrait banner
   useEffect(() => {
@@ -633,74 +1018,142 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     };
   }, [stopInlinePlaybackToBanner]);
 
-  const revealInlineEmbed = (episode?: Episode, resetIndex = false) => {
+  const revealInlineEmbed = (episode?: Episode, allowCooldownBypass = false) => {
     const targetEp = episode || defaultSeriesEpisode;
     const customUrl = getCustomStreamUrlFor(targetEp);
     const customEmbedUrl = customUrl && !isDirectMediaStreamUrl(customUrl) ? customUrl : undefined;
-    if ((!resolvedTmdbId || !/^\d+$/.test(resolvedTmdbId)) && !customEmbedUrl) {
-      console.warn(`[id-trace] guard blocked playback: non-numeric resolvedTmdbId="${resolvedTmdbId}"`);
-      return false;
-    }
-    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
+
     const saved = getProgress(currentItem.id, targetEp?.id);
     const resumeSec =
       saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
-    const chain = buildProviderChain(
-      resolvedTmdbId,
-      mediaType,
-      targetEp?.seasonNumber || 1,
-      targetEp?.episodeNumber || 1,
+    pendingResumeSeekRef.current = resumeSec;
+
+    const req = toStreamMediaRequest(
       {
-        themeHex: accentHex,
-        startAt: resumeSec,
-        customProviders,
-        customStreamUrl: customEmbedUrl,
+        contentId: currentItem.id,
+        id: currentItem.id,
+        type: currentItem.type,
+        tmdbId: currentItem.tmdbId,
+        tmdb_id: currentItem.tmdb_id,
+        imdbId: currentItem.extendedDetails?.imdbId,
+        extendedDetails: currentItem.extendedDetails,
+      },
+      {
+        season: targetEp?.seasonNumber || 1,
+        episode: targetEp?.episodeNumber || 1,
+        resumeSeconds: resumeSec,
+        themeColor: accentHex,
+        preferredSubServer: activeSubServer,
       }
     );
-    const startIdx = resetIndex ? 0 : providerIndex;
-    let chosenIdx = startIdx;
-    let chosen = chain[chosenIdx] || chain[0];
-    while (chosen) {
-      const isDirectCustom = chosen.id === 'custom-direct';
-      const urlMismatch =
-        !isDirectCustom &&
-        ((mediaType === 'movie' && chosen.url.includes('/tv/')) ||
-          (mediaType === 'tv' && chosen.url.includes('/movie/')));
-      if (!urlMismatch && chosen.url) break;
-      console.warn(`[id-trace] guard skipping mismatched provider ${chosen.provider}: ${chosen.url}`);
-      chosenIdx += 1;
-      chosen = chain[chosenIdx];
-    }
-    if (!chosen) return false;
 
-    setHasStartedPlayback(true);
-    playStartPerfRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
-    ttffRecordedRef.current = false;
-    setAllProvidersFailed(false);
-    if (resetIndex || chosenIdx !== providerIndex) setProviderIndex(chosenIdx);
+    if (customEmbedUrl) {
+      const customBuilt: BuiltEmbedSource = {
+        providerId: 'bingeapi',
+        providerName: 'Direct Embed',
+        url: customEmbedUrl,
+        allowedHosts: allowedEmbedHosts,
+        supportsPostMessage: false,
+        timeoutMs: 12000,
+      };
+      setInlineEpisode(targetEp);
+      setHasStartedPlayback(true);
+      setIsInlineRevealed(true);
+      activateAttempt(customBuilt, 1, {
+        mediaType: req.mediaType,
+        season: req.season,
+        episode: req.episode,
+      });
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
+    }
+
+    const firstAttempt = allowCooldownBypass
+      ? resolverRef.current.resetForManualRetry(req)
+      : resolverRef.current.startSession(req);
+
+    if (!firstAttempt) {
+      emitPlayerAnalyticsEvent({
+        event: 'provider_failed',
+        contentId: currentItem.id,
+        tmdbId: canonicalIds.tmdbId,
+        imdbId: canonicalIds.imdbId,
+        providerId: remoteStreamConfig.featureFlags.forceLegacyVidPrime ? 'vidprime' : 'bingeapi',
+        attemptNumber: 1,
+        reason: 'missing_id',
+        durationMs: 0,
+      });
+      setInlineEpisode(targetEp);
+      setHasStartedPlayback(true);
+      setIsInlineRevealed(true);
+      setAllProvidersFailed(true);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
+    }
+
     setInlineEpisode(targetEp);
-    setInlineEmbedUrl(chosen.url);
+    setHasStartedPlayback(true);
     setIsInlineRevealed(true);
-
-    const el = inlineIframeRef.current;
-    if (el) {
-      const currentAttrSrc = el.getAttribute('src') || '';
-      if (!currentAttrSrc || iframeErroredRef.current || currentAttrSrc !== chosen.url) {
-        iframeLoadedRef.current = false;
-        iframeErroredRef.current = false;
-        el.src = chosen.url;
-      } else if (iframeLoadedRef.current) {
-        emitInlineTtff(`${chosen.provider}-loaded`);
-        if (chosen.provider === 'vidnest') {
-          sendVidnestCommand(el, 'play');
-        }
-      }
-    }
+    activateAttempt(firstAttempt.source, firstAttempt.attemptNumber, {
+      mediaType: req.mediaType,
+      season: req.season,
+      episode: req.episode,
+    });
 
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
     return true;
+  };
+
+  const handleManualSwitchProvider = (providerId: ProviderId, subServer?: EmbedWaveSubServer) => {
+    if (subServer) {
+      setActiveSubServer(subServer);
+    }
+    const switched = resolverRef.current.switchToProvider(providerId, subServer);
+    if (!switched) {
+      showToast('This server does not support the current title ID.', 'error');
+      return;
+    }
+    setIsServerMenuOpen(false);
+    setAllProvidersFailed(false);
+    activateAttempt(switched.source, switched.attemptNumber, {
+      mediaType: currentMediaRequest.mediaType,
+      season: currentMediaRequest.season,
+      episode: currentMediaRequest.episode,
+    });
+    showToast(
+      `Switched to ${switched.source.providerName}${subServer ? ` (${subServer})` : ''}`,
+      'info'
+    );
+  };
+
+  const handleManualRetry = () => {
+    revealInlineEmbed(inlineEpisode, true);
+  };
+
+  const handleSubmitBrokenReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (reportSubmitting) return;
+    try {
+      setReportSubmitting(true);
+      await api.sources.reportBroken({
+        contentId: currentItem.id,
+        tmdbId: canonicalIds.tmdbId,
+        imdbId: canonicalIds.imdbId,
+        mediaType: currentItem.type === 'series' ? 'tv' : 'movie',
+        season: inlineEpisode?.seasonNumber || defaultSeriesEpisode?.seasonNumber || undefined,
+        episode: inlineEpisode?.episodeNumber || defaultSeriesEpisode?.episodeNumber || undefined,
+        providerId: reportProviderId,
+        errorReason: reportReason,
+      });
+      setReportSubmitted(true);
+      showToast('Broken stream report submitted. Thank you!', 'success');
+    } catch {
+      showToast('Unable to submit report right now. Please try again.', 'error');
+    } finally {
+      setReportSubmitting(false);
+    }
   };
 
   const handlePrimaryAction = async () => {
@@ -866,15 +1319,25 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             onLoad={() => {
               iframeLoadedRef.current = true;
               iframeErroredRef.current = false;
-              const pName = activeProvider?.provider || 'vidprime';
-              emitInlineTtff(pName);
-              if (pName === 'vidnest') {
-                sendVidnestCommand(inlineIframeRef.current, 'play');
+              const activeId = activeBuiltSource?.providerId || activeProviderId;
+              // Non-postMessage providers (EmbedWave, VidPrime) confirm playback cleanly via settled iframe onLoad
+              if (!activeBuiltSource?.supportsPostMessage) {
+                if (embedSettleTimerRef.current !== null) {
+                  window.clearTimeout(embedSettleTimerRef.current);
+                }
+                embedSettleTimerRef.current = window.setTimeout(() => {
+                  embedSettleTimerRef.current = null;
+                  if (!iframeErroredRef.current && inlineIframeRef.current) {
+                    playbackConfirmedRef.current = true;
+                    clearPlaybackTimers();
+                    emitInlineTtff(`${activeId}-loaded`);
+                  }
+                }, 750);
               }
             }}
             onError={() => {
               iframeErroredRef.current = true;
-              advanceToNextProvider();
+              triggerProviderFailureRef.current('load_error');
             }}
             style={{
               position: 'absolute',
@@ -905,47 +1368,161 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           />
         )}
 
-        {/* Retry panel with clean 1-line network notice (technical details written only to backend error_log) */}
+        {/* All-Providers-Failed Dark Overlay: Retry + Forced-Source Report Issue */}
         {hasStartedPlayback && isInlineRevealed && allProvidersFailed && (
           <div
             data-testid="retry-panel"
             style={{
               position: 'absolute',
               inset: 0,
-              zIndex: 6,
-              backgroundColor: 'rgba(10, 10, 16, 0.94)',
+              zIndex: 25,
+              backgroundColor: 'rgba(10, 10, 16, 0.95)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '14px',
+              gap: '12px',
               padding: '20px',
               textAlign: 'center',
+              overflowY: 'auto',
             }}
           >
             <AlertCircle size={32} color="#EF4444" />
-            <div style={{ fontSize: '14.5px', fontWeight: 600, color: '#E5E7EB' }}>
-              Network connection unstable. Please check your internet and tap Retry.
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF' }}>
+              Stream Temporarily Unavailable
             </div>
-            <button
-              type="button"
-              onClick={() => revealInlineEmbed(inlineEpisode, true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '10px 20px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--brand-gold, #F5A623)',
-                color: '#07070A',
-                fontWeight: 700,
-                fontSize: '13px',
-                cursor: 'pointer',
-              }}
-            >
-              <RotateCcw size={14} />
-              <span>Retry</span>
-            </button>
+            <div style={{ fontSize: '12.5px', color: '#9CA3AF', maxWidth: '380px', lineHeight: 1.45 }}>
+              The active playback sources did not respond in time for this title. Tap Retry or report the broken source below.
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                onClick={handleManualRetry}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 18px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--brand-gold, #F5A623)',
+                  color: '#07070A',
+                  fontWeight: 800,
+                  fontSize: '13px',
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <RotateCcw size={14} />
+                <span>Retry</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowReportForm(prev => !prev)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 16px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(255, 255, 255, 0.16)',
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                <Flag size={14} />
+                <span>Report Issue</span>
+              </button>
+            </div>
+
+            {showReportForm && (
+              <form
+                onSubmit={handleSubmitBrokenReport}
+                style={{
+                  marginTop: '6px',
+                  width: '100%',
+                  maxWidth: '380px',
+                  padding: '12px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  textAlign: 'left',
+                }}
+              >
+                {reportSubmitted ? (
+                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#34D399', textAlign: 'center' }}>
+                    Broken stream report received. Thank you!
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <select
+                        value={reportProviderId}
+                        onChange={(e) => setReportProviderId(e.target.value as ProviderId)}
+                        aria-label="Select source to report"
+                        style={{
+                          flex: '1 1 130px',
+                          padding: '7px 10px',
+                          borderRadius: '6px',
+                          backgroundColor: '#12121A',
+                          border: '1px solid rgba(255, 255, 255, 0.16)',
+                          color: '#FFFFFF',
+                          fontSize: '12px',
+                        }}
+                      >
+                        <option value="bingeapi">BingeAPI</option>
+                        <option value="embedwave">EmbedWave</option>
+                        <option value="vidprime">VidPrime (Legacy)</option>
+                      </select>
+
+                      <select
+                        value={reportReason}
+                        onChange={(e) => setReportReason(e.target.value)}
+                        aria-label="Issue reason"
+                        style={{
+                          flex: '1 1 180px',
+                          padding: '7px 10px',
+                          borderRadius: '6px',
+                          backgroundColor: '#12121A',
+                          border: '1px solid rgba(255, 255, 255, 0.16)',
+                          color: '#FFFFFF',
+                          fontSize: '12px',
+                        }}
+                      >
+                        <option value="Stream timed out or failed to load">Stream timed out / won't play</option>
+                        <option value="Wrong movie or episode">Wrong movie / episode</option>
+                        <option value="Audio or subtitle issue">Audio / subtitle sync issue</option>
+                        <option value="Blocked or network error">Blocked / network error</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={reportSubmitting}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '7px',
+                        backgroundColor: 'rgba(239, 68, 68, 0.85)',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {reportSubmitting ? 'Submitting...' : 'Submit Report'}
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
           </div>
         )}
 
@@ -1052,8 +1629,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Revealed player top-right fullscreen control (zero server switcher UI) */}
-        {hasStartedPlayback && isInlineRevealed && (
+        {/* Revealed player subtle top-right controls: Manual Switch Server + Fullscreen */}
+        {hasStartedPlayback && isInlineRevealed && !showInlineAd && !allProvidersFailed && (
           <div
             style={{
               position: 'absolute',
@@ -1063,9 +1640,120 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'flex-end',
+              gap: '8px',
               pointerEvents: 'none',
             }}
           >
+            {remoteStreamConfig.featureFlags.allowManualServerSwitch && manualSwitchOptions.length > 0 && (
+              <div style={{ position: 'relative', pointerEvents: 'auto' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsServerMenuOpen((prev) => !prev)}
+                  aria-label="Switch Server"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 11px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(12, 12, 18, 0.78)',
+                    backdropFilter: 'blur(10px)',
+                    WebkitBackdropFilter: 'blur(10px)',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Server size={13} color="#F5C518" />
+                  <span>Switch Server</span>
+                  <ChevronDown size={13} />
+                </button>
+
+                {isServerMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      minWidth: '195px',
+                      padding: '8px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(14, 14, 22, 0.96)',
+                      border: '1px solid rgba(255, 255, 255, 0.15)',
+                      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.7)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      zIndex: 60,
+                    }}
+                  >
+                    {manualSwitchOptions.map((opt) => {
+                      const isCurrent = opt.id === activeProviderId;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleManualSwitchProvider(opt.id)}
+                          style={{
+                            width: '100%',
+                            padding: '7px 10px',
+                            borderRadius: '7px',
+                            backgroundColor: isCurrent ? 'rgba(245, 197, 24, 0.18)' : 'rgba(255, 255, 255, 0.04)',
+                            border: isCurrent ? '1px solid rgba(245, 197, 24, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
+                            color: isCurrent ? '#F5C518' : '#E5E7EB',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            textAlign: 'left',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <span>{opt.name}</span>
+                          {isCurrent && <Check size={13} />}
+                        </button>
+                      );
+                    })}
+
+                    {manualSwitchOptions.some((o) => o.id === 'embedwave') && (
+                      <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '6px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#9CA3AF', marginBottom: '4px', textTransform: 'uppercase' }}>
+                          EmbedWave Mirror
+                        </div>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {EMBEDWAVE_SUB_SERVERS.map((srv) => {
+                            const selected = activeProviderId === 'embedwave' && activeSubServer === srv;
+                            return (
+                              <button
+                                key={srv}
+                                type="button"
+                                onClick={() => handleManualSwitchProvider('embedwave', srv)}
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: '5px',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  backgroundColor: selected ? 'rgba(96, 165, 250, 0.25)' : 'rgba(255, 255, 255, 0.06)',
+                                  border: selected ? '1px solid rgba(96, 165, 250, 0.6)' : '1px solid rgba(255, 255, 255, 0.1)',
+                                  color: selected ? '#93C5FD' : '#D1D5DB',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {srv}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => {

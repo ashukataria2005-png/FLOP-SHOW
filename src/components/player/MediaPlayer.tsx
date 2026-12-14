@@ -1207,7 +1207,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
         >
           <iframe
-            key="vidprime-embed-frame"
+            key={`${activeServer?.provider || 'embed'}-fallback-frame`}
             src={embedInfo.embedUrl}
             title={source.title}
             className="w-full h-full border-0"

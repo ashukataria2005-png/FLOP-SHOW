@@ -20,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -119,6 +120,7 @@ class MainActivity : Activity() {
 
         webView = WebView(this)
         webView.setBackgroundColor(Color.parseColor("#0A0A0C"))
+        webView.addJavascriptInterface(AndroidAppBridge(), "AndroidBridge")
 
         swipeRefreshLayout.addView(
             webView,
@@ -213,7 +215,11 @@ class MainActivity : Activity() {
                 super.onPageFinished(view, url)
                 stopRefreshingSpinner()
                 try {
-                    view?.evaluateJavascript("window.__FLOPSHOW_ANDROID_APK__ = true;", null)
+                    val vNameSafe = BuildConfig.VERSION_NAME.replace("\"", "")
+                    view?.evaluateJavascript(
+                        "window.__FLOPSHOW_ANDROID_APK__ = true; window.__FLOPSHOW_APK_VERSION_CODE__ = ${BuildConfig.VERSION_CODE}; window.__FLOPSHOW_APK_VERSION_NAME__ = \"$vNameSafe\";",
+                        null
+                    )
                 } catch (_: Exception) {}
             }
 
@@ -477,6 +483,37 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    inner class AndroidAppBridge {
+        @JavascriptInterface
+        fun syncLatestApp() {
+            reloadFresh()
+        }
+
+        @JavascriptInterface
+        fun reloadFresh() {
+            mainHandler.post {
+                if (customView != null) return@post
+                stopRefreshingSpinner()
+                webView.clearCache(true)
+                val currentUrl = webView.url
+                val targetUrl = if (!currentUrl.isNullOrBlank() && isTopLevelHostAllowed(Uri.parse(currentUrl).host)) {
+                    withFreshCacheBuster(currentUrl)
+                } else {
+                    withFreshCacheBuster(LIVE_APP_URL)
+                }
+                webView.loadUrl(targetUrl)
+            }
+        }
+
+        @JavascriptInterface
+        fun installApkUpdate(downloadUrl: String) {
+            mainHandler.post {
+                val url = downloadUrl.takeIf { it.startsWith("http") } ?: FALLBACK_APK_URL
+                startOtaUpdateFlow(url)
+            }
+        }
     }
 
     override fun onPause() {

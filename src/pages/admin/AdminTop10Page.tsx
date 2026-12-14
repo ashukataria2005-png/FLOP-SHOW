@@ -13,13 +13,14 @@ import {
   Sliders,
   Sparkles,
   CheckCircle2,
-  Clock
+  Clock,
+  RefreshCw,
+  Loader2,
 } from 'lucide-react';
+import { api } from '../../services/api';
 import {
-  isAutoRotationEnabled,
   setTop10Mode,
-  getDailyTop10,
-  getDaySeed
+  getDaySeed,
 } from '../../utils/top10Rotation';
 
 interface AdminTop10PageProps {
@@ -29,28 +30,13 @@ interface AdminTop10PageProps {
 export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
   const { showToast, catalog, refreshCatalog } = useApp();
   const [selectedItems, setSelectedItems] = useState<ContentItem[]>([]);
-  const [rotationMode, setRotationMode] = useState<'auto' | 'manual'>(() =>
-    isAutoRotationEnabled() ? 'auto' : 'manual'
-  );
+  const [autoRotate24h, setAutoRotate24h] = useState<boolean>(false);
+  const [lastRotatedAt, setLastRotatedAt] = useState<string | null>(null);
+  const [savingConfig, setSavingConfig] = useState<boolean>(false);
+  const [reshuffling, setReshuffling] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalSearch, setModalSearch] = useState('');
   const [modalTypeFilter, setModalTypeFilter] = useState<'ALL' | 'MOVIE' | 'SERIES'>('ALL');
-
-  const dailyAutoList = useMemo(() => {
-    return getDailyTop10(catalog);
-  }, [catalog]);
-
-  const handleToggleMode = (newMode: 'auto' | 'manual') => {
-    setRotationMode(newMode);
-    setTop10Mode(newMode);
-    if (newMode === 'auto') {
-      showToast('Auto-Rotate Daily (24 Hours) enabled: Top 10 rotates every midnight based on seeded PRNG.', 'success');
-    } else {
-      showToast('Manual Curation enabled: Top 10 will follow your custom list order.', 'info');
-    }
-  };
-
-  // Top 10 homepage vertical position index (0 = very top below Hero, 1 = after 1st row, 2 = after 2nd row, etc.)
   const [positionIndex, setPositionIndex] = useState<number>(() => {
     try {
       const val = localStorage.getItem('flopshow_top10_position_index');
@@ -60,59 +46,137 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
     }
   });
 
-  const handleUpdatePosition = (newIdx: number) => {
-    setPositionIndex(newIdx);
-    try {
-      localStorage.setItem('flopshow_top10_position_index', String(newIdx));
-      window.dispatchEvent(new CustomEvent('flopshow_top10_position_updated', { detail: newIdx }));
-      window.dispatchEvent(new Event('storage'));
-      showToast(`Top 10 row position updated to Slot #${newIdx + 1} on Homepage`, 'success');
-    } catch (_) {}
-  };
-
-  // Load initial Top 10 from localStorage or populate from highest rated
-  useEffect(() => {
-    let savedIds: string[] = [];
-    try {
-      const raw = localStorage.getItem('flopshow_top10_ids');
-      if (raw) savedIds = JSON.parse(raw);
-    } catch (_) {}
-
+  const hydrateItemsFromIds = (ids: string[]): ContentItem[] => {
     const list: ContentItem[] = [];
     const seen = new Set<string>();
-
-    if (Array.isArray(savedIds) && savedIds.length > 0) {
-      for (const id of savedIds) {
-        const found = catalog.find(c => c.id === id);
-        if (found && !seen.has(found.id)) {
-          seen.add(found.id);
-          list.push(found);
-        }
+    for (const id of ids) {
+      const found = catalog.find(c => c.id === id);
+      if (found && !seen.has(found.id)) {
+        seen.add(found.id);
+        list.push(found);
       }
     }
-
     if (list.length < 10) {
       const candidates = [...catalog]
-        .filter(c => !seen.has(c.id))
+        .filter(c => !seen.has(c.id) && (c.releaseYear || 0) >= 2016)
         .sort((a, b) => (b.rating || 0) - (a.rating || 0));
-
       for (const cand of candidates) {
         if (list.length >= 10) break;
         seen.add(cand.id);
         list.push(cand);
       }
     }
+    return list.slice(0, 10);
+  };
 
-    setSelectedItems(list.slice(0, 10));
-  }, [catalog]);
+  useEffect(() => {
+    let active = true;
+    api.admin
+      .getTop10Config()
+      .then((cfg) => {
+        if (!active || !cfg) return;
+        const isAuto = Boolean(cfg.top10AutoRotate24h);
+        setAutoRotate24h(isAuto);
+        setTop10Mode(isAuto ? 'auto' : 'manual');
+        if (cfg.top10LastRotatedAt) setLastRotatedAt(cfg.top10LastRotatedAt);
+        if (typeof cfg.top10PositionIndex === 'number' && cfg.top10PositionIndex >= 0) {
+          setPositionIndex(cfg.top10PositionIndex);
+          try {
+            localStorage.setItem('flopshow_top10_position_index', String(cfg.top10PositionIndex));
+          } catch (_) {}
+        }
+        const ids = Array.isArray(cfg.top10Ids) ? cfg.top10Ids : [];
+        if (ids.length > 0) {
+          try {
+            localStorage.setItem('flopshow_top10_ids', JSON.stringify(ids));
+          } catch (_) {}
+          setSelectedItems(hydrateItemsFromIds(ids));
+        } else if (catalog.length > 0) {
+          setSelectedItems(hydrateItemsFromIds([]));
+        }
+      })
+      .catch(() => {
+        if (catalog.length > 0) {
+          setSelectedItems(hydrateItemsFromIds([]));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalog.length]);
 
-  // Save current order
-  const handleSaveOrder = (newList?: ContentItem[]) => {
+  const handleToggleAutoRotate = async (nextAuto: boolean) => {
+    const prevAuto = autoRotate24h;
+    setAutoRotate24h(nextAuto);
+    setTop10Mode(nextAuto ? 'auto' : 'manual');
+    setSavingConfig(true);
+    try {
+      const res = await api.admin.saveTop10Config({ top10AutoRotate24h: nextAuto });
+      const persisted = Boolean(res?.top10AutoRotate24h ?? nextAuto);
+      setAutoRotate24h(persisted);
+      setTop10Mode(persisted ? 'auto' : 'manual');
+      window.dispatchEvent(new Event('flopshow_top10_updated'));
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        persisted
+          ? '24-Hour Auto-Rotation enabled! Top 10 refreshes automatically every 24h.'
+          : '24-Hour Auto-Rotation turned OFF! Manual Top 10 ranking is now locked.',
+        persisted ? 'success' : 'info'
+      );
+    } catch (err: any) {
+      setAutoRotate24h(prevAuto);
+      setTop10Mode(prevAuto ? 'auto' : 'manual');
+      showToast(err?.message || 'Failed to update 24-hour rotation toggle', 'error');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleReshuffleNow = async () => {
+    setReshuffling(true);
+    try {
+      const res = await api.admin.reshuffleTop10(autoRotate24h);
+      const nextIds = Array.isArray(res?.top10Ids) ? res.top10Ids : [];
+      if (res?.top10LastRotatedAt) setLastRotatedAt(res.top10LastRotatedAt);
+      if (nextIds.length > 0) {
+        try {
+          localStorage.setItem('flopshow_top10_ids', JSON.stringify(nextIds));
+        } catch (_) {}
+        setSelectedItems(hydrateItemsFromIds(nextIds));
+      }
+      window.dispatchEvent(new Event('flopshow_top10_updated'));
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast('Top 10 reshuffled cleanly across modern titles and pushed live!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to reshuffle Top 10', 'error');
+    } finally {
+      setReshuffling(false);
+    }
+  };
+
+  const handleUpdatePosition = async (newIdx: number) => {
+    setPositionIndex(newIdx);
+    try {
+      localStorage.setItem('flopshow_top10_position_index', String(newIdx));
+      await api.admin.saveTop10Config({ top10PositionIndex: newIdx });
+      window.dispatchEvent(new CustomEvent('flopshow_top10_position_updated', { detail: newIdx }));
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(`Top 10 row position saved to Slot #${newIdx + 1} on Homepage`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update Top 10 placement', 'error');
+    }
+  };
+
+  // Save current order to PostgreSQL + localStorage
+  const handleSaveOrder = async (newList?: ContentItem[]) => {
     const toSave = newList || selectedItems;
     try {
-      const ids = toSave.map(item => item.id);
+      const ids = toSave.map(item => item.id).slice(0, 10);
       localStorage.setItem('flopshow_top10_ids', JSON.stringify(ids));
-      showToast('Top 10 daily ranking configuration saved successfully!', 'success');
+      await api.admin.saveTop10Config({ top10Ids: ids, top10AutoRotate24h: autoRotate24h });
+      window.dispatchEvent(new Event('flopshow_top10_updated'));
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast('Top 10 ranking configuration saved to server!', 'success');
       refreshCatalog();
     } catch (err: any) {
       showToast(err.message || 'Failed to save Top 10 configuration', 'error');
@@ -235,8 +299,30 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {rotationMode === 'manual' ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleReshuffleNow}
+            disabled={reshuffling}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '9px 16px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(16, 185, 129, 0.18)',
+              border: '1px solid rgba(16, 185, 129, 0.5)',
+              color: '#34D399',
+              fontSize: '13px',
+              fontWeight: 800,
+              cursor: 'pointer',
+            }}
+          >
+            {reshuffling ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+            <span>{reshuffling ? 'Reshuffling...' : 'Reshuffle Now'}</span>
+          </button>
+
+          {!autoRotate24h ? (
             <>
               <button
                 onClick={handleReset}
@@ -308,7 +394,7 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
         style={{
           backgroundColor: 'var(--bg-surface, #12121A)',
           borderRadius: '16px',
-          border: rotationMode === 'auto' ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(245, 197, 24, 0.35)',
+          border: autoRotate24h ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(245, 197, 24, 0.35)',
           padding: '20px 24px',
           marginBottom: '20px',
           display: 'flex',
@@ -319,15 +405,16 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <Sparkles size={18} color={rotationMode === 'auto' ? '#10B981' : 'var(--brand-gold, #F5C518)'} />
+              <Sparkles size={18} color={autoRotate24h ? '#10B981' : 'var(--brand-gold, #F5C518)'} />
               <h2 style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', margin: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Top 10 Line-Up System Mode
+                Top 10 24-Hour Rotation Control
               </h2>
             </div>
             <p style={{ fontSize: '13px', color: '#9CA3AF', margin: 0 }}>
-              {rotationMode === 'auto'
-                ? 'Automated 24-hour cycle: Catalog rotates deterministically every midnight (00:00) using seeded PRNG across popular titles.'
-                : 'Manual Mode: You have full control to add, order, or remove exact titles for positions 1 to 10.'}
+              {autoRotate24h
+                ? 'ON: Top 10 automatically reshuffles modern (2016+) top titles every 24 hours. Click OFF anytime to manually edit & lock ranks.'
+                : 'OFF (Manual Locked): Your exact 1–10 order stays pinned until you edit it or click Reshuffle Now.'}
+              {lastRotatedAt ? ` • Last rotated: ${new Date(lastRotatedAt).toLocaleString()}` : ''}
             </p>
           </div>
 
@@ -342,7 +429,9 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
             }}
           >
             <button
-              onClick={() => handleToggleMode('auto')}
+              type="button"
+              disabled={savingConfig}
+              onClick={() => handleToggleAutoRotate(true)}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -350,8 +439,8 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
                 padding: '8px 16px',
                 borderRadius: '8px',
                 border: 'none',
-                backgroundColor: rotationMode === 'auto' ? '#10B981' : 'transparent',
-                color: rotationMode === 'auto' ? '#042F2E' : '#9CA3AF',
+                backgroundColor: autoRotate24h ? '#10B981' : 'transparent',
+                color: autoRotate24h ? '#042F2E' : '#9CA3AF',
                 fontWeight: 800,
                 fontSize: '13px',
                 cursor: 'pointer',
@@ -359,11 +448,13 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
               }}
             >
               <Clock size={15} />
-              <span>Auto-Rotate Daily (24 Hours)</span>
+              <span>24H Auto-Rotate: ON</span>
             </button>
 
             <button
-              onClick={() => handleToggleMode('manual')}
+              type="button"
+              disabled={savingConfig}
+              onClick={() => handleToggleAutoRotate(false)}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -371,8 +462,8 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
                 padding: '8px 16px',
                 borderRadius: '8px',
                 border: 'none',
-                backgroundColor: rotationMode === 'manual' ? 'var(--brand-gold, #F5C518)' : 'transparent',
-                color: rotationMode === 'manual' ? '#0E0E12' : '#9CA3AF',
+                backgroundColor: !autoRotate24h ? 'var(--brand-gold, #F5C518)' : 'transparent',
+                color: !autoRotate24h ? '#0E0E12' : '#9CA3AF',
                 fontWeight: 800,
                 fontSize: '13px',
                 cursor: 'pointer',
@@ -380,12 +471,12 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
               }}
             >
               <Sliders size={15} />
-              <span>Manual Curation</span>
+              <span>Manual (OFF)</span>
             </button>
           </div>
         </div>
 
-        {rotationMode === 'auto' && (
+        {autoRotate24h && (
           <div
             style={{
               display: 'flex',
@@ -402,10 +493,10 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
             }}
           >
             <span>
-              📅 <strong>Current Calendar Seed:</strong> {getDaySeed()} (Rotates at 00:00 midnight)
+              📅 <strong>Active 24H Window:</strong> {lastRotatedAt ? new Date(lastRotatedAt).toLocaleString() : getDaySeed()}
             </span>
             <span style={{ color: '#A7F3D0' }}>
-              ✓ All users worldwide receive this synchronized 10-title lineup for 24 hours.
+              ✓ Synchronized across Website &amp; Android APK
             </span>
           </div>
         )}
@@ -468,7 +559,7 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
 
       {/* Ordered List of Current Top 10 */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '28px' }}>
-        {(rotationMode === 'auto' ? dailyAutoList : selectedItems).map((item, idx) => {
+        {selectedItems.map((item, idx) => {
           const rank = idx + 1;
           return (
             <div
@@ -532,10 +623,10 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
                     <span>{item.releaseYear}</span>
                     <span>•</span>
                     <span style={{ color: 'var(--brand-gold, #F5C518)', fontWeight: 700 }}>★ {item.rating.toFixed(1)}</span>
-                    {rotationMode === 'auto' && (
+                    {autoRotate24h && (
                       <>
                         <span>•</span>
-                        <span style={{ color: '#10B981', fontWeight: 600, fontSize: '11px' }}>24h PRNG Rotated</span>
+                        <span style={{ color: '#10B981', fontWeight: 600, fontSize: '11px' }}>24h Auto-Rotated</span>
                       </>
                     )}
                   </div>
@@ -543,7 +634,7 @@ export const AdminTop10Page: React.FC<AdminTop10PageProps> = () => {
               </div>
 
               {/* Right: Actions */}
-              {rotationMode === 'manual' ? (
+              {!autoRotate24h ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button
                     onClick={() => handleMoveUp(idx)}

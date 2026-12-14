@@ -47,7 +47,7 @@ import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
 import { MediaPlayer } from './components/player/MediaPlayer';
 import { PlayerShowcase } from './components/player/PlayerShowcase';
 import { ContentItem } from './types/content';
-import { CheckCircle2, AlertCircle, Info, Crown } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info, Crown, RefreshCw, X } from 'lucide-react';
 
 /**
  * Map browser pathname to app tab state
@@ -322,7 +322,10 @@ const AppContent: React.FC = () => {
     hasPrevEpisode,
     playNextEpisode,
     playPrevEpisode,
-    closeAllOverlays
+    closeAllOverlays,
+    updateAvailable,
+    applyAppUpdate,
+    dismissUpdatePrompt
   } = useApp();
 
   const initialParsed = pathToTab(window.location.pathname);
@@ -791,6 +794,78 @@ const AppContent: React.FC = () => {
             hasPrevEpisode={hasPrevEpisode}
           />
         </PlayerErrorBoundary>
+      )}
+
+      {/* Live Update Prompt Banner (Web Bundle Deploy or New APK Release) */}
+      {updateAvailable && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '74px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 3500,
+            width: 'min(92vw, 440px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            padding: '10px 14px',
+            borderRadius: '12px',
+            backgroundColor: '#161624',
+            border: '1px solid rgba(245, 197, 24, 0.55)',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.75)',
+            color: '#FFFFFF',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+            <RefreshCw size={16} color="#F5C518" style={{ flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                New Update Available ({updateAvailable.versionName})
+              </div>
+              <div style={{ fontSize: '11px', color: '#9CA3AF' }}>
+                {updateAvailable.kind === 'apk'
+                  ? 'Tap Update Now to install the latest app.'
+                  : 'Tap Update Now to load the latest changes.'}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={applyAppUpdate}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: '#F5C518',
+                color: '#0E0E12',
+                fontSize: '12px',
+                fontWeight: 900,
+                cursor: 'pointer',
+              }}
+            >
+              Update Now
+            </button>
+            <button
+              type="button"
+              onClick={dismissUpdatePrompt}
+              aria-label="Dismiss update notification"
+              style={{
+                padding: '5px',
+                borderRadius: '6px',
+                border: 'none',
+                backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                color: '#9CA3AF',
+                cursor: 'pointer',
+                display: 'inline-flex',
+              }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Toast Notifications */}

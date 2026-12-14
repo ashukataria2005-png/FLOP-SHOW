@@ -23,6 +23,7 @@ import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
 import { adminService } from './services/adminService.js';
+import { getConfigRevision } from './services/configRevisionService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -372,10 +373,11 @@ export function createServer(): Express {
               typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
                 ? parsed.updatedAt.trim()
                 : new Date().toISOString();
+            const configRevision = await getConfigRevision();
 
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
             res.setHeader('Pragma', 'no-cache');
-            res.json({ versionCode, versionName, downloadUrl, updatedAt });
+            res.json({ versionCode, versionName, downloadUrl, updatedAt, configRevision });
             return;
           } catch {
             // Try next candidate
@@ -416,6 +418,7 @@ export function createServer(): Express {
                 updatedAt?: unknown;
               };
               const versionCode = Number(meta.versionCode) || 1;
+              const configRevision = await getConfigRevision();
               res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
               res.setHeader('Pragma', 'no-cache');
               res.json({
@@ -425,6 +428,7 @@ export function createServer(): Express {
                 downloadUrl: fallbackDownloadUrl,
                 updatedAt:
                   typeof meta.updatedAt === 'string' ? meta.updatedAt : new Date().toISOString(),
+                configRevision,
               });
               return;
             }
@@ -437,6 +441,7 @@ export function createServer(): Express {
       // Safe fallback
     }
 
+    const configRevision = await getConfigRevision();
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.json({
@@ -444,6 +449,7 @@ export function createServer(): Express {
       versionName: '1.0.0',
       downloadUrl: fallbackDownloadUrl,
       updatedAt: new Date().toISOString(),
+      configRevision,
     });
   });
 

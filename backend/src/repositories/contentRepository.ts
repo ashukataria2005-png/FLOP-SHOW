@@ -1,4 +1,5 @@
 import { getAdapter } from '../db/adapter.js';
+import { bumpConfigRevision } from '../services/configRevisionService.js';
 import { CANONICAL_TMDB_MAPPINGS } from '../utils/tmdbCatalogMap.js';
 
 export interface ContentRecord {
@@ -851,6 +852,7 @@ export const contentRepository = {
         );
       }
     });
+    await bumpConfigRevision();
   },
 
   async getSpotlightSlotConfigs(): Promise<Array<{ contentId: string; autoRotate24h: boolean; lastRotatedAt: string | null }>> {

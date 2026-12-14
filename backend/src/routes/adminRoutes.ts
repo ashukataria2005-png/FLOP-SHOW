@@ -30,6 +30,7 @@ import {
   HOME_CURATION_ROW_DEFS,
   HeroShuffleMode,
 } from '../services/homeCurationService.js';
+import { bumpConfigRevision } from '../services/configRevisionService.js';
 import {
   getEnrichmentStatus,
   resetEnrichmentChecklist,
@@ -43,6 +44,18 @@ const param = (p: string | string[] | undefined): string => (Array.isArray(p) ? 
 // Protect ALL admin routes with Auth + Admin Role Check
 adminRouter.use(requireAuth);
 adminRouter.use(requireAdmin);
+
+// Bump global config_revision whenever an Admin mutation succeeds so Web & Android APK sync immediately
+adminRouter.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) && !req.path.includes('login')) {
+    res.on('finish', () => {
+      if (res.statusCode < 400) {
+        void bumpConfigRevision();
+      }
+    });
+  }
+  next();
+});
 
 // ----------------------------------------------------------------------------
 // 0. ADMIN SESSION VERIFICATION
@@ -1742,6 +1755,59 @@ adminRouter.post('/home-curation/trending-top3-rotate', requirePermission('catal
         : undefined;
     const curation = await homeCurationService.rotateTrendingTop3Now(autoRotate);
     res.json({ success: true, curation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Top 10 Rankings Configuration & 24H Auto-Rotation Endpoints
+adminRouter.get('/top10-config', requirePermission('catalog'), async (_req, res, next) => {
+  try {
+    const configData = await homeCurationService.getTop10Config();
+    res.json({ success: true, ...configData });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/top10-config', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const payload = req.body || {};
+    const top10AutoRotate24h =
+      typeof payload.top10AutoRotate24h === 'boolean' ? payload.top10AutoRotate24h : undefined;
+    const top10Ids = Array.isArray(payload.top10Ids) ? payload.top10Ids : undefined;
+    const top10PositionIndex =
+      typeof payload.top10PositionIndex === 'number' && Number.isFinite(payload.top10PositionIndex)
+        ? payload.top10PositionIndex
+        : undefined;
+
+    const configData = await homeCurationService.saveTop10Config({
+      top10AutoRotate24h,
+      top10Ids,
+      top10PositionIndex,
+    });
+    res.json({ success: true, ...configData });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/top10/reshuffle', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const autoRotate =
+      typeof req.body?.top10AutoRotate24h === 'boolean'
+        ? req.body.top10AutoRotate24h
+        : undefined;
+    const curation = await homeCurationService.reshuffleTop10Now(autoRotate);
+    res.json({
+      success: true,
+      top10AutoRotate24h: curation.top10AutoRotate24h,
+      top10LastRotatedAt: curation.top10LastRotatedAt,
+      top10Ids: curation.top10Ids,
+      top10PositionIndex: curation.top10PositionIndex,
+      configRevision: curation.configRevision,
+      curation,
+    });
   } catch (err) {
     next(err);
   }

@@ -54,32 +54,33 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
           setHeroAutoRotate24h(Boolean(res.curation.heroAutoRotate24h));
           setHeroShuffleMode(res.curation.heroShuffleMode === 'random' ? 'random' : 'imdb_top_100');
           setHeroLastRotatedAt(res.curation.heroLastRotatedAt || null);
-          const dbPins = (res.curation.rows?.hero?.pinnedIds || []).slice(0, 6);
-          if (dbPins.length > 0) {
-            setCarouselIds(dbPins);
-            try {
-              localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(dbPins));
-            } catch (_) { }
-          }
+          const dbPins = (res.curation.heroCarouselIds ?? res.curation.rows?.hero?.pinnedIds ?? []).slice(0, 6);
+          setCarouselIds(dbPins);
+          try {
+            localStorage.setItem('flopshow_hero_carousel_ids', JSON.stringify(dbPins));
+          } catch (_) { }
         }
       })
       .catch(() => { });
   }, []);
 
   const persistHeroPinsToBackend = async (ids: string[]) => {
+    const cleanIds = ids.slice(0, 6);
     try {
       await api.admin.saveHomeCuration({
+        heroCarouselIds: cleanIds,
         rows: {
           hero: {
             key: 'hero',
             label: 'Hero Banner',
-            pinnedIds: ids.slice(0, 6),
+            pinnedIds: cleanIds,
             shuffleSeed: 0,
             updatedAt: new Date().toISOString(),
           },
         },
       });
       window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      window.dispatchEvent(new Event('flopshow_hero_updated'));
     } catch (_) { }
   };
 
@@ -124,7 +125,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
     setHeroShufflingMode(mode);
     try {
       const res = await api.admin.shuffleHero(mode, heroAutoRotate24h);
-      const nextIds = (res?.curation?.rows?.hero?.pinnedIds || []).slice(0, 6);
+      const nextIds = (res?.curation?.heroCarouselIds ?? res?.curation?.rows?.hero?.pinnedIds ?? []).slice(0, 6);
       setCarouselIds(nextIds);
       setHeroShuffleMode(mode);
       if (res?.curation?.heroLastRotatedAt) {

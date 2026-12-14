@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { contentRepository, ContentRecord } from '../repositories/contentRepository.js';
 import { getAdapter } from '../db/adapter.js';
+import { bumpConfigRevision } from './configRevisionService.js';
 
 export interface TodayStats {
   todayRevenueRupees: number;
@@ -858,6 +859,7 @@ export const adminService = {
         [key, String(value), now]
       );
     }
+    await bumpConfigRevision();
   },
 
   async getHero(): Promise<ContentRecord | null> {

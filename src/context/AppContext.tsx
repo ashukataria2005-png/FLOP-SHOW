@@ -144,6 +144,12 @@ interface Toast {
 
 export type AppTheme = 'flopshow-gold' | 'netflix-red';
 
+export interface AppUpdatePromptState {
+  kind: 'apk' | 'web';
+  versionName: string;
+  downloadUrl?: string;
+}
+
 interface AppContextType {
   // Theme
   theme: AppTheme;
@@ -283,6 +289,11 @@ interface AppContextType {
   // Feedback Toast
   toasts: Toast[];
   showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+
+  // Live App / APK Update Banner
+  updateAvailable: AppUpdatePromptState | null;
+  dismissUpdatePrompt: () => void;
+  applyAppUpdate: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -484,6 +495,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const lastCurationSigRef = useRef<string>('');
   const lastCatalogSigRef = useRef<string>('');
   const lastSourceConfigSigRef = useRef<string>('');
+  const lastConfigRevisionRef = useRef<string>('');
+  const initialBundleScriptRef = useRef<string | null>(null);
+  const lastBundleCheckAtRef = useRef<number>(0);
+
+  const [updateAvailable, setUpdateAvailable] = useState<AppUpdatePromptState | null>(null);
+
+  const dismissUpdatePrompt = () => setUpdateAvailable(null);
+
+  const applyAppUpdate = () => {
+    if (!updateAvailable) return;
+    const bridge = typeof window !== 'undefined' ? (window as any).AndroidBridge : undefined;
+    if (updateAvailable.kind === 'apk') {
+      const targetUrl = updateAvailable.downloadUrl || apkDownloadUrl;
+      if (bridge && typeof bridge.installApkUpdate === 'function') {
+        bridge.installApkUpdate(targetUrl);
+        return;
+      }
+      window.location.assign(targetUrl);
+      return;
+    }
+
+    // Clear stale localStorage caches before reloading into the latest bundle
+    try {
+      localStorage.removeItem('flopshow_catalog_cache_v1');
+      localStorage.removeItem('flopshow_hero_carousel_ids');
+      localStorage.removeItem('flopshow_ads_config_v1');
+      localStorage.removeItem('flopshow_top10_ids');
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (bridge && typeof bridge.syncLatestApp === 'function') {
+      bridge.syncLatestApp();
+      return;
+    }
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('_v', String(Date.now()));
+      window.location.replace(nextUrl.toString());
+    } catch {
+      window.location.reload();
+    }
+  };
 
   // Monetization Mode & Subscription states
   const [plansEnabled, setPlansEnabledState] = useState<boolean>(() => {
@@ -786,11 +840,45 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       withStartupTimeout(
         api.content.getHomeCuration().then(cur => {
           if (cur) {
+            if (cur.configRevision && !lastConfigRevisionRef.current) {
+              lastConfigRevisionRef.current = cur.configRevision;
+            }
+            if (Array.isArray(cur.heroCarouselIds ?? cur.rows?.hero?.pinnedIds)) {
+              saveToStorage('flopshow_hero_carousel_ids', (cur.heroCarouselIds ?? cur.rows?.hero?.pinnedIds ?? []).slice(0, 6));
+            }
+            if (Array.isArray(cur.top10Ids) && cur.top10Ids.length > 0) {
+              saveToStorage('flopshow_top10_ids', cur.top10Ids.slice(0, 10));
+            }
             lastCurationSigRef.current = JSON.stringify({
               updatedAt: cur.updatedAt,
+              configRevision: cur.configRevision || null,
               mainHeroId: cur.mainHeroId || null,
+              heroCarouselIds: cur.heroCarouselIds || [],
+              rowOrder: cur.rowOrder || [],
+              top10Ids: cur.top10Ids || [],
+              top10PositionIndex: cur.top10PositionIndex ?? 1,
               trendingTop3Ids: cur.trendingTop3Ids || [],
               rows: cur.rows || {},
+            });
+          }
+        }),
+        4000
+      ),
+      withStartupTimeout(
+        api.content.getAppVersion().then(ver => {
+          if (ver?.configRevision && !lastConfigRevisionRef.current) {
+            lastConfigRevisionRef.current = ver.configRevision;
+          }
+          if (
+            ver &&
+            typeof window !== 'undefined' &&
+            (window as any).__FLOPSHOW_ANDROID_APK__ &&
+            Number(ver.versionCode || 0) > Number((window as any).__FLOPSHOW_APK_VERSION_CODE__ || 0)
+          ) {
+            setUpdateAvailable({
+              kind: 'apk',
+              versionName: ver.versionName || `1.0.${ver.versionCode}`,
+              downloadUrl: ver.downloadUrl,
             });
           }
         }),
@@ -880,11 +968,83 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let cancelled = false;
     let lastRunAt = 0;
 
+    if (typeof document !== 'undefined' && !initialBundleScriptRef.current) {
+      const runningScript = document.querySelector('script[type="module"][src*="/assets/index-"]');
+      initialBundleScriptRef.current = runningScript?.getAttribute('src') || null;
+    }
+
+    const purgeStaleLocalSnapshots = () => {
+      try {
+        localStorage.removeItem('flopshow_catalog_cache_v1');
+        localStorage.removeItem('flopshow_hero_carousel_ids');
+        localStorage.removeItem('flopshow_ads_config_v1');
+        localStorage.removeItem('flopshow_top10_ids');
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    const checkWebBundleUpdate = async () => {
+      const nowMs = Date.now();
+      if (nowMs - lastBundleCheckAtRef.current < 45_000 || typeof window === 'undefined') return;
+      lastBundleCheckAtRef.current = nowMs;
+      if (!initialBundleScriptRef.current) return;
+      try {
+        const res = await fetch(`${window.location.origin}/?_v=${nowMs}`, {
+          cache: 'no-store',
+          headers: { Accept: 'text/html' },
+        });
+        if (!res.ok) return;
+        const html = await res.text();
+        const match = html.match(/src="([^"]*\/assets\/index-[^"]+\.js)"/i);
+        const liveScript = match?.[1];
+        if (liveScript && liveScript !== initialBundleScriptRef.current) {
+          setUpdateAvailable(prev =>
+            prev?.kind === 'apk'
+              ? prev
+              : { kind: 'web', versionName: 'Latest Version' }
+          );
+        }
+      } catch {
+        // Ignore network errors cleanly
+      }
+    };
+
     const runSilentSync = async (forceImmediate = false) => {
       const now = Date.now();
-      const minGap = forceImmediate ? 1_500 : 12_000;
+      const minGap = forceImmediate ? 1_200 : 12_000;
       if (now - lastRunAt < minGap || cancelled) return;
       lastRunAt = now;
+
+      // Fast revision check first so any Admin Panel update immediately purges stale local snapshots
+      let revisionChanged = false;
+      try {
+        const ver = await withStartupTimeout(api.content.getAppVersion(), 4000);
+        if (ver) {
+          if (
+            typeof window !== 'undefined' &&
+            (window as any).__FLOPSHOW_ANDROID_APK__ &&
+            Number(ver.versionCode || 0) > Number((window as any).__FLOPSHOW_APK_VERSION_CODE__ || 0)
+          ) {
+            setUpdateAvailable({
+              kind: 'apk',
+              versionName: ver.versionName || `1.0.${ver.versionCode}`,
+              downloadUrl: ver.downloadUrl,
+            });
+          }
+          if (ver.configRevision) {
+            if (lastConfigRevisionRef.current && ver.configRevision !== lastConfigRevisionRef.current) {
+              revisionChanged = true;
+              purgeStaleLocalSnapshots();
+            }
+            lastConfigRevisionRef.current = ver.configRevision;
+          }
+        }
+      } catch {
+        // Continue with parallel sync even if /app/version is momentarily unavailable
+      }
+
+      if (cancelled) return;
 
       const [pubRes, adsRes, curRes, catRes, srcRes] = await Promise.allSettled([
         withStartupTimeout(api.content.getPublicSettings(), 5000),
@@ -894,12 +1054,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         withStartupTimeout(api.sources.getPublicConfig(), 5000),
       ]);
       void refreshMonetizationConfig().catch(() => {});
+      void checkWebBundleUpdate();
 
       if (cancelled) return;
 
       if (srcRes.status === 'fulfilled' && srcRes.value?.config?.providers?.length) {
         const sig = JSON.stringify(srcRes.value.config.providers);
-        if (sig !== lastSourceConfigSigRef.current) {
+        if (revisionChanged || sig !== lastSourceConfigSigRef.current) {
           lastSourceConfigSigRef.current = sig;
           saveStoredPublicProviders(srcRes.value.config.providers);
           window.dispatchEvent(new Event('flopshow_source_config_updated'));
@@ -908,7 +1069,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       if (pubRes.status === 'fulfilled' && pubRes.value) {
         const sig = JSON.stringify(pubRes.value);
-        if (sig !== lastSettingsSigRef.current) {
+        if (revisionChanged || sig !== lastSettingsSigRef.current) {
           lastSettingsSigRef.current = sig;
           setPlansEnabled(pubRes.value.plansEnabled);
           if (pubRes.value.apkDownloadUrl) setApkDownloadUrl(pubRes.value.apkDownloadUrl);
@@ -920,7 +1081,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       if (adsRes.status === 'fulfilled' && adsRes.value) {
         const sig = JSON.stringify(adsRes.value);
-        if (sig !== lastAdsSigRef.current) {
+        if (revisionChanged || sig !== lastAdsSigRef.current) {
           lastAdsSigRef.current = sig;
           setAdsConfig(adsRes.value);
           saveToStorage('flopshow_ads_config_v1', adsRes.value);
@@ -928,19 +1089,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       if (curRes.status === 'fulfilled' && curRes.value) {
+        if (curRes.value.configRevision) {
+          lastConfigRevisionRef.current = curRes.value.configRevision;
+        }
         const sig = JSON.stringify({
           updatedAt: curRes.value.updatedAt,
+          configRevision: curRes.value.configRevision || null,
           mainHeroId: curRes.value.mainHeroId || null,
+          heroCarouselIds: curRes.value.heroCarouselIds || [],
+          rowOrder: curRes.value.rowOrder || [],
+          top10Ids: curRes.value.top10Ids || [],
+          top10PositionIndex: curRes.value.top10PositionIndex ?? 1,
           trendingTop3Ids: curRes.value.trendingTop3Ids || [],
           rows: curRes.value.rows || {},
         });
-        if (sig !== lastCurationSigRef.current) {
+        if (revisionChanged || sig !== lastCurationSigRef.current) {
           lastCurationSigRef.current = sig;
-          if (Array.isArray(curRes.value.rows?.hero?.pinnedIds)) {
-            saveToStorage('flopshow_hero_carousel_ids', curRes.value.rows.hero.pinnedIds.slice(0, 6));
+          saveToStorage(
+            'flopshow_hero_carousel_ids',
+            (curRes.value.heroCarouselIds ?? curRes.value.rows?.hero?.pinnedIds ?? []).slice(0, 6)
+          );
+          if (Array.isArray(curRes.value.top10Ids) && curRes.value.top10Ids.length > 0) {
+            saveToStorage('flopshow_top10_ids', curRes.value.top10Ids.slice(0, 10));
+          }
+          if (typeof curRes.value.top10PositionIndex === 'number') {
+            saveToStorage('flopshow_top10_position_index', curRes.value.top10PositionIndex);
           }
           window.dispatchEvent(new Event('flopshow_home_curation_updated'));
           window.dispatchEvent(new Event('flopshow_hero_updated'));
+          window.dispatchEvent(new Event('flopshow_top10_updated'));
         }
       }
 
@@ -951,7 +1128,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           .map(i => `${i.id}:${i.title}:${i.price}:${i.trendingPosition || ''}:${i.isHero ? 1 : 0}:${i.posterUrl || ''}:${i.backdropUrl || ''}`)
           .join('|');
         const sig = `${items.length}::${catalogSig}`;
-        if (sig !== lastCatalogSigRef.current) {
+        if (revisionChanged || sig !== lastCatalogSigRef.current) {
           lastCatalogSigRef.current = sig;
           setCatalog(items);
           writeCatalogCache(items);
@@ -961,7 +1138,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const intervalId = window.setInterval(() => {
       void runSilentSync(false);
-    }, 25_000);
+    }, 15_000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -1997,6 +2174,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         playPrevEpisode,
         toasts,
         showToast,
+        updateAvailable,
+        dismissUpdatePrompt,
+        applyAppUpdate,
         sessionLoading,
         searchHistory,
         addSearchHistory,

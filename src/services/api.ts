@@ -145,6 +145,8 @@ function isCacheBustedEndpoint(endpoint: string): boolean {
     clean.startsWith('/subscriptions') ||
     clean.startsWith('/watch-passes') ||
     clean.startsWith('/monetization') ||
+    clean.startsWith('/app/version') ||
+    clean.startsWith('/api/app/version') ||
     clean === '/hero' ||
     clean === '/spotlight' ||
     clean === '/spotlights' ||
@@ -662,18 +664,39 @@ export const api = {
         hidden?: boolean;
         updatedAt: string;
       }>;
+      rowOrder?: string[];
       heroAutoRotate24h?: boolean;
       heroShuffleMode?: 'imdb_top_100' | 'random';
       heroLastRotatedAt?: string | null;
       mainHeroId?: string | null;
+      heroCarouselIds?: string[];
       trendingTop3AutoRotate24h?: boolean;
       trendingTop3LastRotatedAt?: string | null;
       trendingTop3Ids?: string[];
+      top10AutoRotate24h?: boolean;
+      top10LastRotatedAt?: string | null;
+      top10Ids?: string[];
+      top10PositionIndex?: number;
+      configRevision?: string;
       updatedAt: string;
     } | null> {
       try {
         const data = await request<{ curation: any }>('/content/home-curation');
         return data?.curation || null;
+      } catch {
+        return null;
+      }
+    },
+
+    async getAppVersion(): Promise<{
+      versionCode: number;
+      versionName: string;
+      downloadUrl: string;
+      updatedAt: string;
+      configRevision?: string;
+    } | null> {
+      try {
+        return await request('/app/version');
       } catch {
         return null;
       }
@@ -1255,13 +1278,20 @@ export const api = {
             hidden?: boolean;
             updatedAt: string;
           }>;
+          rowOrder?: string[];
           heroAutoRotate24h?: boolean;
           heroShuffleMode?: 'imdb_top_100' | 'random';
           heroLastRotatedAt?: string | null;
           mainHeroId?: string | null;
+          heroCarouselIds?: string[];
           trendingTop3AutoRotate24h?: boolean;
           trendingTop3LastRotatedAt?: string | null;
           trendingTop3Ids?: string[];
+          top10AutoRotate24h?: boolean;
+          top10LastRotatedAt?: string | null;
+          top10Ids?: string[];
+          top10PositionIndex?: number;
+          configRevision?: string;
           updatedAt: string;
         };
       }>('/admin/home-curation');
@@ -1292,6 +1322,50 @@ export const api = {
       return request<{ success: boolean; curation: any }>('/admin/home-curation/trending-top3-rotate', {
         method: 'POST',
         body: JSON.stringify({ trendingTop3AutoRotate24h }),
+      });
+    },
+
+    async getTop10Config() {
+      return request<{
+        success: boolean;
+        top10AutoRotate24h: boolean;
+        top10LastRotatedAt: string | null;
+        top10Ids: string[];
+        top10PositionIndex: number;
+        configRevision?: string;
+      }>('/admin/top10-config');
+    },
+
+    async saveTop10Config(payload: {
+      top10AutoRotate24h?: boolean;
+      top10Ids?: string[];
+      top10PositionIndex?: number;
+    }) {
+      return request<{
+        success: boolean;
+        top10AutoRotate24h: boolean;
+        top10LastRotatedAt: string | null;
+        top10Ids: string[];
+        top10PositionIndex: number;
+        configRevision?: string;
+      }>('/admin/top10-config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async reshuffleTop10(top10AutoRotate24h?: boolean) {
+      return request<{
+        success: boolean;
+        top10AutoRotate24h: boolean;
+        top10LastRotatedAt: string | null;
+        top10Ids: string[];
+        top10PositionIndex: number;
+        configRevision?: string;
+        curation?: any;
+      }>('/admin/top10/reshuffle', {
+        method: 'POST',
+        body: JSON.stringify({ top10AutoRotate24h }),
       });
     },
 

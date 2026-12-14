@@ -29,13 +29,20 @@ interface HomeCurationRowState {
 
 interface HomeCurationState {
   rows: Record<string, HomeCurationRowState>;
+  rowOrder?: string[];
   mainHeroId?: string | null;
+  heroCarouselIds?: string[];
   heroAutoRotate24h?: boolean;
   heroShuffleMode?: 'imdb_top_100' | 'random';
   heroLastRotatedAt?: string | null;
   trendingTop3AutoRotate24h?: boolean;
   trendingTop3LastRotatedAt?: string | null;
   trendingTop3Ids?: string[];
+  top10AutoRotate24h?: boolean;
+  top10LastRotatedAt?: string | null;
+  top10Ids?: string[];
+  top10PositionIndex?: number;
+  configRevision?: string;
   updatedAt: string;
 }
 
@@ -280,11 +287,15 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return out.slice(0, 6);
     };
 
-    const curationHeroRow = homeCuration?.rows?.hero;
-    if (curationHeroRow && Array.isArray(curationHeroRow.pinnedIds) && curationHeroRow.pinnedIds.length > 0) {
+    const backendCarouselIds =
+      Array.isArray(homeCuration?.heroCarouselIds) && homeCuration.heroCarouselIds.length > 0
+        ? homeCuration.heroCarouselIds
+        : homeCuration?.rows?.hero?.pinnedIds;
+
+    if (backendCarouselIds && backendCarouselIds.length > 0) {
       const selectedList: ContentItem[] = [];
       const seen = new Set<string>();
-      for (const id of curationHeroRow.pinnedIds) {
+      for (const id of backendCarouselIds) {
         const found = activeCatalog.find(c => c.id === id);
         if (found && !seen.has(found.id)) {
           seen.add(found.id);
@@ -297,8 +308,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       }
     }
 
-    // Manual admin overrides (only include recent >= 2020 titles, strictly max 6)
-    if (carouselIds.length > 0) {
+    // Fallback to localStorage carouselIds only before live backend curation loads
+    if (!homeCuration && carouselIds.length > 0) {
       const selectedList: ContentItem[] = [];
       const seen = new Set<string>();
       for (const id of carouselIds) {
@@ -329,8 +340,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           return (b.rating || 0) - (a.rating || 0);
         });
 
-    const sortedRecent = curationHeroRow?.shuffleSeed
-      ? deterministicShuffle(sortedPool.slice(0, useImdbTop100Pool ? 100 : 30), curationHeroRow.shuffleSeed)
+    const sortedRecent = homeCuration?.rows?.hero?.shuffleSeed
+      ? deterministicShuffle(sortedPool.slice(0, useImdbTop100Pool ? 100 : 30), homeCuration.rows.hero.shuffleSeed)
       : sortedPool;
 
     const pool = sortedRecent.slice(0, useImdbTop100Pool ? 100 : 30);
@@ -339,7 +350,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     }
 
     const slideCount = Math.min(6, pool.length);
-    const startOffset = curationHeroRow?.shuffleSeed ? 0 : (sixHourBucket * slideCount) % pool.length;
+    const startOffset = homeCuration?.rows?.hero?.shuffleSeed ? 0 : (sixHourBucket * slideCount) % pool.length;
     const rotated: ContentItem[] = [];
     for (let i = 0; i < slideCount; i++) {
       rotated.push(pool[(startOffset + i) % pool.length]);
@@ -566,11 +577,40 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       .map(c => (c.trendingPosition ? { ...c, trendingPosition: undefined } : c));
     const trending = [...trendingTop3Ordered, ...baseTrendingRest].slice(0, 24);
 
+    const top10IdsFromServer = Array.isArray(homeCuration?.top10Ids) && homeCuration!.top10Ids!.length > 0
+      ? homeCuration!.top10Ids!
+      : homeCuration?.rows?.top10?.pinnedIds || [];
+
     const top10RowCfg = homeCuration?.rows?.top10;
-    const curatedTop10Override =
-      top10RowCfg && (top10RowCfg.pinnedIds?.length > 0 || top10RowCfg.shuffleSeed > 0)
-        ? applyRowCuration('top10', prioritizedHome.slice(0, 20)).slice(0, 10)
-        : undefined;
+    const curatedTop10Override = (() => {
+      if (top10IdsFromServer.length > 0) {
+        const picked: ContentItem[] = [];
+        const seen = new Set<string>();
+        for (const id of top10IdsFromServer) {
+          const found = activeCatalog.find(c => c.id === id);
+          if (found && !seen.has(found.id)) {
+            seen.add(found.id);
+            picked.push(found);
+          }
+        }
+        if (picked.length > 0) {
+          if (picked.length < 10) {
+            for (const c of prioritizedHome) {
+              if (picked.length >= 10) break;
+              if (!seen.has(c.id)) {
+                seen.add(c.id);
+                picked.push(c);
+              }
+            }
+          }
+          return picked.slice(0, 10);
+        }
+      }
+      if (top10RowCfg && top10RowCfg.shuffleSeed > 0) {
+        return applyRowCuration('top10', prioritizedHome.slice(0, 20)).slice(0, 10);
+      }
+      return undefined;
+    })();
 
     return {
       modernHomeCatalog: prioritizedHome,
@@ -613,10 +653,428 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   }, [activeCatalog, homeCuration]);
 
   const isRowHidden = (rowKey: string): boolean => Boolean(homeCuration?.rows?.[rowKey]?.hidden);
+  const getRowTitle = (rowKey: string, defaultTitle: string): string => {
+    const custom = homeCuration?.rows?.[rowKey]?.label;
+    return custom && custom.trim() ? custom.trim() : defaultTitle;
+  };
 
-  // Collect all active catalog content rows in order (Latest Indian Content prioritized at top)
+  // Build Home category rows in Admin-curated order (default fallback order preserved)
+  const DEFAULT_HOME_ROW_ORDER = [
+    'latest_indian_series',
+    'latest_indian_movies',
+    'free',
+    'trending',
+    'top_rated',
+    'new_releases',
+    'movies_all',
+    'collection_spiderman',
+    'genre_action',
+    'series_all',
+    'collection_marvel',
+    'genre_thriller',
+    'collection_dc',
+    'genre_comedy',
+    'genre_crime',
+    'collection_warner',
+    'genre_scifi',
+    'genre_drama',
+    'collection_hbo',
+    'collection_universal',
+    'genre_fantasy',
+    'genre_romance',
+    'collection_sony',
+    'genre_mystery',
+    'genre_horror',
+    'collection_paramount',
+    'collection_disney',
+    'desi_indian',
+    'world_cinema',
+  ];
+
+  const rowSectionMap: Record<string, React.ReactNode> = {};
+
+  if (!isRowHidden('latest_indian_series') && latestIndianSeries.length > 0) {
+    rowSectionMap.latest_indian_series = (
+      <ContentSection
+        key="latest-indian-series"
+        categoryLabel="TRENDING IN INDIA • 2022–2026"
+        title={getRowTitle('latest_indian_series', 'Latest Indian Web Series')}
+        items={latestIndianSeries}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('series')}
+      />
+    );
+  }
+
+  if (!isRowHidden('latest_indian_movies') && latestIndianMovies.length > 0) {
+    rowSectionMap.latest_indian_movies = (
+      <ContentSection
+        key="latest-indian-movies"
+        categoryLabel="NEW BOLLYWOOD & REGIONAL • 2022–2026"
+        title={getRowTitle('latest_indian_movies', 'New Indian Releases')}
+        items={latestIndianMovies}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('movies')}
+      />
+    );
+  }
+
+  if (!isRowHidden('free') && freeItems.length > 0) {
+    rowSectionMap.free = (
+      <ContentSection
+        key="free-content"
+        categoryLabel="100% FREE • WATCH WITHOUT SUBSCRIPTION"
+        title={getRowTitle('free', 'Free Movies & Series')}
+        items={freeItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'free')}
+      />
+    );
+  }
+
+  if (!isRowHidden('trending') && trendingItems.length > 0) {
+    rowSectionMap.trending = (
+      <ContentSection
+        key="trending"
+        categoryLabel="WHAT EVERYONE IS WATCHING"
+        title={getRowTitle('trending', 'Trending Right Now')}
+        items={trendingItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  if (!isRowHidden('top_rated') && topRated.length > 0) {
+    rowSectionMap.top_rated = (
+      <ContentSection
+        key="top-rated"
+        categoryLabel="HIGHEST RATED"
+        title={getRowTitle('top_rated', 'Top Rated Titles')}
+        items={topRated}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  if (!isRowHidden('new_releases') && newReleases.length > 0) {
+    rowSectionMap.new_releases = (
+      <ContentSection
+        key="new-releases"
+        categoryLabel="FRESH OFF THE LENS"
+        title={getRowTitle('new_releases', 'New & Recently Added')}
+        items={newReleases}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  if (!isRowHidden('movies_all') && movieItems.length > 0) {
+    rowSectionMap.movies_all = (
+      <ContentSection
+        key="popular-movies"
+        categoryLabel="BLOCKBUSTER FILMS"
+        title={getRowTitle('movies_all', 'Popular Movies')}
+        items={movieItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_spiderman') && spidermanItems.length > 0) {
+    rowSectionMap.collection_spiderman = (
+      <ContentSection
+        key="collection-spiderman"
+        categoryLabel="SPIDER-MAN FRANCHISE • ALL ERAS & MULTIVERSE"
+        title={getRowTitle('collection_spiderman', 'Spider-Man Collection')}
+        items={spidermanItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Spider-Man')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_action') && actionItems.length > 0) {
+    rowSectionMap.genre_action = (
+      <ContentSection
+        key="genre-action"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_action', 'Action & Adrenaline')}
+        items={actionItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Action')}
+      />
+    );
+  }
+
+  if (!isRowHidden('series_all') && seriesItems.length > 0) {
+    rowSectionMap.series_all = (
+      <ContentSection
+        key="popular-series"
+        categoryLabel="BINGE-WORTHY"
+        title={getRowTitle('series_all', 'Popular Series')}
+        items={seriesItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_marvel') && marvelItems.length > 0) {
+    rowSectionMap.collection_marvel = (
+      <ContentSection
+        key="collection-marvel"
+        categoryLabel="MARVEL STUDIOS • MCU & HEROES"
+        title={getRowTitle('collection_marvel', 'Marvel Universe Collection')}
+        items={marvelItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Marvel')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_thriller') && thrillerItems.length > 0) {
+    rowSectionMap.genre_thriller = (
+      <ContentSection
+        key="genre-thriller"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_thriller', 'Gripping Thrillers')}
+        items={thrillerItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Thriller')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_dc') && dcItems.length > 0) {
+    rowSectionMap.collection_dc = (
+      <ContentSection
+        key="collection-dc"
+        categoryLabel="DC STUDIOS • DARK KNIGHT & METAHUMANS"
+        title={getRowTitle('collection_dc', 'DC Universe Collection')}
+        items={dcItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'DC')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_comedy') && comedyItems.length > 0) {
+    rowSectionMap.genre_comedy = (
+      <ContentSection
+        key="genre-comedy"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_comedy', 'Comedy & Laughs')}
+        items={comedyItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Comedy')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_crime') && crimeItems.length > 0) {
+    rowSectionMap.genre_crime = (
+      <ContentSection
+        key="genre-crime"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_crime', 'Crime & Underworld')}
+        items={crimeItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Crime')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_warner') && warnerBrosItems.length > 0) {
+    rowSectionMap.collection_warner = (
+      <ContentSection
+        key="collection-warner"
+        categoryLabel="WARNER BROS. • TIMELESS BLOCKBUSTERS & LEGENDS"
+        title={getRowTitle('collection_warner', 'Warner Bros. Collection')}
+        items={warnerBrosItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Warner Bros.')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_scifi') && sciFiItems.length > 0) {
+    rowSectionMap.genre_scifi = (
+      <ContentSection
+        key="genre-scifi"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_scifi', 'Sci-Fi & Future Worlds')}
+        items={sciFiItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Sci-Fi')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_drama') && dramaItems.length > 0) {
+    rowSectionMap.genre_drama = (
+      <ContentSection
+        key="genre-drama"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_drama', 'Drama')}
+        items={dramaItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Drama')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_hbo') && hboItems.length > 0) {
+    rowSectionMap.collection_hbo = (
+      <ContentSection
+        key="collection-hbo"
+        categoryLabel="HBO ORIGINALS • PRESTIGE TELEVISION & CINEMA"
+        title={getRowTitle('collection_hbo', 'HBO Collection')}
+        items={hboItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'HBO')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_universal') && universalItems.length > 0) {
+    rowSectionMap.collection_universal = (
+      <ContentSection
+        key="collection-universal"
+        categoryLabel="UNIVERSAL PICTURES • ICONIC CINEMA & TELEVISION"
+        title={getRowTitle('collection_universal', 'Universal Pictures Collection')}
+        items={universalItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Universal Pictures')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_fantasy') && fantasyItems.length > 0) {
+    rowSectionMap.genre_fantasy = (
+      <ContentSection
+        key="genre-fantasy"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_fantasy', 'Fantasy & Adventure')}
+        items={fantasyItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Fantasy')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_romance') && romanceItems.length > 0) {
+    rowSectionMap.genre_romance = (
+      <ContentSection
+        key="genre-romance"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_romance', 'Romance & Heartfelt')}
+        items={romanceItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Romance')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_sony') && sonyItems.length > 0) {
+    rowSectionMap.collection_sony = (
+      <ContentSection
+        key="collection-sony"
+        categoryLabel="SONY PICTURES • COLUMBIA & TRISTAR CLASSICS"
+        title={getRowTitle('collection_sony', 'Sony Pictures Collection')}
+        items={sonyItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Sony Pictures')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_mystery') && mysteryItems.length > 0) {
+    rowSectionMap.genre_mystery = (
+      <ContentSection
+        key="genre-mystery"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_mystery', 'Mystery & Suspense')}
+        items={mysteryItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Mystery')}
+      />
+    );
+  }
+
+  if (!isRowHidden('genre_horror') && horrorItems.length > 0) {
+    rowSectionMap.genre_horror = (
+      <ContentSection
+        key="genre-horror"
+        categoryLabel="GENRE"
+        title={getRowTitle('genre_horror', 'Horror & Supernatural')}
+        items={horrorItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Horror')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_paramount') && paramountItems.length > 0) {
+    rowSectionMap.collection_paramount = (
+      <ContentSection
+        key="collection-paramount"
+        categoryLabel="PARAMOUNT PICTURES • TIMELESS HOLLYWOOD"
+        title={getRowTitle('collection_paramount', 'Paramount Pictures Collection')}
+        items={paramountItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Paramount Pictures')}
+      />
+    );
+  }
+
+  if (!isRowHidden('collection_disney') && disneyItems.length > 0) {
+    rowSectionMap.collection_disney = (
+      <ContentSection
+        key="collection-disney"
+        categoryLabel="DISNEY • ANIMATION, MAGIC & SAGA"
+        title={getRowTitle('collection_disney', 'Disney Collection')}
+        items={disneyItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search', 'Disney')}
+      />
+    );
+  }
+
+  if (!isRowHidden('desi_indian') && indianItems.length > 0) {
+    rowSectionMap.desi_indian = (
+      <ContentSection
+        key="desi-indian"
+        categoryLabel="DESI STORIES"
+        title={getRowTitle('desi_indian', 'Indian Cinema')}
+        items={indianItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  if (!isRowHidden('world_cinema') && intlItems.length > 0) {
+    rowSectionMap.world_cinema = (
+      <ContentSection
+        key="world-cinema"
+        categoryLabel="WORLD CINEMA"
+        title={getRowTitle('world_cinema', 'International Movies & Series')}
+        items={intlItems}
+        onSelect={onSelectItem}
+        onSeeAll={() => onNavigate('search')}
+      />
+    );
+  }
+
+  const effectiveRowOrder = Array.from(
+    new Set([...(homeCuration?.rowOrder || []), ...DEFAULT_HOME_ROW_ORDER])
+  );
+
   const contentRows: React.ReactNode[] = [];
-
   if (inProgressItems.length > 0) {
     contentRows.push(
       <ContentSection
@@ -630,414 +1088,31 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     );
   }
 
-  if (!isRowHidden('latest_indian_series') && latestIndianSeries.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="latest-indian-series"
-        categoryLabel="TRENDING IN INDIA • 2022–2026"
-        title="Latest Indian Web Series"
-        items={latestIndianSeries}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('series')}
-      />
-    );
+  for (const rowKey of effectiveRowOrder) {
+    if (rowSectionMap[rowKey]) {
+      contentRows.push(rowSectionMap[rowKey]);
+    }
   }
 
-  if (!isRowHidden('latest_indian_movies') && latestIndianMovies.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="latest-indian-movies"
-        categoryLabel="NEW BOLLYWOOD & REGIONAL • 2022–2026"
-        title="New Indian Releases"
-        items={latestIndianMovies}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('movies')}
-      />
-    );
-  }
-
-  if (!isRowHidden('free') && freeItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="free-content"
-        categoryLabel="100% FREE • WATCH WITHOUT SUBSCRIPTION"
-        title="Free Movies & Series"
-        items={freeItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'free')}
-      />
-    );
-  }
-
-  if (!isRowHidden('trending') && trendingItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="trending"
-        categoryLabel="WHAT EVERYONE IS WATCHING"
-        title="Trending Right Now"
-        items={trendingItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
-  if (!isRowHidden('top_rated') && topRated.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="top-rated"
-        categoryLabel="HIGHEST RATED"
-        title="Top Rated Titles"
-        items={topRated}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
-  if (!isRowHidden('new_releases') && newReleases.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="new-releases"
-        categoryLabel="FRESH OFF THE LENS"
-        title="New & Recently Added"
-        items={newReleases}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
-  if (!isRowHidden('movies_all') && movieItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="popular-movies"
-        categoryLabel="BLOCKBUSTER FILMS"
-        title="Popular Movies"
-        items={movieItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
-  // ── Studio 1: Spider-Man Collection ─────────────────────────────────────────
-  if (!isRowHidden('collection_spiderman') && spidermanItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-spiderman"
-        categoryLabel="SPIDER-MAN FRANCHISE • ALL ERAS & MULTIVERSE"
-        title="Spider-Man Collection"
-        items={spidermanItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Spider-Man')}
-      />
-    );
-  }
-
-  // ── Genre 1: Action ─────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_action') && actionItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-action"
-        categoryLabel="GENRE"
-        title="Action & Adrenaline"
-        items={actionItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Action')}
-      />
-    );
-  }
-
-  if (!isRowHidden('series_all') && seriesItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="popular-series"
-        categoryLabel="BINGE-WORTHY"
-        title="Popular Series"
-        items={seriesItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
-  // ── Studio 2: Marvel Universe ───────────────────────────────────────────────
-  if (!isRowHidden('collection_marvel') && marvelItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-marvel"
-        categoryLabel="MARVEL STUDIOS • MCU & HEROES"
-        title="Marvel Universe Collection"
-        items={marvelItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Marvel')}
-      />
-    );
-  }
-
-  // ── Genre 2: Thriller ───────────────────────────────────────────────────────
-  if (!isRowHidden('genre_thriller') && thrillerItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-thriller"
-        categoryLabel="GENRE"
-        title="Gripping Thrillers"
-        items={thrillerItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Thriller')}
-      />
-    );
-  }
-
-  // ── Studio 3: DC Universe ───────────────────────────────────────────────────
-  if (!isRowHidden('collection_dc') && dcItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-dc"
-        categoryLabel="DC STUDIOS • DARK KNIGHT & METAHUMANS"
-        title="DC Universe Collection"
-        items={dcItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'DC')}
-      />
-    );
-  }
-
-  // ── Genre 3: Comedy ─────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_comedy') && comedyItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-comedy"
-        categoryLabel="GENRE"
-        title="Comedy & Laughs"
-        items={comedyItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Comedy')}
-      />
-    );
-  }
-
-  // ── Genre 4: Crime ──────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_crime') && crimeItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-crime"
-        categoryLabel="GENRE"
-        title="Crime & Underworld"
-        items={crimeItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Crime')}
-      />
-    );
-  }
-
-  // ── Studio 4: Warner Bros. ──────────────────────────────────────────────────
-  if (!isRowHidden('collection_warner') && warnerBrosItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-warner"
-        categoryLabel="WARNER BROS. • TIMELESS BLOCKBUSTERS & LEGENDS"
-        title="Warner Bros. Collection"
-        items={warnerBrosItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Warner Bros.')}
-      />
-    );
-  }
-
-  // ── Genre 5: Sci-Fi ─────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_scifi') && sciFiItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-scifi"
-        categoryLabel="GENRE"
-        title="Sci-Fi & Future Worlds"
-        items={sciFiItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Sci-Fi')}
-      />
-    );
-  }
-
-  // ── Genre 6: Drama ──────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_drama') && dramaItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-drama"
-        categoryLabel="GENRE"
-        title="Drama"
-        items={dramaItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Drama')}
-      />
-    );
-  }
-
-  // ── "Only on FlopShow" Tall Poster Row (5-7 genre sections down) ────────────
-  contentRows.push(
+  // Insert "Only on FlopShow" Tall Poster Row midway cleanly
+  const tallInsertIdx = Math.min(8, contentRows.length);
+  contentRows.splice(
+    tallInsertIdx,
+    0,
     <OnlyOnFlopshowRow
       key="only-on-flopshow-tall-posters"
-      catalog={activeCatalog}
+      catalog={modernHomeCatalog}
       onSelect={onSelectItem}
     />
   );
 
-  // ── Studio 5: HBO ───────────────────────────────────────────────────────────
-  if (!isRowHidden('collection_hbo') && hboItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-hbo"
-        categoryLabel="HBO ORIGINALS • PRESTIGE TELEVISION & CINEMA"
-        title="HBO Collection"
-        items={hboItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'HBO')}
-      />
-    );
-  }
-
-  // ── Studio 6: Universal Pictures ───────────────────────────────────────────
-  if (!isRowHidden('collection_universal') && universalItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-universal"
-        categoryLabel="UNIVERSAL PICTURES • ICONIC CINEMA & TELEVISION"
-        title="Universal Pictures Collection"
-        items={universalItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Universal Pictures')}
-      />
-    );
-  }
-
-  // ── Genre 7: Fantasy & Adventure ────────────────────────────────────────────
-  if (!isRowHidden('genre_fantasy') && fantasyItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-fantasy"
-        categoryLabel="GENRE"
-        title="Fantasy & Adventure"
-        items={fantasyItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Fantasy')}
-      />
-    );
-  }
-
-  // ── Genre 8: Romance ────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_romance') && romanceItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-romance"
-        categoryLabel="GENRE"
-        title="Romance & Heartfelt"
-        items={romanceItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Romance')}
-      />
-    );
-  }
-
-  // ── Studio 7: Sony Pictures ─────────────────────────────────────────────────
-  if (!isRowHidden('collection_sony') && sonyItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-sony"
-        categoryLabel="SONY PICTURES • COLUMBIA & TRISTAR CLASSICS"
-        title="Sony Pictures Collection"
-        items={sonyItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Sony Pictures')}
-      />
-    );
-  }
-
-  // ── Genre 9: Mystery ────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_mystery') && mysteryItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-mystery"
-        categoryLabel="GENRE"
-        title="Mystery & Suspense"
-        items={mysteryItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Mystery')}
-      />
-    );
-  }
-
-  // ── Genre 10: Horror ────────────────────────────────────────────────────────
-  if (!isRowHidden('genre_horror') && horrorItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="genre-horror"
-        categoryLabel="GENRE"
-        title="Horror & Supernatural"
-        items={horrorItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Horror')}
-      />
-    );
-  }
-
-  // ── Studio 8: Paramount Pictures ───────────────────────────────────────────
-  if (!isRowHidden('collection_paramount') && paramountItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-paramount"
-        categoryLabel="PARAMOUNT PICTURES • TIMELESS HOLLYWOOD"
-        title="Paramount Pictures Collection"
-        items={paramountItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Paramount Pictures')}
-      />
-    );
-  }
-
-  // ── Studio 9: Disney ────────────────────────────────────────────────────────
-  if (!isRowHidden('collection_disney') && disneyItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="collection-disney"
-        categoryLabel="DISNEY • ANIMATION, MAGIC & SAGA"
-        title="Disney Collection"
-        items={disneyItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search', 'Disney')}
-      />
-    );
-  }
-
-  if (!isRowHidden('desi_indian') && indianItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="desi-indian"
-        categoryLabel="DESI STORIES"
-        title="Indian Cinema"
-        items={indianItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
-  if (!isRowHidden('world_cinema') && intlItems.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="world-cinema"
-        categoryLabel="WORLD CINEMA"
-        title="International Movies & Series"
-        items={intlItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate('search')}
-      />
-    );
-  }
-
   // ── Dynamic Placement of Top 10 Row based on Admin Configured Position ───
+  const resolvedTop10Pos =
+    typeof homeCuration?.top10PositionIndex === 'number' && homeCuration.top10PositionIndex >= 0
+      ? homeCuration.top10PositionIndex
+      : top10PositionIndex;
   if (!isRowHidden('top10')) {
-    const safeTop10Index = Math.min(Math.max(0, top10PositionIndex), contentRows.length);
+    const safeTop10Index = Math.min(Math.max(0, resolvedTop10Pos), contentRows.length);
     contentRows.splice(
       safeTop10Index,
       0,

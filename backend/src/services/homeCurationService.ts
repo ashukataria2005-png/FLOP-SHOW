@@ -1,5 +1,6 @@
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
+import { bumpConfigRevision, getConfigRevision } from './configRevisionService.js';
 
 export type HeroShuffleMode = 'imdb_top_100' | 'random';
 
@@ -17,13 +18,20 @@ export interface HomeRowCurationEntry {
 
 export interface HomeCurationConfig {
   rows: Record<string, HomeRowCurationEntry>;
+  rowOrder?: string[];
   mainHeroId?: string | null;
+  heroCarouselIds?: string[];
   heroAutoRotate24h: boolean;
   heroShuffleMode: HeroShuffleMode;
   heroLastRotatedAt: string | null;
   trendingTop3AutoRotate24h: boolean;
   trendingTop3LastRotatedAt: string | null;
   trendingTop3Ids: string[];
+  top10AutoRotate24h: boolean;
+  top10LastRotatedAt: string | null;
+  top10Ids: string[];
+  top10PositionIndex: number;
+  configRevision?: string;
   updatedAt: string;
 }
 
@@ -78,13 +86,19 @@ function buildDefaultConfig(): HomeCurationConfig {
   }
   return {
     rows,
+    rowOrder: HOME_CURATION_ROW_DEFS.filter(d => d.key !== 'hero').map(d => d.key),
     mainHeroId: null,
+    heroCarouselIds: [],
     heroAutoRotate24h: false,
     heroShuffleMode: 'imdb_top_100',
     heroLastRotatedAt: null,
     trendingTop3AutoRotate24h: false,
     trendingTop3LastRotatedAt: null,
     trendingTop3Ids: [],
+    top10AutoRotate24h: false,
+    top10LastRotatedAt: null,
+    top10Ids: [],
+    top10PositionIndex: 1,
     updatedAt: now,
   };
 }
@@ -100,9 +114,13 @@ function fisherYatesShuffle<T>(arr: T[]): T[] {
 
 async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
   const db = getAdapter();
-  // Also check explicit setting keys (including home_hero_id for Main Hero sync)
+  // Also check explicit setting keys (including home_hero_id and Top 10 sync keys)
   const { rows: settingsRows } = await db.query(
-    `SELECT key, value FROM app_settings WHERE key IN (?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at', 'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at', 'home_hero_id');`,
+    `SELECT key, value FROM app_settings WHERE key IN (
+      ?, 'hero_auto_rotate_24h', 'hero_shuffle_mode', 'hero_last_rotated_at',
+      'trending_top3_auto_rotate_24h', 'trending_top3_last_rotated_at', 'home_hero_id',
+      'hero_carousel_ids', 'top10_auto_rotate_24h', 'top10_last_rotated_at', 'top10_ids', 'top10_position_index'
+    );`,
     [SETTINGS_KEY]
   );
   const map = new Map<string, string>();
@@ -133,6 +151,22 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
           }
         }
       }
+      if (Array.isArray(parsed.rowOrder) && parsed.rowOrder.length > 0) {
+        const cleanOrder = Array.from(
+          new Set(parsed.rowOrder.filter((k): k is string => typeof k === 'string' && k !== 'hero' && k.trim() !== ''))
+        );
+        for (const def of HOME_CURATION_ROW_DEFS) {
+          if (def.key !== 'hero' && !cleanOrder.includes(def.key)) {
+            cleanOrder.push(def.key);
+          }
+        }
+        base.rowOrder = cleanOrder;
+      }
+      if (Array.isArray(parsed.heroCarouselIds)) {
+        base.heroCarouselIds = parsed.heroCarouselIds
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .slice(0, MAX_HERO_ITEMS);
+      }
       if (typeof parsed.heroAutoRotate24h === 'boolean') {
         base.heroAutoRotate24h = parsed.heroAutoRotate24h;
       }
@@ -152,6 +186,20 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
         base.trendingTop3Ids = parsed.trendingTop3Ids
           .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
           .slice(0, 3);
+      }
+      if (typeof parsed.top10AutoRotate24h === 'boolean') {
+        base.top10AutoRotate24h = parsed.top10AutoRotate24h;
+      }
+      if (parsed.top10LastRotatedAt) {
+        base.top10LastRotatedAt = parsed.top10LastRotatedAt;
+      }
+      if (Array.isArray(parsed.top10Ids)) {
+        base.top10Ids = parsed.top10Ids
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .slice(0, 10);
+      }
+      if (typeof parsed.top10PositionIndex === 'number' && Number.isFinite(parsed.top10PositionIndex)) {
+        base.top10PositionIndex = parsed.top10PositionIndex;
       }
       if (parsed.updatedAt) {
         base.updatedAt = parsed.updatedAt;
@@ -195,6 +243,51 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
     }
   }
 
+  // Keep unified Hero Carousel IDs in sync with rows.hero.pinnedIds or explicit hero_carousel_ids
+  const rawHeroCarousel = map.get('hero_carousel_ids');
+  if ((!base.heroCarouselIds || base.heroCarouselIds.length === 0) && base.rows.hero?.pinnedIds?.length) {
+    base.heroCarouselIds = base.rows.hero.pinnedIds.slice(0, MAX_HERO_ITEMS);
+  } else if ((!base.heroCarouselIds || base.heroCarouselIds.length === 0) && rawHeroCarousel) {
+    try {
+      const arr = JSON.parse(rawHeroCarousel);
+      if (Array.isArray(arr)) {
+        base.heroCarouselIds = arr.filter((id): id is string => typeof id === 'string' && id.trim() !== '').slice(0, MAX_HERO_ITEMS);
+        if (base.rows.hero && base.heroCarouselIds.length > 0) {
+          base.rows.hero.pinnedIds = [...base.heroCarouselIds];
+        }
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
+  // Merge explicit Top 10 overrides
+  if (map.has('top10_auto_rotate_24h')) {
+    base.top10AutoRotate24h = map.get('top10_auto_rotate_24h') === 'true';
+  }
+  const top10Last = map.get('top10_last_rotated_at');
+  if (top10Last) {
+    base.top10LastRotatedAt = top10Last;
+  }
+  const rawTop10Ids = map.get('top10_ids');
+  if (rawTop10Ids) {
+    try {
+      const arr = JSON.parse(rawTop10Ids);
+      if (Array.isArray(arr)) {
+        base.top10Ids = arr.filter((id): id is string => typeof id === 'string' && id.trim() !== '').slice(0, 10);
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+  if (map.has('top10_position_index')) {
+    const parsedPos = parseInt(map.get('top10_position_index') || '1', 10);
+    if (Number.isFinite(parsedPos) && parsedPos >= 0) {
+      base.top10PositionIndex = parsedPos;
+    }
+  }
+
+  base.configRevision = await getConfigRevision();
   return base;
 }
 
@@ -229,6 +322,7 @@ async function pickHeroPoolIds(
 
 let rotationInFlight: Promise<HomeCurationConfig> | null = null;
 let trendingRotationInFlight: Promise<HomeCurationConfig> | null = null;
+let top10RotationInFlight: Promise<HomeCurationConfig> | null = null;
 let heroRotationInterval: NodeJS.Timeout | null = null;
 
 export const homeCurationService = {
@@ -264,6 +358,20 @@ export const homeCurationService = {
       }
     }
 
+    if (cfg.top10AutoRotate24h) {
+      const rLastMs = cfg.top10LastRotatedAt ? Date.parse(cfg.top10LastRotatedAt) : 0;
+      const rDue = !rLastMs || Number.isNaN(rLastMs) || (Date.now() - rLastMs >= ROTATION_INTERVAL_MS);
+      if (rDue) {
+        if (!top10RotationInFlight) {
+          top10RotationInFlight = this.reshuffleTop10Now(true).finally(() => {
+            top10RotationInFlight = null;
+          });
+        }
+        cfg = await top10RotationInFlight;
+      }
+    }
+
+    cfg.configRevision = await getConfigRevision();
     return cfg;
   },
 
@@ -292,6 +400,53 @@ export const homeCurationService = {
       }
     }
 
+    const nextHeroCarouselIds = Array.isArray(input.heroCarouselIds)
+      ? Array.from(new Set(input.heroCarouselIds.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(0, MAX_HERO_ITEMS)
+      : input.rows?.hero
+        ? (mergedRows.hero?.pinnedIds || []).slice(0, MAX_HERO_ITEMS)
+        : (current.heroCarouselIds || mergedRows.hero?.pinnedIds || []).slice(0, MAX_HERO_ITEMS);
+
+    if (mergedRows.hero) {
+      mergedRows.hero = {
+        ...mergedRows.hero,
+        pinnedIds: nextHeroCarouselIds,
+      };
+    }
+
+    let nextMainHeroId = current.mainHeroId ?? null;
+    if (input.mainHeroId !== undefined) {
+      nextMainHeroId = input.mainHeroId && input.mainHeroId.trim() ? input.mainHeroId.trim() : null;
+      await contentRepository.setHero(nextMainHeroId).catch(() => {});
+    }
+
+    const nextRowOrder = Array.isArray(input.rowOrder) && input.rowOrder.length > 0
+      ? Array.from(new Set(input.rowOrder.filter((k): k is string => typeof k === 'string' && k !== 'hero' && k.trim() !== '')))
+      : current.rowOrder;
+
+    const nextTop10Auto =
+      typeof input.top10AutoRotate24h === 'boolean'
+        ? input.top10AutoRotate24h
+        : current.top10AutoRotate24h;
+    const nextTop10Last =
+      input.top10LastRotatedAt !== undefined
+        ? input.top10LastRotatedAt
+        : current.top10LastRotatedAt;
+    const nextTop10Ids = Array.isArray(input.top10Ids)
+      ? Array.from(new Set(input.top10Ids.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(0, 10)
+      : current.top10Ids;
+    const nextTop10Pos =
+      typeof input.top10PositionIndex === 'number' && Number.isFinite(input.top10PositionIndex) && input.top10PositionIndex >= 0
+        ? Math.floor(input.top10PositionIndex)
+        : current.top10PositionIndex;
+
+    if (Array.isArray(input.top10Ids) && mergedRows.top10) {
+      mergedRows.top10 = {
+        ...mergedRows.top10,
+        pinnedIds: nextTop10Ids,
+        updatedAt: now,
+      };
+    }
+
     const nextAutoRotate =
       typeof input.heroAutoRotate24h === 'boolean' ? input.heroAutoRotate24h : current.heroAutoRotate24h;
     const nextMode: HeroShuffleMode =
@@ -314,13 +469,19 @@ export const homeCurationService = {
 
     const nextConfig: HomeCurationConfig = {
       rows: mergedRows,
-      mainHeroId: current.mainHeroId ?? null,
+      rowOrder: nextRowOrder,
+      mainHeroId: nextMainHeroId,
+      heroCarouselIds: nextHeroCarouselIds,
       heroAutoRotate24h: nextAutoRotate,
       heroShuffleMode: nextMode,
       heroLastRotatedAt: nextLastRotated,
       trendingTop3AutoRotate24h: nextTrendingAuto,
       trendingTop3LastRotatedAt: nextTrendingLast,
       trendingTop3Ids: nextTrendingIds,
+      top10AutoRotate24h: nextTop10Auto,
+      top10LastRotatedAt: nextTop10Last,
+      top10Ids: nextTop10Ids,
+      top10PositionIndex: nextTop10Pos,
       updatedAt: now,
     };
 
@@ -365,21 +526,48 @@ export const homeCurationService = {
         [nextTrendingLast, now]
       );
     }
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('top10_auto_rotate_24h', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+      [String(nextTop10Auto), now]
+    );
+    if (nextTop10Last) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('top10_last_rotated_at', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+        [nextTop10Last, now]
+      );
+    }
+    if (input.top10Ids !== undefined) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('top10_ids', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+        [JSON.stringify(nextTop10Ids), now]
+      );
+    }
+    if (input.top10PositionIndex !== undefined) {
+      await db.run(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('top10_position_index', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+        [String(nextTop10Pos), now]
+      );
+    }
 
-    // Mirror strictly max 6 hero pinnedIds into legacy hero_carousel_ids setting without clobbering Admin Main Hero
-    const heroPins = (nextConfig.rows.hero?.pinnedIds || []).slice(0, MAX_HERO_ITEMS);
-    if (heroPins.length > 0 && input.rows?.hero) {
+    // Mirror heroCarouselIds cleanly into hero_carousel_ids setting without overwriting Admin Main Hero
+    if (input.heroCarouselIds !== undefined || input.rows?.hero) {
       await db.run(
         `INSERT INTO app_settings (key, value, updated_at)
          VALUES ('hero_carousel_ids', ?, ?)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
-        [JSON.stringify(heroPins), now]
+        [JSON.stringify(nextHeroCarouselIds), now]
       );
-      if (!current.mainHeroId) {
-        await contentRepository.setHero(heroPins[0]).catch(() => {});
-      }
     }
 
+    nextConfig.configRevision = await bumpConfigRevision();
     return nextConfig;
   },
 
@@ -485,6 +673,75 @@ export const homeCurationService = {
           updatedAt: new Date().toISOString(),
         },
       },
+    });
+  },
+
+  async getTop10Config(): Promise<{
+    top10AutoRotate24h: boolean;
+    top10LastRotatedAt: string | null;
+    top10Ids: string[];
+    top10PositionIndex: number;
+    configRevision?: string;
+  }> {
+    const cfg = await this.getConfig();
+    return {
+      top10AutoRotate24h: cfg.top10AutoRotate24h,
+      top10LastRotatedAt: cfg.top10LastRotatedAt,
+      top10Ids: cfg.top10Ids,
+      top10PositionIndex: cfg.top10PositionIndex,
+      configRevision: cfg.configRevision,
+    };
+  },
+
+  async saveTop10Config(input: {
+    top10AutoRotate24h?: boolean;
+    top10Ids?: string[];
+    top10PositionIndex?: number;
+  }) {
+    const cfg = await this.saveConfig({
+      top10AutoRotate24h: input.top10AutoRotate24h,
+      top10Ids: input.top10Ids,
+      top10PositionIndex: input.top10PositionIndex,
+    });
+    return {
+      top10AutoRotate24h: cfg.top10AutoRotate24h,
+      top10LastRotatedAt: cfg.top10LastRotatedAt,
+      top10Ids: cfg.top10Ids,
+      top10PositionIndex: cfg.top10PositionIndex,
+      configRevision: cfg.configRevision,
+    };
+  },
+
+  async reshuffleTop10Now(autoRotateOverride?: boolean): Promise<HomeCurationConfig> {
+    const db = getAdapter();
+    const current = await readStoredConfigRaw();
+    const prevSet = new Set(current.top10Ids || []);
+
+    const { rows } = await db.query(`
+      SELECT id, rating, release_year
+      FROM content
+      WHERE (status = 'PUBLISHED' OR status IS NULL OR status = 'ACTIVE' OR LOWER(status) = 'published' OR status = '')
+        AND COALESCE(release_year, 0) >= 2016
+        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%soap%'
+        AND LOWER(COALESCE(category_label, '') || ' ' || COALESCE(genres_json, '')) NOT LIKE '%serial%'
+        AND ((poster IS NOT NULL AND poster != '') OR (backdrop IS NOT NULL AND backdrop != ''))
+      ORDER BY COALESCE(rating, 0) DESC, COALESCE(release_year, 0) DESC, created_at DESC
+      LIMIT 60;
+    `);
+
+    const allTop = rows as Array<{ id: string }>;
+    const freshPool = allTop.filter((r) => !prevSet.has(r.id));
+    const sourcePool = freshPool.length >= 10 ? freshPool : allTop;
+    const picked10 = fisherYatesShuffle(sourcePool)
+      .slice(0, 10)
+      .map((r) => r.id);
+
+    const now = new Date().toISOString();
+    return this.saveConfig({
+      top10AutoRotate24h:
+        typeof autoRotateOverride === 'boolean' ? autoRotateOverride : current.top10AutoRotate24h,
+      top10LastRotatedAt: now,
+      top10Ids: picked10,
     });
   },
 };

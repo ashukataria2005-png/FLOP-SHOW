@@ -170,7 +170,7 @@ export function saveStoredPublicProviders(providers: readonly ProviderConfig[]):
 }
 
 function isModernAdapterId(id: string): id is AdapterProviderId {
-  return id === 'bingeapi' || id === 'embedwave' || id === 'vidprime';
+  return id === 'moonflix' || id === 'bingeapi' || id === 'embedwave' || id === 'vidprime';
 }
 
 export function buildProviderEmbedUrl(
@@ -266,6 +266,7 @@ export function buildProviderChain(
     customProviders?: readonly ProviderConfig[];
     customStreamUrl?: string;
     forceLegacyVidPrime?: boolean;
+    enableHindiPrimaryProvider?: boolean;
   }
 ): NormalizedSourceItem[] {
   const results: NormalizedSourceItem[] = [];
@@ -303,8 +304,13 @@ export function buildProviderChain(
       ? mergeWithDefaultProviders(options.customProviders)
       : getStoredPublicProviders();
 
+  const allowHindiPrimary = options?.enableHindiPrimaryProvider !== false;
   const sortedProviders = [...configured]
-    .filter((p) => p.enabled || (options?.forceLegacyVidPrime && p.id === 'vidprime'))
+    .filter((p) => {
+      if (options?.forceLegacyVidPrime && p.id === 'vidprime') return true;
+      if (p.id === 'moonflix' && !allowHindiPrimary) return false;
+      return p.enabled;
+    })
     .sort((a, b) => {
       if (options?.forceLegacyVidPrime) {
         if (a.id === 'vidprime' && b.id !== 'vidprime') return -1;
@@ -416,7 +422,7 @@ export function mergeWithDefaultProviders(
   // to BingeAPI (primary) + EmbedWave (fallback) + VidPrime (legacy rollback).
   const hasModernProvider = overrideProviders.some((p) => {
     const id = typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '';
-    return id === 'bingeapi' || id === 'embedwave';
+    return id === 'moonflix' || id === 'bingeapi' || id === 'embedwave';
   });
 
   if (!hasModernProvider) {
@@ -503,7 +509,7 @@ export function mergeWithDefaultProviders(
     if (!seen.has(def.id)) {
       ordered.push({
         ...def,
-        priority: def.id === 'vidprime' ? 99 : ordered.length + 1,
+        priority: def.id === 'moonflix' ? 0 : def.id === 'vidprime' ? 99 : ordered.length + 1,
         allowedHosts: def.allowedHosts ? [...def.allowedHosts] : undefined,
         defaultParams: def.defaultParams ? { ...def.defaultParams } : undefined,
       });

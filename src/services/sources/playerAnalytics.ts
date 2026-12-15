@@ -47,6 +47,25 @@ export type PlayerAnalyticsEvent =
       tmdbId: string | null;
       providerId: ProviderId;
       server: string;
+    }
+  | {
+      event: 'hindi_unavailable';
+      contentId: string;
+      tmdbId: string | null;
+      mediaType: 'movie' | 'tv';
+      providerId: 'moonflix';
+      selectedAudio: 'original' | 'none';
+      serverUsed?: string;
+    }
+  | {
+      event: 'primary_failed';
+      contentId: string;
+      tmdbId: string | null;
+      mediaType: 'movie' | 'tv';
+      providerId: 'moonflix';
+      reason: string;
+      durationMs: number;
+      fallbackTo: 'bingeapi';
     };
 
 const ANALYTICS_BUFFER_KEY = 'flopshow_player_analytics_events_v1';
@@ -70,7 +89,11 @@ export function emitPlayerAnalyticsEvent(payload: PlayerAnalyticsEvent): void {
     timestamp: new Date().toISOString(),
   };
 
-  if (payload.event === 'provider_failed' || payload.event === 'all_providers_failed') {
+  if (
+    payload.event === 'provider_failed' ||
+    payload.event === 'all_providers_failed' ||
+    payload.event === 'primary_failed'
+  ) {
     console.warn(`[PlayerAnalytics:${payload.event}]`, stamped);
   } else {
     console.info(`[PlayerAnalytics:${payload.event}]`, stamped);

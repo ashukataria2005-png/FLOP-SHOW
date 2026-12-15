@@ -1,4 +1,4 @@
-export type ProviderId = 'bingeapi' | 'embedwave' | 'vidprime';
+export type ProviderId = 'moonflix' | 'bingeapi' | 'embedwave' | 'vidprime';
 
 export interface ProviderRemoteConfig {
   id: ProviderId;
@@ -25,6 +25,7 @@ export interface StreamMediaRequest {
   themeColor?: string;
   /**
    * Optional sub-server hint:
+   * - Moonflix: 'nitno' | 'ranger' | 'hexon' | 'player'
    * - EmbedWave: 'nxsha' | 'cinesrc' | 'videasy'
    * - BingeAPI: comma-separated server order override
    */

@@ -55,6 +55,11 @@ class MainActivity : Activity() {
             "gstatic.com"
         )
         private val DEFAULT_EMBED_HOST_SUFFIXES = listOf(
+            "vidout.pages.dev",
+            "rozgarlelo.modiplay.xyz",
+            "nxsha.space",
+            "player.moonflix.website",
+            "peachify.net",
             "bingeapi.st",
             "embedwave.cc",
             "vidprime.top"

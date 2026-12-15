@@ -353,6 +353,10 @@ export async function saveSourceEngineConfig(next: {
       : current.testTmdbId;
 
   const featureFlags: StreamFeatureFlags = {
+    enableHindiPrimaryProvider:
+      typeof next.featureFlags?.enableHindiPrimaryProvider === 'boolean'
+        ? next.featureFlags.enableHindiPrimaryProvider
+        : current.featureFlags?.enableHindiPrimaryProvider ?? DEFAULT_REMOTE_STREAM_CONFIG.featureFlags.enableHindiPrimaryProvider,
     enableAutoFailover:
       typeof next.featureFlags?.enableAutoFailover === 'boolean'
         ? next.featureFlags.enableAutoFailover
@@ -763,10 +767,11 @@ function appendGuaranteedFallbacks(
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'bingeapi') return 2;
-    if (s.provider === 'embedwave') return 3;
-    if (s.provider === 'vidprime') return 4;
-    return 5;
+    if (s.provider === 'moonflix') return 2;
+    if (s.provider === 'bingeapi') return 3;
+    if (s.provider === 'embedwave') return 4;
+    if (s.provider === 'vidprime') return 5;
+    return 6;
   };
 
   const merged = [

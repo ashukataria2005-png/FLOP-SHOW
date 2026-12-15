@@ -1,6 +1,7 @@
 import { ProviderId, ProviderRemoteConfig } from './StreamSource.js';
 
 export interface StreamFeatureFlags {
+  enableHindiPrimaryProvider: boolean;
   enableAutoFailover: boolean;
   forceLegacyVidPrime: boolean;
   allowManualServerSwitch: boolean;
@@ -17,11 +18,33 @@ export const REMOTE_STREAM_CONFIG_STORAGE_KEY = 'flopshow_remote_stream_config_v
 export const DEFAULT_REMOTE_STREAM_CONFIG: RemoteStreamConfig = {
   configVersion: 1,
   featureFlags: {
+    enableHindiPrimaryProvider: true,
     enableAutoFailover: true,
     forceLegacyVidPrime: false,
     allowManualServerSwitch: true,
   },
   providers: [
+    {
+      id: 'moonflix',
+      name: 'Moonflix',
+      enabled: true,
+      priority: 0,
+      baseUrl: 'https://vidout.pages.dev',
+      allowedHosts: [
+        'vidout.pages.dev',
+        'player.moonflix.website',
+        'peachify.net',
+        'rozgarlelo.modiplay.xyz',
+        'nxsha.space',
+        'gzip.rousav.tech',
+        'img.rousav.tech',
+        'moon2377-001-site1.itempurl.com',
+      ],
+      timeoutMs: 10000,
+      maxAttempts: 2,
+      cooldownMs: 600_000,
+      defaultParams: {},
+    },
     {
       id: 'bingeapi',
       name: 'BingeAPI',
@@ -97,10 +120,34 @@ function cloneDefaultConfig(): RemoteStreamConfig {
 
 function normalizeProviderId(raw: unknown): ProviderId | null {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (s === 'bingeapi' || s === 'embedwave' || s === 'vidprime') {
+  if (s === 'moonflix' || s === 'bingeapi' || s === 'embedwave' || s === 'vidprime') {
     return s;
   }
   return null;
+}
+
+function normalizeStreamFeatureFlags(
+  rawFlags: Record<string, unknown>,
+  defaults: StreamFeatureFlags
+): StreamFeatureFlags {
+  return {
+    enableHindiPrimaryProvider:
+      typeof rawFlags.enableHindiPrimaryProvider === 'boolean'
+        ? rawFlags.enableHindiPrimaryProvider
+        : defaults.enableHindiPrimaryProvider,
+    enableAutoFailover:
+      typeof rawFlags.enableAutoFailover === 'boolean'
+        ? rawFlags.enableAutoFailover
+        : defaults.enableAutoFailover,
+    forceLegacyVidPrime:
+      typeof rawFlags.forceLegacyVidPrime === 'boolean'
+        ? rawFlags.forceLegacyVidPrime
+        : defaults.forceLegacyVidPrime,
+    allowManualServerSwitch:
+      typeof rawFlags.allowManualServerSwitch === 'boolean'
+        ? rawFlags.allowManualServerSwitch
+        : defaults.allowManualServerSwitch,
+  };
 }
 
 function sanitizeBaseUrl(raw: unknown, fallback: string): string {
@@ -146,20 +193,7 @@ export function normalizeRemoteStreamConfig(raw?: unknown): RemoteStreamConfig {
   if (!isRecord(raw)) return def;
 
   const rawFlags = isRecord(raw.featureFlags) ? raw.featureFlags : {};
-  const featureFlags: StreamFeatureFlags = {
-    enableAutoFailover:
-      typeof rawFlags.enableAutoFailover === 'boolean'
-        ? rawFlags.enableAutoFailover
-        : def.featureFlags.enableAutoFailover,
-    forceLegacyVidPrime:
-      typeof rawFlags.forceLegacyVidPrime === 'boolean'
-        ? rawFlags.forceLegacyVidPrime
-        : def.featureFlags.forceLegacyVidPrime,
-    allowManualServerSwitch:
-      typeof rawFlags.allowManualServerSwitch === 'boolean'
-        ? rawFlags.allowManualServerSwitch
-        : def.featureFlags.allowManualServerSwitch,
-  };
+  const featureFlags = normalizeStreamFeatureFlags(rawFlags, def.featureFlags);
 
   const defaultsById = new Map<ProviderId, ProviderRemoteConfig>(
     def.providers.map((p) => [p.id, p])

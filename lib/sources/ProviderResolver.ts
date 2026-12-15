@@ -108,9 +108,12 @@ export class ProviderResolver {
     req: StreamMediaRequest,
     options?: { ignoreCooldowns?: boolean; excludeAttemptedExhausted?: boolean }
   ): ProviderRemoteConfig[] {
-    const { forceLegacyVidPrime } = this.config.featureFlags;
+    const { forceLegacyVidPrime, enableHindiPrimaryProvider } = this.config.featureFlags;
     const candidates = this.config.providers.filter((provider) => {
       const isForcedLegacy = forceLegacyVidPrime && provider.id === 'vidprime';
+      if (provider.id === 'moonflix' && !enableHindiPrimaryProvider && !isForcedLegacy) {
+        return false;
+      }
       if (!provider.enabled && !isForcedLegacy) return false;
 
       const adapter = getStreamAdapter(provider.id);

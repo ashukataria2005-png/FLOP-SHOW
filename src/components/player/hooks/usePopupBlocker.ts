@@ -74,6 +74,7 @@ export function usePopupBlocker(
         ...dynamicConfigHosts,
       ])
     );
+    const blockedAdHostSuffixes = ['llvpn.com', 'vidly.pro'];
 
     const isDocumentFullscreen = (): boolean =>
       Boolean(
@@ -89,7 +90,11 @@ export function usePopupBlocker(
       try {
         const parsed = new URL(trimmed, window.location.origin);
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-        return isHostWhitelisted(parsed.hostname, combinedAllowedHosts);
+        const host = parsed.hostname.toLowerCase();
+        if (blockedAdHostSuffixes.some((adHost) => host === adHost || host.endsWith(`.${adHost}`))) {
+          return false;
+        }
+        return isHostWhitelisted(host, combinedAllowedHosts);
       } catch {
         return false;
       }

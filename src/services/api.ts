@@ -1128,6 +1128,46 @@ export const api = {
   // SOURCE ENGINE V2 (/api/sources/*)
   // --------------------------------------------------------------------------
   sources: {
+    async resolveMoonflix(params: {
+      contentId?: string;
+      tmdbId: string | number;
+      type: 'movie' | 'tv';
+      season?: number;
+      episode?: number;
+      bypassCache?: boolean;
+    }) {
+      const res = await request<{
+        success: boolean;
+        enabled: boolean;
+        skippedByFlag?: boolean;
+        tmdbId: string;
+        mediaType: 'movie' | 'tv';
+        season?: number;
+        episode?: number;
+        available: boolean;
+        hasHindi: boolean;
+        hasOriginal: boolean;
+        audioLanguages: string[];
+        selectedAudio: 'hindi' | 'original' | 'none';
+        serverUsed: string;
+        hlsUrl: string | null;
+        proxiedManifestUrl: string | null;
+        embedUrl: string | null;
+        servers: Array<{ id: 'nitno' | 'ranger' | 'hexon'; url: string; ok: boolean }>;
+        cached: boolean;
+        upstreamError: boolean;
+      }>('/sources/moonflix/resolve', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+      return {
+        ...res,
+        proxiedManifestUrl: res.proxiedManifestUrl
+          ? resolveMediaUrl(res.proxiedManifestUrl, API_BASE_URL)
+          : null,
+      };
+    },
+
     async authorizeStream(params: {
       contentId: string;
       season?: number;
@@ -1212,6 +1252,7 @@ export const api = {
         success: boolean;
         configVersion?: number;
         featureFlags?: {
+          enableHindiPrimaryProvider: boolean;
           enableAutoFailover: boolean;
           forceLegacyVidPrime: boolean;
           allowManualServerSwitch: boolean;
@@ -1237,6 +1278,7 @@ export const api = {
       configVersion?: number;
       strategy?: SourceStrategy;
       featureFlags?: {
+        enableHindiPrimaryProvider: boolean;
         enableAutoFailover: boolean;
         forceLegacyVidPrime: boolean;
         allowManualServerSwitch: boolean;

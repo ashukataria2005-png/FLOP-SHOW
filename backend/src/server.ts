@@ -17,6 +17,7 @@ import { monetizationRouter } from './routes/monetizationRoutes.js';
 import { subscriptionRouter } from './routes/subscriptionRoutes.js';
 import { watchPassRouter } from './routes/watchPassRoutes.js';
 import { sourcesRouter } from './routes/sourcesRoutes.js';
+import { moonflixProxyRouter } from './routes/moonflixProxyRoutes.js';
 import { promoRouter } from './routes/promoRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { authRateLimiter } from './middlewares/rateLimitMiddleware.js';
@@ -337,6 +338,7 @@ export function createServer(): Express {
   app.use('/api/monetization', monetizationRouter);
   app.use('/api/subscriptions', subscriptionRouter);
   app.use('/api/watch-passes', watchPassRouter);
+  app.use('/api/sources/moonflix', moonflixProxyRouter);
   app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
 

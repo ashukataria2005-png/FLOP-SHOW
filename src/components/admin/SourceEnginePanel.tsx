@@ -694,6 +694,16 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
           gap: '12px',
         }}
       >
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: featureFlags.enableHindiPrimaryProvider ? '#34D399' : '#E5E7EB', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={featureFlags.enableHindiPrimaryProvider}
+            onChange={(e) => setFeatureFlags((f) => ({ ...f, enableHindiPrimaryProvider: e.target.checked }))}
+            style={{ accentColor: '#10B981', cursor: 'pointer' }}
+          />
+          <span><strong>Enable Hindi Primary Layer</strong> (Moonflix -&gt; BingeAPI -&gt; EmbedWave)</span>
+        </label>
+
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#E5E7EB', cursor: 'pointer' }}>
           <input
             type="checkbox"

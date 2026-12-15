@@ -66,6 +66,7 @@ export interface MediaPlayerSource {
   servers?: PlayerServerOption[];
   activeServerId?: string;
   fallbackEmbedUrl?: string;
+  skipPrerollAd?: boolean;
   audioTracks?: Array<{
     index: number;
     label: string;
@@ -101,18 +102,18 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 }) => {
   const { saveWatchProgress, showToast, adsConfig } = useApp();
   const [showPrerollAd, setShowPrerollAd] = useState<boolean>(() =>
-    Boolean(source && source.mediaType === 'MAIN' && shouldPlayFirstPartyAd(adsConfig, source.contentId))
+    Boolean(source && !source.skipPrerollAd && source.mediaType === 'MAIN' && shouldPlayFirstPartyAd(adsConfig, source.contentId))
   );
 
   // Re-evaluate first-party Admin pre-roll ad whenever a new title/episode playback starts
   useEffect(() => {
-    if (!source || source.mediaType !== 'MAIN') {
+    if (!source || source.skipPrerollAd || source.mediaType !== 'MAIN') {
       setShowPrerollAd(false);
       return;
     }
     const shouldPlay = shouldPlayFirstPartyAd(adsConfig, source.contentId);
     setShowPrerollAd(shouldPlay);
-  }, [source?.url, source?.contentId, source?.episodeId, source?.mediaType]);
+  }, [source?.url, source?.contentId, source?.episodeId, source?.mediaType, source?.skipPrerollAd]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<HlsType | null>(null);

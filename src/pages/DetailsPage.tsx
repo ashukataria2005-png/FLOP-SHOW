@@ -27,7 +27,10 @@ import {
 import {
   EMBEDWAVE_SUB_SERVERS,
   EmbedWaveSubServer,
+  MOONFLIX_SUB_SERVERS,
+  MoonflixSubServer,
 } from '../../lib/sources/adapters/index';
+import { moonflixTitleCache } from '../../lib/sources/moonflixTitleCache';
 import {
   RemoteStreamConfig,
   extractAllowedHostsFromConfig,
@@ -85,6 +88,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     isOwned,
     openPlanSelector,
     startPlaying,
+    playMedia,
     playTrailer,
     inMyList,
     toggleMyList,
@@ -195,6 +199,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const [activeProviderId, setActiveProviderId] = useState<ProviderId>('bingeapi');
   const [activeAttemptNumber, setActiveAttemptNumber] = useState<number>(1);
   const [activeSubServer, setActiveSubServer] = useState<EmbedWaveSubServer | undefined>(undefined);
+  const [activeMoonflixServer, setActiveMoonflixServer] = useState<MoonflixSubServer | undefined>(undefined);
   const [allProvidersFailed, setAllProvidersFailed] = useState<boolean>(false);
   const [isServerMenuOpen, setIsServerMenuOpen] = useState<boolean>(false);
   const [showReportForm, setShowReportForm] = useState<boolean>(false);
@@ -1132,6 +1137,167 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           authorizedStreamsRef.current.set(currentItem.id, authRes.sources);
         }
 
+        const enableHindiPrimary =
+          remoteStreamConfig.featureFlags.enableHindiPrimaryProvider &&
+          !remoteStreamConfig.featureFlags.forceLegacyVidPrime;
+
+        // Primary Hindi Layer: Moonflix -> Original -> untouched BingeAPI -> EmbedWave fallback
+        if (
+          enableHindiPrimary &&
+          canonicalIds.isValidTmdb &&
+          canonicalIds.tmdbId &&
+          (allowCooldownBypass ||
+            (!providerCooldownStore.isInCooldown('moonflix') &&
+              moonflixTitleCache.shouldAttemptPrimary({
+                tmdbId: canonicalIds.tmdbId,
+                mediaType: req.mediaType,
+                season: req.season,
+                episode: req.episode,
+              })))
+        ) {
+          const moonStartedAt = Date.now();
+          try {
+            const moonRes = await Promise.race([
+              api.sources.resolveMoonflix({
+                contentId: currentItem.id,
+                tmdbId: canonicalIds.tmdbId,
+                type: req.mediaType,
+                season: req.season,
+                episode: req.episode,
+                bypassCache: allowCooldownBypass,
+              }),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 11_000)),
+            ]);
+
+            if (moonRes && !moonRes.skippedByFlag) {
+              if (!moonRes.upstreamError) {
+                moonflixTitleCache.recordValidResult({
+                  tmdbId: canonicalIds.tmdbId,
+                  mediaType: req.mediaType,
+                  season: req.season,
+                  episode: req.episode,
+                  available: moonRes.available,
+                  hasHindi: moonRes.hasHindi,
+                  hasOriginal: moonRes.hasOriginal,
+                  audioLanguages: moonRes.audioLanguages,
+                  selectedAudio: moonRes.selectedAudio,
+                  serverUsed: moonRes.serverUsed,
+                  hlsUrl: moonRes.hlsUrl,
+                  embedUrl: moonRes.embedUrl,
+                  upstreamError: false,
+                });
+              }
+
+              if (moonRes.available && !moonRes.hasHindi) {
+                emitPlayerAnalyticsEvent({
+                  event: 'hindi_unavailable',
+                  contentId: currentItem.id,
+                  tmdbId: canonicalIds.tmdbId,
+                  mediaType: req.mediaType,
+                  providerId: 'moonflix',
+                  selectedAudio: moonRes.selectedAudio === 'original' ? 'original' : 'none',
+                  serverUsed: moonRes.serverUsed,
+                });
+              }
+
+              // Priority 1: Ad-free Hindi-defaulted native HLS stream inside FLOPSHOW MediaPlayer
+              if (moonRes.available && moonRes.proxiedManifestUrl) {
+                const fallbackServers = Array.isArray(authRes.sources)
+                  ? authRes.sources.filter((s) => s.provider !== 'moonflix')
+                  : [];
+                const primaryServerLabel = moonRes.hasHindi
+                  ? 'Hindi HD (Primary)'
+                  : 'Original HD (Primary)';
+                const orderedServers = [
+                  {
+                    id: `moonflix-hls-${req.mediaType}-${canonicalIds.tmdbId}`,
+                    label: primaryServerLabel,
+                    provider: 'moonflix',
+                    quality: '1080p',
+                    kind: 'hls' as const,
+                    url: moonRes.proxiedManifestUrl,
+                  },
+                  ...fallbackServers,
+                ];
+                stopInlinePlaybackToBanner();
+                playMedia({
+                  title: currentItem.title,
+                  subtitle: targetEp ? `S${req.season} E${req.episode} • ${targetEp.title}` : undefined,
+                  mediaType: 'MAIN',
+                  url: moonRes.proxiedManifestUrl,
+                  poster: targetEp?.thumbnailUrl || currentItem.backdropUrl || currentItem.posterUrl,
+                  contentId: currentItem.id,
+                  episodeId: targetEp?.id,
+                  initialTimeSeconds: resumeSec,
+                  format: 'hls',
+                  tmdbId: canonicalIds.tmdbId,
+                  seasonNumber: req.season,
+                  episodeNumber: req.episode,
+                  servers: orderedServers,
+                  activeServerId: orderedServers[0].id,
+                  fallbackEmbedUrl: fallbackServers[0]?.url,
+                  skipPrerollAd: true,
+                });
+                return;
+              }
+
+              // Priority 2: Verified ad-safe Moonflix secondary iframe server (Nitno / Ranger / Hexon)
+              if (moonRes.available && moonRes.embedUrl) {
+                resolverRef.current.startSession(req, { allowCooldownBypass });
+                activateAttempt(
+                  {
+                    providerId: 'moonflix',
+                    providerName: moonRes.hasHindi ? 'Moonflix (Hindi)' : 'Moonflix',
+                    url: moonRes.embedUrl,
+                    allowedHosts: allowedEmbedHosts,
+                    supportsPostMessage: false,
+                    timeoutMs: 10000,
+                  },
+                  1,
+                  {
+                    mediaType: req.mediaType,
+                    season: req.season,
+                    episode: req.episode,
+                  }
+                );
+                return;
+              }
+            }
+
+            // Moonflix unavailable, timed out, or errored -> advance straight to BingeAPI -> EmbedWave
+            const failReason = !moonRes
+              ? 'timeout'
+              : moonRes.upstreamError
+                ? 'upstream_error'
+                : 'no_source';
+            if (!moonRes || moonRes.upstreamError) {
+              providerCooldownStore.markCooldown('moonflix', failReason, 180_000);
+            }
+            emitPlayerAnalyticsEvent({
+              event: 'primary_failed',
+              contentId: currentItem.id,
+              tmdbId: canonicalIds.tmdbId,
+              mediaType: req.mediaType,
+              providerId: 'moonflix',
+              reason: failReason,
+              durationMs: Math.max(1, Date.now() - moonStartedAt),
+              fallbackTo: 'bingeapi',
+            });
+          } catch (moonErr: unknown) {
+            providerCooldownStore.markCooldown('moonflix', 'resolve_exception', 180_000);
+            emitPlayerAnalyticsEvent({
+              event: 'primary_failed',
+              contentId: currentItem.id,
+              tmdbId: canonicalIds.tmdbId,
+              mediaType: req.mediaType,
+              providerId: 'moonflix',
+              reason: moonErr instanceof Error ? moonErr.message : 'resolve_error',
+              durationMs: Math.max(1, Date.now() - moonStartedAt),
+              fallbackTo: 'bingeapi',
+            });
+          }
+        }
+
         const firstAttempt = allowCooldownBypass
           ? resolverRef.current.resetForManualRetry(req)
           : resolverRef.current.startSession(req);
@@ -1194,9 +1360,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     return true;
   };
 
-  const handleManualSwitchProvider = (providerId: ProviderId, subServer?: EmbedWaveSubServer) => {
-    if (subServer) {
-      setActiveSubServer(subServer);
+  const handleManualSwitchProvider = (
+    providerId: ProviderId,
+    subServer?: EmbedWaveSubServer | MoonflixSubServer
+  ) => {
+    if (providerId === 'embedwave' && subServer) {
+      setActiveSubServer(subServer as EmbedWaveSubServer);
+    } else if (providerId === 'moonflix' && subServer) {
+      setActiveMoonflixServer(subServer as MoonflixSubServer);
     }
     const switched = resolverRef.current.switchToProvider(providerId, subServer);
     if (!switched) {
@@ -1415,7 +1586,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             title={currentItem.title}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
-            referrerPolicy="origin"
+            sandbox={
+              activeBuiltSource?.providerId === 'moonflix'
+                ? 'allow-scripts allow-same-origin allow-presentation'
+                : undefined
+            }
+            referrerPolicy={activeBuiltSource?.providerId === 'moonflix' ? 'no-referrer' : 'origin'}
             loading="eager"
             onLoad={() => {
               iframeLoadedRef.current = true;
@@ -1578,6 +1754,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                           fontSize: '12px',
                         }}
                       >
+                        <option value="moonflix">Moonflix (Hindi Primary)</option>
                         <option value="bingeapi">BingeAPI</option>
                         <option value="embedwave">EmbedWave</option>
                         <option value="vidprime">VidPrime (Legacy)</option>
@@ -1818,6 +1995,38 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                         </button>
                       );
                     })}
+
+                    {manualSwitchOptions.some((o) => o.id === 'moonflix') && (
+                      <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '6px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#9CA3AF', marginBottom: '4px', textTransform: 'uppercase' }}>
+                          Moonflix Mirror
+                        </div>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {MOONFLIX_SUB_SERVERS.map((srv) => {
+                            const selected = activeProviderId === 'moonflix' && activeMoonflixServer === srv;
+                            return (
+                              <button
+                                key={srv}
+                                type="button"
+                                onClick={() => handleManualSwitchProvider('moonflix', srv)}
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: '5px',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  backgroundColor: selected ? 'rgba(52, 211, 153, 0.25)' : 'rgba(255, 255, 255, 0.06)',
+                                  border: selected ? '1px solid rgba(52, 211, 153, 0.6)' : '1px solid rgba(255, 255, 255, 0.1)',
+                                  color: selected ? '#6EE7B7' : '#D1D5DB',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {srv}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {manualSwitchOptions.some((o) => o.id === 'embedwave') && (
                       <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '6px' }}>

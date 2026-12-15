@@ -184,6 +184,7 @@ sourcesRouter.post(
         ? buildProviderChain(lookupId, mediaType, season, episode, {
             imdbId,
             forceLegacyVidPrime: remoteConfig.featureFlags.forceLegacyVidPrime,
+            enableHindiPrimaryProvider: remoteConfig.featureFlags.enableHindiPrimaryProvider,
           })
         : [];
 

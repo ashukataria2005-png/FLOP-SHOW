@@ -5,6 +5,7 @@ import { userRepository, UserRecord } from '../repositories/userRepository.js';
 import { walletRepository } from '../repositories/walletRepository.js';
 import { getAdapter } from '../db/adapter.js';
 import { config } from '../config/env.js';
+import { sessionService } from './sessionService.js';
 
 export const ALL_ADMIN_PERMISSIONS: string[] = [
   'analytics',
@@ -130,7 +131,7 @@ export const authService = {
       throw err;
     }
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(params.password, salt);
     const id = `user-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
@@ -199,7 +200,14 @@ export const authService = {
 
     const userRecord = await userRepository.findByEmailOrPhone(rawInput);
     if (!userRecord) {
-      const err = new Error('Invalid email, mobile number or password.');
+      const err = new Error('Invalid credentials.');
+      (err as any).statusCode = 401;
+      throw err;
+    }
+
+    const match = await bcrypt.compare(params.password, userRecord.password_hash);
+    if (!match) {
+      const err = new Error('Invalid credentials.');
       (err as any).statusCode = 401;
       throw err;
     }
@@ -207,13 +215,6 @@ export const authService = {
     if (userRecord.status !== 'ACTIVE') {
       const err = new Error(`Account is ${userRecord.status.toLowerCase()}.`);
       (err as any).statusCode = 403;
-      throw err;
-    }
-
-    const match = await bcrypt.compare(params.password, userRecord.password_hash);
-    if (!match) {
-      const err = new Error('Invalid email or password.');
-      (err as any).statusCode = 401;
       throw err;
     }
 
@@ -280,7 +281,7 @@ export const authService = {
 
     if (!targetAdmin) {
       console.warn(`[authService.adminLogin] No admin record found for "${cleanId}"`);
-      const err = new Error('No administrator account found for that email or ID. Please contact support.');
+      const err = new Error('Invalid credentials.');
       (err as any).statusCode = 401;
       throw err;
     }
@@ -288,23 +289,8 @@ export const authService = {
     // SUPER ADMIN IMMUNITY: If identified as Super Admin, their account is always ACTIVE.
     // This prevents stale DB status from locking out the primary administrator.
     const isSuperAdmin = isSuperAdminUser(targetAdmin);
-    if (isSuperAdmin && targetAdmin.status !== 'ACTIVE') {
-      console.warn(`[authService.adminLogin] Super Admin had non-ACTIVE status ("${targetAdmin.status}"). Forcing ACTIVE for login...`);
-      const now = new Date().toISOString();
-      await db.run(
-        `UPDATE users SET status = 'ACTIVE', is_super_admin = 1, updated_at = ? WHERE id = ?;`,
-        [now, targetAdmin.id]
-      );
-      targetAdmin.status = 'ACTIVE';
-    }
 
-    if (targetAdmin.status !== 'ACTIVE') {
-      const err = new Error(`Administrator account is ${targetAdmin.status.toLowerCase()}. Access denied.`);
-      (err as any).statusCode = 403;
-      throw err;
-    }
-
-    // Validate password:
+    // Validate password BEFORE disclosing account status:
     // Priority 1: Config env password match (for Super Admin or root input)
     let passwordMatches = Boolean(
       (isRootAdminInput || isSuperAdmin) &&
@@ -322,8 +308,24 @@ export const authService = {
 
     if (!passwordMatches) {
       console.warn(`[authService.adminLogin] Password verification failed for "${cleanId}"`);
-      const err = new Error('Incorrect password. Please check your admin password and try again.');
+      const err = new Error('Invalid credentials.');
       (err as any).statusCode = 401;
+      throw err;
+    }
+
+    if (isSuperAdmin && targetAdmin.status !== 'ACTIVE') {
+      console.warn(`[authService.adminLogin] Super Admin had non-ACTIVE status ("${targetAdmin.status}"). Forcing ACTIVE for login...`);
+      const now = new Date().toISOString();
+      await db.run(
+        `UPDATE users SET status = 'ACTIVE', is_super_admin = 1, updated_at = ? WHERE id = ?;`,
+        [now, targetAdmin.id]
+      );
+      targetAdmin.status = 'ACTIVE';
+    }
+
+    if (targetAdmin.status !== 'ACTIVE') {
+      const err = new Error(`Administrator account is ${targetAdmin.status.toLowerCase()}. Access denied.`);
+      (err as any).statusCode = 403;
       throw err;
     }
 
@@ -339,7 +341,10 @@ export const authService = {
     return { user: safeUser, token };
   },
 
-  generateToken(user: SafeUser): string {
+  generateToken(
+    user: SafeUser,
+    sessionMeta?: { sessionId?: string; sessionVersion?: number }
+  ): string {
     return jwt.sign(
       {
         id: user.id,
@@ -347,6 +352,10 @@ export const authService = {
         role: user.role,
         is_super_admin: Boolean(user.is_super_admin),
         permissions: user.permissions || [],
+        ...(sessionMeta?.sessionId ? { sid: sessionMeta.sessionId } : {}),
+        ...(typeof sessionMeta?.sessionVersion === 'number'
+          ? { sv: sessionMeta.sessionVersion }
+          : {}),
       },
       config.jwtSecret,
       { expiresIn: config.jwtExpiresIn as any }
@@ -359,6 +368,8 @@ export const authService = {
     role: 'USER' | 'ADMIN';
     is_super_admin?: boolean;
     permissions?: string[];
+    sid?: string;
+    sv?: number;
   } {
     try {
       const payload = jwt.verify(token, config.jwtSecret) as any;
@@ -371,6 +382,8 @@ export const authService = {
         permissions: isSuper
           ? ['*']
           : (Array.isArray(payload.permissions) ? payload.permissions : []),
+        sid: typeof payload.sid === 'string' ? payload.sid : undefined,
+        sv: typeof payload.sv === 'number' ? payload.sv : undefined,
       };
     } catch (err) {
       const error = new Error('Invalid or expired authentication token.');
@@ -412,11 +425,12 @@ export const authService = {
       throw err;
     }
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(newPassword, salt);
     const now = new Date().toISOString();
 
     await userRepository.updatePassword(userId, passwordHash, now);
+    await sessionService.revokeAllUserSessions(userId, 'password_changed');
   },
 
   async updateProfile(userId: string, name: string, email?: string): Promise<SafeUser> {

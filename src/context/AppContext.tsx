@@ -172,6 +172,7 @@ interface AppContextType {
   login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null }) => void;
   signup: (userId: string, name: string, email: string, walletBalance?: number) => void;
   logout: () => void;
+  logoutAllDevices: () => Promise<void>;
   updateProfile: (name: string, email: string) => void;
 
   // Wallet
@@ -1625,6 +1626,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Signed out', 'info');
   };
 
+  const logoutAllDevices = async () => {
+    try {
+      await api.auth.logoutAll();
+    } catch {
+      // Clear local session regardless of network response
+    }
+    tokenStorage.clear();
+    setIsAuthenticated(false);
+    setUser(GUEST_USER);
+    setWalletBalance(0);
+    setTransactions([]);
+    setPurchases([]);
+    setMyList([]);
+    setWatchProgress([]);
+    setUserWatchPasses({ activePasses: [], expiredPasses: [], pendingPasses: [] });
+    setActiveWatchPass(null);
+    setHasActiveWatchPass(false);
+    setActiveSubscription(null);
+    setPendingSubscription(null);
+    setHasActiveSubscription(false);
+    setEntitlementLoading(false);
+    clearCachedEntitlement(user?.id);
+    saveToStorage('flops_user', GUEST_USER);
+    saveToStorage('user', GUEST_USER);
+    saveToStorage('wallet_balance', 0);
+    saveToStorage('purchases', []);
+    saveToStorage('my_list', []);
+    saveToStorage('watch_progress', []);
+    showToast('Signed out from all devices', 'info');
+  };
+
   const updateProfile = (name: string, email: string) => {
     const initials = name.trim().split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || user.avatarInitials;
     const updated = { ...user, name, email, avatarInitials: initials };
@@ -1945,39 +1977,72 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       mediaType: 'movie' | 'tv',
       tmdbIdCandidate?: string,
       season = 1,
-      episodeNum = 1
+      episodeNum = 1,
+      episodeIdParam?: string
     ): Promise<{
       mode: 'hls' | 'mp4' | 'iframe';
       tmdbId?: string;
+      directUrl?: string;
+      directKind?: 'hls' | 'mp4' | 'iframe' | null;
       servers: PlayerServerOption[];
       selectedId: string;
       selectedUrl: string;
     }> => {
-      const lookupId =
-        tmdbIdCandidate && /^\d+$/.test(String(tmdbIdCandidate).trim())
-          ? String(tmdbIdCandidate).trim()
-          : contentId;
+      try {
+        const authRes = await api.sources.authorizeStream({
+          contentId,
+          season,
+          episode: episodeNum,
+          episodeId: episodeIdParam,
+        });
+        const mappedServers: PlayerServerOption[] = (authRes.sources || []).map((item) => ({
+          id: item.id,
+          label: item.label,
+          provider: item.provider,
+          quality: item.quality,
+          kind: item.kind,
+          url: item.url,
+          ...(item.isFallback ? { isFallback: true } : {}),
+        }));
+        return {
+          mode: authRes.directKind || mappedServers[0]?.kind || 'iframe',
+          tmdbId: authRes.tmdbId || tmdbIdCandidate,
+          directUrl: authRes.directUrl || undefined,
+          directKind: authRes.directKind,
+          servers: mappedServers,
+          selectedId: mappedServers[0]?.id || '',
+          selectedUrl: authRes.directUrl || mappedServers[0]?.url || '',
+        };
+      } catch (authErr: any) {
+        if (authErr?.status === 401 || authErr?.status === 403 || authErr?.status === 429) {
+          throw authErr;
+        }
+        const lookupId =
+          tmdbIdCandidate && /^\d+$/.test(String(tmdbIdCandidate).trim())
+            ? String(tmdbIdCandidate).trim()
+            : contentId;
 
-      const remoteCfg = getCachedRemoteStreamConfig();
-      const servers = buildProviderChain(lookupId, mediaType, season, episodeNum, {
-        imdbId: content.extendedDetails?.imdbId,
-        forceLegacyVidPrime: remoteCfg.featureFlags.forceLegacyVidPrime,
-      }).map((item) => ({
-        id: item.id,
-        label: item.label,
-        provider: item.provider,
-        quality: item.quality,
-        kind: item.kind,
-        url: item.url,
-        ...(item.isFallback ? { isFallback: true } : {}),
-      }));
-      return {
-        mode: 'iframe',
-        tmdbId: lookupId,
-        servers,
-        selectedId: servers[0]?.id || '',
-        selectedUrl: servers[0]?.url || '',
-      };
+        const remoteCfg = getCachedRemoteStreamConfig();
+        const servers = buildProviderChain(lookupId, mediaType, season, episodeNum, {
+          imdbId: content.extendedDetails?.imdbId,
+          forceLegacyVidPrime: remoteCfg.featureFlags.forceLegacyVidPrime,
+        }).map((item) => ({
+          id: item.id,
+          label: item.label,
+          provider: item.provider,
+          quality: item.quality,
+          kind: item.kind,
+          url: item.url,
+          ...(item.isFallback ? { isFallback: true } : {}),
+        }));
+        return {
+          mode: 'iframe',
+          tmdbId: lookupId,
+          servers,
+          selectedId: servers[0]?.id || '',
+          selectedUrl: servers[0]?.url || '',
+        };
+      }
     };
 
     try {
@@ -2074,11 +2139,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         'tv',
         resolvedTmdbId,
         ep.seasonNumber || 1,
-        ep.episodeNumber || 1
+        ep.episodeNumber || 1,
+        ep.id
       );
       if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
       if (resolvedStream.servers.length > 0) {
         extractedServers = resolvedStream.servers;
+      }
+      if (!sourceUrl && resolvedStream.directUrl) {
+        sourceUrl = resolvedStream.directUrl;
       }
 
       if (!sourceUrl || sourceUrl.trim() === '') {
@@ -2171,6 +2240,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (resolvedStream.servers.length > 0) {
         extractedServers = resolvedStream.servers;
       }
+      if (!sourceUrl && resolvedStream.directUrl) {
+        sourceUrl = resolvedStream.directUrl;
+      }
 
       if (!sourceUrl || sourceUrl.trim() === '') {
         if (resolvedStream.selectedUrl) {
@@ -2235,7 +2307,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       });
     } catch (playErr: any) {
       exitLandscapeFullscreen();
-      showToast(playErr?.message || 'Unable to start playback. Please try again.', 'error');
+      if (playErr?.status === 401) {
+        showToast('Please sign in to watch this title.', 'info');
+        openAuthModal();
+      } else if (playErr?.status === 403) {
+        showToast(playErr?.message || 'Subscribe or get a Watch Pass to watch this title', 'info');
+        openPlanSelector(content);
+      } else {
+        showToast(playErr?.message || 'Unable to start playback. Please try again.', 'error');
+      }
     }
   };
 
@@ -2327,6 +2407,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         login,
         signup,
         logout,
+        logoutAllDevices,
         updateProfile,
         walletBalance,
         transactions,

@@ -19,6 +19,12 @@ import { watchPassRouter } from './routes/watchPassRoutes.js';
 import { sourcesRouter } from './routes/sourcesRoutes.js';
 import { promoRouter } from './routes/promoRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
+import { authRateLimiter } from './middlewares/rateLimitMiddleware.js';
+import {
+  malformedPayloadErrorHandler,
+  sanitizeRequestMiddleware,
+  securityHeadersMiddleware,
+} from './middlewares/securityMiddleware.js';
 import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
@@ -60,13 +66,16 @@ export function createServer(): Express {
   }
 
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware);
 
-  // Configured CORS origins (supporting Netlify frontend and local dev)
+  // Strict CORS origin allowlist (trusted production domains + configured Capacitor/WebView origins)
   const allowedOrigins = new Set<string>(config.allowedOrigins);
 
   app.use(cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile, curl, server-to-server health checks)
+      // Allow requests with no origin (e.g. mobile native calls, curl, health checks)
       if (!origin) {
         return callback(null, true);
       }
@@ -76,23 +85,18 @@ export function createServer(): Express {
         return callback(null, true);
       }
 
-      // Allow mystakeindia.com and subdomains
+      // Allow mystakeindia.com and subdomains strictly over HTTPS
       if (/^https:\/\/([a-z0-9-]+\.)?mystakeindia\.com$/i.test(cleanOrigin)) {
         return callback(null, true);
       }
 
-      // Allow production Netlify frontend and previews (*.netlify.app)
-      if (/^https:\/\/([a-zA-Z0-9_-]+\.)?netlify\.app$/.test(cleanOrigin)) {
+      // Allow Capacitor / Ionic / Android WebView secure origins
+      if (/^(capacitor|ionic):\/\/localhost$/i.test(cleanOrigin) || cleanOrigin === 'https://localhost') {
         return callback(null, true);
       }
 
-      // Allow production Render frontend and previews (*.onrender.com)
-      if (/^https:\/\/([a-zA-Z0-9_-]+\.)?onrender\.com$/.test(cleanOrigin)) {
-        return callback(null, true);
-      }
-
-      // Always allow local development origins (localhost / 127.0.0.1 on any port)
-      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      // Local development origins allowed in non-production environments
+      if (!config.isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin)) {
         return callback(null, true);
       }
 
@@ -102,10 +106,13 @@ export function createServer(): Express {
     credentials: true,
     optionsSuccessStatus: 204,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform', 'Cache-Control', 'Pragma'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform', 'X-Refresh-Token', 'Cache-Control', 'Pragma'],
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type']
   }));
-  app.use(express.json());
+  app.use(express.json({ limit: '512kb' }));
+  app.use(express.urlencoded({ extended: true, limit: '512kb' }));
+  app.use(malformedPayloadErrorHandler);
+  app.use(sanitizeRequestMiddleware);
   app.use(compression({
     threshold: 1024,
     filter: (req, res) => {
@@ -321,8 +328,8 @@ export function createServer(): Express {
   app.use('/api/wallet', walletRouter);
   app.use('/api/library', libraryRouter);
   // Direct endpoints for admin login & Telegram webhook (placed before authenticated routers)
-  app.post('/api/admin/login', handleAdminLogin);
-  app.post('/api/admin-login', handleAdminLogin);
+  app.post('/api/admin/login', authRateLimiter, handleAdminLogin);
+  app.post('/api/admin-login', authRateLimiter, handleAdminLogin);
   app.post('/api/telegram/webhook', telegramWebhookHandler);
 
   app.use('/api/admin', adminRouter);

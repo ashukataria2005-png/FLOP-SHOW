@@ -60,16 +60,25 @@ export function errorHandler(
   }
 
   // Do not expose stack traces, db queries, or internal details in public responses
-  const message = (statusCode >= 500 && config.isProd)
-    ? 'An unexpected server error occurred.'
-    : (err.message || 'An unexpected server error occurred.');
+  const rawMessage = typeof err.message === 'string' ? err.message : '';
+  const leaksInternalDetails =
+    /(sqlite|postgres|relation\s+"|column\s+"|syntax error|select\s+|insert\s+into|update\s+[^\s]+\s+set|delete\s+from|econn|enotfound|c:\\|\/home\/|\/opt\/|node_modules)/i.test(
+      rawMessage
+    );
+
+  const message =
+    statusCode >= 500 && config.isProd
+      ? 'An unexpected server error occurred.'
+      : config.isProd && leaksInternalDetails
+        ? 'Request could not be completed.'
+        : rawMessage || 'An unexpected server error occurred.';
 
   res.status(statusCode).json({
     code,
     message,
     error: {
       code,
-      message
-    }
+      message,
+    },
   });
 }

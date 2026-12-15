@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { monetizationService } from '../services/monetizationService.js';
+import { recordAdminAuditLog } from '../services/auditLogService.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
 
@@ -56,6 +57,15 @@ monetizationRouter.put('/admin', requireAuth, requireAnyPermission(['monetizatio
       yearlyPrice: finalYearly,
       defaultMoviePrice: finalDefaultMoviePrice,
       defaultSeriesPrice: finalDefaultSeriesPrice,
+    });
+
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'UPDATE_MONETIZATION_CONFIG',
+      targetType: 'monetization',
+      targetId: 'global',
+      details: { mode: updated.mode, defaultMoviePrice: finalDefaultMoviePrice, defaultSeriesPrice: finalDefaultSeriesPrice },
+      req,
     });
 
     res.json({

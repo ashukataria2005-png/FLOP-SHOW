@@ -1107,12 +1107,16 @@ export const adminService = {
       (err as any).statusCode = 404;
       throw err;
     }
-    const passwordHash = await bcrypt.hash(newPlainPassword.trim(), 10);
-    await db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [
-      passwordHash,
-      new Date().toISOString(),
-      userId,
-    ]);
+    const passwordHash = await bcrypt.hash(newPlainPassword.trim(), 12);
+    const nowIso = new Date().toISOString();
+    await db.run(
+      'UPDATE users SET password_hash = ?, session_version = COALESCE(session_version, 1) + 1, updated_at = ? WHERE id = ?',
+      [passwordHash, nowIso, userId]
+    );
+    await db.run(
+      'UPDATE user_sessions SET revoked_at = ?, last_active_at = ? WHERE user_id = ? AND revoked_at IS NULL',
+      [nowIso, nowIso, userId]
+    ).catch(() => {});
   },
 
   async deleteUsers(currentAdminUserId: string | undefined, userIds: string[]): Promise<{ deletedCount: number; message: string }> {

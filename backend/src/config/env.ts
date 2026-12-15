@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 
@@ -28,8 +29,12 @@ const defaultOrigins = [
   'https://mystakeindia.com',
   'https://www.mystakeindia.com',
   'https://flop-show.onrender.com',
+  'https://flop-show-1.onrender.com',
   'https://flop-show-4a14.onrender.com',
-  'https://flop-show.netlify.app'
+  'https://flop-show.netlify.app',
+  'capacitor://localhost',
+  'ionic://localhost',
+  'https://localhost',
 ];
 const envOriginStrings = [
   process.env.FRONTEND_URL,
@@ -59,6 +64,40 @@ const isPostgres = Boolean(
   rawDatabaseUrl && (rawDatabaseUrl.startsWith('postgres://') || rawDatabaseUrl.startsWith('postgresql://'))
 );
 
+const DEV_PLACEHOLDER_JWT_SECRET = 'flopshow_super_secret_dev_key_2026_change_in_production';
+const WEAK_JWT_SECRETS = new Set([
+  DEV_PLACEHOLDER_JWT_SECRET,
+  'secret',
+  'changeme',
+  'password',
+  'jwt_secret',
+  'dev_secret',
+  'test',
+  'flopshow_secret',
+]);
+const rawEnvJwtSecret = (process.env.JWT_SECRET || '').trim();
+const resolvedJwtSecret = rawEnvJwtSecret || DEV_PLACEHOLDER_JWT_SECRET;
+const resolvedPlaybackSigningSecret =
+  process.env.PLAYBACK_SIGNING_SECRET?.trim() ||
+  crypto
+    .createHmac('sha256', resolvedJwtSecret)
+    .update('flopshow-playback-signing-v1')
+    .digest('hex');
+
+export function validateSecurityConfig(): void {
+  if (!isProd) return;
+  if (!rawEnvJwtSecret) {
+    throw new Error(
+      '[Security] FATAL: JWT_SECRET environment variable must be set in production.'
+    );
+  }
+  if (WEAK_JWT_SECRETS.has(rawEnvJwtSecret.toLowerCase()) || rawEnvJwtSecret.length < 32) {
+    throw new Error(
+      '[Security] FATAL: JWT_SECRET is too weak or uses a default placeholder. Provide a strong random secret (>= 32 chars) in production.'
+    );
+  }
+}
+
 export const config = {
   port,
   host: process.env.HOST || '0.0.0.0',
@@ -76,8 +115,10 @@ export const config = {
   uploadDir: process.env.UPLOAD_DIR
     ? path.resolve(process.cwd(), process.env.UPLOAD_DIR)
     : defaultUploadDir,
-  jwtSecret: process.env.JWT_SECRET || 'flopshow_super_secret_dev_key_2026_change_in_production',
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  jwtSecret: resolvedJwtSecret,
+  playbackSigningSecret: resolvedPlaybackSigningSecret,
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '25m',
+  refreshTokenTtlDays: Math.max(1, parseInt(process.env.REFRESH_TOKEN_TTL_DAYS || '14', 10) || 14),
   adminId: process.env.ADMIN_ID || 'Admin',
   adminPassword: process.env.ADMIN_PASSWORD || 'Kataria2005#',
   devAdminEmail: process.env.DEV_ADMIN_EMAIL || 'admin@flopshow.tv',

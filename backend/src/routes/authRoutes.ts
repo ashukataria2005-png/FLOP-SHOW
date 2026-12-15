@@ -1,20 +1,90 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import { authService } from '../services/authService.js';
 import { walletService } from '../services/walletService.js';
+import { sessionService } from '../services/sessionService.js';
+import { config } from '../config/env.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
+import { authRateLimiter } from '../middlewares/rateLimitMiddleware.js';
 
 export const authRouter = Router();
 
+const USER_REFRESH_COOKIE = 'flops_refresh_token';
+const ADMIN_REFRESH_COOKIE = 'flops_admin_refresh_token';
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function setRefreshTokenCookie(res: Response, refreshToken: string, isAdmin = false): void {
+  const name = isAdmin ? ADMIN_REFRESH_COOKIE : USER_REFRESH_COOKIE;
+  res.cookie(name, refreshToken, {
+    httpOnly: true,
+    secure: config.isProd,
+    sameSite: 'strict',
+    path: '/api/auth',
+    maxAge: config.refreshTokenTtlDays * 24 * 60 * 60 * 1000,
+  });
+}
+
+function clearRefreshTokenCookies(res: Response): void {
+  for (const name of [USER_REFRESH_COOKIE, ADMIN_REFRESH_COOKIE]) {
+    res.clearCookie(name, {
+      httpOnly: true,
+      secure: config.isProd,
+      sameSite: 'strict',
+      path: '/api/auth',
+    });
+  }
+}
+
+function extractRefreshToken(req: Request): string {
+  const bodyToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
+  if (bodyToken) return bodyToken;
+
+  const headerToken = typeof req.headers['x-refresh-token'] === 'string'
+    ? req.headers['x-refresh-token'].trim()
+    : '';
+  if (headerToken) return headerToken;
+
+  const cookies = parseCookies(req);
+  const scopeHint = String(req.headers['x-auth-scope'] || req.body?.scope || '').toLowerCase();
+  if (scopeHint === 'admin') {
+    return cookies[ADMIN_REFRESH_COOKIE] || cookies[USER_REFRESH_COOKIE] || '';
+  }
+  return cookies[USER_REFRESH_COOKIE] || cookies[ADMIN_REFRESH_COOKIE] || '';
+}
+
 // POST /api/auth/register
-authRouter.post('/register', async (req, res, next) => {
+authRouter.post('/register', authRateLimiter, async (req, res, next) => {
   try {
-    const { name, email, phone, password } = req.body;
+    const { name, email, phone, password } = req.body || {};
     const result = await authService.register({ name, email, phone, password });
+    const session = await sessionService.createSession(result.user.id, req);
+    const accessToken = authService.generateToken(result.user, {
+      sessionId: session.sessionId,
+      sessionVersion: session.sessionVersion,
+    });
     const wallet = await walletService.getBalance(result.user.id);
 
+    setRefreshTokenCookie(res, session.refreshToken, false);
     res.status(201).json({
       user: result.user,
-      token: result.token,
+      token: accessToken,
+      refreshToken: session.refreshToken,
       wallet,
     });
   } catch (err) {
@@ -23,16 +93,23 @@ authRouter.post('/register', async (req, res, next) => {
 });
 
 // POST /api/auth/login
-authRouter.post('/login', async (req, res, next) => {
+authRouter.post('/login', authRateLimiter, async (req, res, next) => {
   try {
     const { email, username, identifier, phone, password } = req.body || {};
     const finalIdentifier = (username || identifier || email || phone || '').toString().trim();
     const result = await authService.login({ email: finalIdentifier, password });
+    const session = await sessionService.createSession(result.user.id, req);
+    const accessToken = authService.generateToken(result.user, {
+      sessionId: session.sessionId,
+      sessionVersion: session.sessionVersion,
+    });
     const wallet = await walletService.getBalance(result.user.id);
 
+    setRefreshTokenCookie(res, session.refreshToken, result.user.role === 'ADMIN');
     res.json({
       user: result.user,
-      token: result.token,
+      token: accessToken,
+      refreshToken: session.refreshToken,
       wallet,
     });
   } catch (err) {
@@ -41,11 +118,10 @@ authRouter.post('/login', async (req, res, next) => {
 });
 
 // POST /api/auth/admin-login (and aliases)
-export const handleAdminLogin = async (req: any, res: any, next: any) => {
+export const handleAdminLogin = async (req: any, res: any, _next: any) => {
   try {
     const body = req.body || {};
 
-    // Normalize all possible field names and sanitize
     const rawId = (body.adminId || body.id || body.username || body.identifier || body.email || '').toString().trim().toLowerCase();
     const rawPassword = (body.adminPassword || body.password || '').toString();
 
@@ -60,22 +136,25 @@ export const handleAdminLogin = async (req: any, res: any, next: any) => {
       return;
     }
 
-    console.log(`[Admin Login] Attempt for: ${rawId}`);
-
     const result = await authService.adminLogin({
       adminId: rawId,
       adminPassword: rawPassword,
     });
 
-    console.log(`[Admin Login] ✓ Success for: ${rawId} (id=${result.user.id}, is_super_admin=${result.user.is_super_admin})`);
+    const session = await sessionService.createSession(result.user.id, req);
+    const accessToken = authService.generateToken(result.user, {
+      sessionId: session.sessionId,
+      sessionVersion: session.sessionVersion,
+    });
 
+    setRefreshTokenCookie(res, session.refreshToken, true);
     res.json({
       success: true,
       user: result.user,
-      token: result.token,
+      token: accessToken,
+      refreshToken: session.refreshToken,
     });
   } catch (err: any) {
-    console.error(`[Admin Login] ✗ Failed:`, err.message);
     const statusCode = err.statusCode || 500;
     res.status(statusCode).json({
       success: false,
@@ -84,17 +163,38 @@ export const handleAdminLogin = async (req: any, res: any, next: any) => {
              : statusCode === 403 ? 'ACCOUNT_SUSPENDED'
              : statusCode === 400 ? 'MISSING_CREDENTIALS'
              : 'LOGIN_ERROR',
-        message: err.message || 'An unexpected error occurred during login.'
+        message: statusCode === 401 ? 'Invalid credentials.' : (err.message || 'An unexpected error occurred during login.')
       }
     });
   }
 };
 
+authRouter.post('/admin-login', authRateLimiter, handleAdminLogin);
+authRouter.post('/admin/login', authRateLimiter, handleAdminLogin);
 
-authRouter.post('/admin-login', handleAdminLogin);
-authRouter.post('/admin/login', handleAdminLogin);
+// Rate-limited generic-response protection for OTP / password reset endpoints
+authRouter.post('/send-otp', authRateLimiter, async (req, res) => {
+  const { email, phone, identifier } = req.body || {};
+  const target = String(identifier || email || phone || '').trim();
+  if (!target) {
+    res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Email or mobile number is required.' } });
+    return;
+  }
+  res.json({
+    success: true,
+    message: 'If an account matches those details, a verification instruction has been processed.',
+  });
+});
 
-// GET /api/auth/me (with session refresh)
+authRouter.post('/verify-otp', authRateLimiter, (_req, res) => {
+  res.status(400).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
+});
+
+authRouter.post('/reset-password', authRateLimiter, (_req, res) => {
+  res.status(400).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
+});
+
+// GET /api/auth/me (validates session and refreshes short-lived access JWT)
 authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const user = await authService.getUserProfile(req.user!.id);
@@ -104,25 +204,77 @@ authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Respon
     }
 
     const wallet = await walletService.getBalance(user.id);
-    const refreshedToken = authService.generateToken(user);
+    const versionInfo = await sessionService.getUserSessionVersion(user.id);
+    const refreshedToken = authService.generateToken(user, {
+      sessionId: req.user!.sid,
+      sessionVersion: versionInfo?.sessionVersion ?? req.user!.sv,
+    });
     res.json({ user, wallet, token: refreshedToken });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/auth/refresh (extend active session without re-login)
-authRouter.post('/refresh', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+// POST /api/auth/refresh (rotates refresh token with replay-attack revocation + issues fresh short-lived JWT)
+authRouter.post('/refresh', async (req: Request, res: Response, next) => {
   try {
-    const user = await authService.getUserProfile(req.user!.id);
-    if (!user) {
-      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found.' } });
+    const refreshToken = extractRefreshToken(req);
+    if (refreshToken) {
+      const rotated = await sessionService.rotateSession(refreshToken, req);
+      const user = await authService.getUserProfile(rotated.userId);
+      if (!user) {
+        await sessionService.revokeAllUserSessions(rotated.userId, 'missing_user');
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Session invalid.' } });
+        return;
+      }
+      const wallet = await walletService.getBalance(user.id);
+      const accessToken = authService.generateToken(user, {
+        sessionId: rotated.sessionId,
+        sessionVersion: rotated.sessionVersion,
+      });
+      setRefreshTokenCookie(res, rotated.refreshToken, user.role === 'ADMIN');
+      res.json({
+        success: true,
+        user,
+        wallet,
+        token: accessToken,
+        refreshToken: rotated.refreshToken,
+      });
       return;
     }
 
-    const wallet = await walletService.getBalance(user.id);
-    const freshToken = authService.generateToken(user);
-    res.json({ success: true, user, wallet, token: freshToken });
+    // Legacy transition path: if a client holds a valid, unrevoked Bearer access JWT without refresh token yet,
+    // upgrade them once to a rotating session instead of forcing sudden sign-out on live deploy.
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const bearer = authHeader.substring(7).trim();
+      const payload = authService.verifyToken(bearer);
+      const active = await sessionService.isAccessTokenSessionActive(payload.id, payload.sv, payload.sid);
+      if (active) {
+        const user = await authService.getUserProfile(payload.id);
+        if (user) {
+          const session = await sessionService.createSession(user.id, req);
+          const wallet = await walletService.getBalance(user.id);
+          const accessToken = authService.generateToken(user, {
+            sessionId: session.sessionId,
+            sessionVersion: session.sessionVersion,
+          });
+          setRefreshTokenCookie(res, session.refreshToken, user.role === 'ADMIN');
+          res.json({
+            success: true,
+            user,
+            wallet,
+            token: accessToken,
+            refreshToken: session.refreshToken,
+          });
+          return;
+        }
+      }
+    }
+
+    res.status(401).json({
+      error: { code: 'UNAUTHORIZED', message: 'Valid session or refresh token is required.' },
+    });
   } catch (err) {
     next(err);
   }
@@ -142,11 +294,17 @@ authRouter.post('/admin-quick-login', requireAuth, async (req: AuthenticatedRequ
       return;
     }
 
-    const freshToken = authService.generateToken(user);
+    const session = await sessionService.createSession(user.id, req);
+    const freshToken = authService.generateToken(user, {
+      sessionId: session.sessionId,
+      sessionVersion: session.sessionVersion,
+    });
+    setRefreshTokenCookie(res, session.refreshToken, true);
     res.json({
       success: true,
       user,
       token: freshToken,
+      refreshToken: session.refreshToken,
       message: 'Quick login successful.'
     });
   } catch (err) {
@@ -157,9 +315,26 @@ authRouter.post('/admin-quick-login', requireAuth, async (req: AuthenticatedRequ
 // POST /api/auth/change-password
 authRouter.post('/change-password', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body || {};
     await authService.changePassword(req.user!.id, currentPassword, newPassword);
-    res.json({ success: true, message: 'Password changed successfully.' });
+    const user = await authService.getUserProfile(req.user!.id);
+    let freshToken: string | undefined;
+    let refreshToken: string | undefined;
+    if (user) {
+      const session = await sessionService.createSession(user.id, req);
+      freshToken = authService.generateToken(user, {
+        sessionId: session.sessionId,
+        sessionVersion: session.sessionVersion,
+      });
+      refreshToken = session.refreshToken;
+      setRefreshTokenCookie(res, session.refreshToken, user.role === 'ADMIN');
+    }
+    res.json({
+      success: true,
+      message: 'Password changed successfully. Other active sessions have been signed out.',
+      ...(freshToken ? { token: freshToken } : {}),
+      ...(refreshToken ? { refreshToken } : {}),
+    });
   } catch (err) {
     next(err);
   }
@@ -168,7 +343,7 @@ authRouter.post('/change-password', requireAuth, async (req: AuthenticatedReques
 // PUT /api/auth/profile
 authRouter.put('/profile', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
-    const { name, email } = req.body;
+    const { name, email } = req.body || {};
     const user = await authService.updateProfile(req.user!.id, name, email);
     res.json({ success: true, user });
   } catch (err) {
@@ -177,8 +352,25 @@ authRouter.put('/profile', requireAuth, async (req: AuthenticatedRequest, res: R
 });
 
 // POST /api/auth/logout
-authRouter.post('/logout', (_req, res) => {
-  // Stateless JWT: client discards token
-  res.json({ message: 'Signed out successfully.' });
+authRouter.post('/logout', async (req, res) => {
+  const refreshToken = extractRefreshToken(req);
+  if (refreshToken) {
+    await sessionService.revokeSessionByToken(refreshToken);
+  }
+  clearRefreshTokenCookies(res);
+  res.json({ success: true, message: 'Signed out successfully.' });
 });
 
+// POST /api/auth/logout-all (immediately invalidates all sessions & access tokens across all devices)
+authRouter.post('/logout-all', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    await sessionService.revokeAllUserSessions(req.user!.id, 'user_logout_all');
+    clearRefreshTokenCookies(res);
+    res.json({
+      success: true,
+      message: 'Signed out from all devices successfully.',
+    });
+  } catch (err) {
+    next(err);
+  }
+});

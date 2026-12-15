@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { authService, toSafeUser, isSuperAdminUser } from '../services/authService.js';
 import { userRepository } from '../repositories/userRepository.js';
+import { sessionService } from '../services/sessionService.js';
 
 export interface AuthenticatedUser {
   id: string;
@@ -10,6 +11,8 @@ export interface AuthenticatedUser {
   is_super_admin?: boolean;
   permissions?: string[];
   status?: string;
+  sid?: string;
+  sv?: number;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -33,6 +36,20 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
 
   try {
     const payload = authService.verifyToken(token);
+    const sessionActive = await sessionService.isAccessTokenSessionActive(
+      payload.id,
+      payload.sv,
+      payload.sid
+    );
+    if (!sessionActive) {
+      res.status(401).json({
+        error: {
+          code: 'SESSION_REVOKED',
+          message: 'Your session has been revoked or expired. Please sign in again.',
+        },
+      });
+      return;
+    }
 
     // On every admin request, strictly re-verify fresh DB permissions and active status
     if (payload.role === 'ADMIN') {
@@ -71,8 +88,20 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
         is_super_admin: safe.is_super_admin,
         permissions: safe.permissions,
         status: safe.status,
+        sid: payload.sid,
+        sv: payload.sv,
       };
     } else {
+      const statusInfo = await sessionService.getUserSessionVersion(payload.id);
+      if (statusInfo && statusInfo.status === 'SUSPENDED') {
+        res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Your account has been suspended.',
+          },
+        });
+        return;
+      }
       req.user = payload;
     }
 
@@ -87,6 +116,12 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   }
 }
 
+export function assertSelfOrAdmin(req: AuthenticatedRequest, targetUserId: string): boolean {
+  if (!req.user) return false;
+  if (req.user.role === 'ADMIN') return true;
+  return req.user.id === targetUserId;
+}
+
 export async function optionalAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
 
@@ -94,6 +129,15 @@ export async function optionalAuth(req: AuthenticatedRequest, res: Response, nex
     const token = authHeader.substring(7).trim();
     try {
       const payload = authService.verifyToken(token);
+      const sessionActive = await sessionService.isAccessTokenSessionActive(
+        payload.id,
+        payload.sv,
+        payload.sid
+      );
+      if (!sessionActive) {
+        next();
+        return;
+      }
       if (payload.role === 'ADMIN') {
         const freshUser = (await userRepository.findById(payload.id)) ||
           (payload.email ? await userRepository.findByEmail(payload.email) : null);

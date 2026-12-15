@@ -13,7 +13,7 @@ import {
 } from '../components/player/hooks/usePopupBlocker';
 import { isDirectMediaStreamUrl } from '../utils/mediaUrl';
 import { isIndianTvSerial } from '../utils/contentFilters';
-import { DEFAULT_ACCENT_HEX } from '../../lib/sources/providers';
+import { DEFAULT_ACCENT_HEX, NormalizedSourceItem } from '../../lib/sources/providers';
 import {
   BuiltEmbedSource,
   ProviderId,
@@ -97,6 +97,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     entitlementLoading,
     plansEnabled,
     openWatchPassModal,
+    openAuthModal,
     isAuthenticated,
     showToast,
     theme,
@@ -201,6 +202,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const [reportReason, setReportReason] = useState<string>('Stream timed out or failed to load');
   const [reportSubmitting, setReportSubmitting] = useState<boolean>(false);
   const [reportSubmitted, setReportSubmitted] = useState<boolean>(false);
+  const authorizedStreamsRef = useRef<Map<string, NormalizedSourceItem[]>>(new Map());
 
   useEffect(() => {
     const syncRemoteConfig = () => {
@@ -473,17 +475,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   useEffect(() => {
     if (!hasStartedPlayback) return;
-    const routeParam =
-      typeof window !== 'undefined' ? window.location.pathname : currentItem.id;
-    const dbMatchLabel = currentItem?.id ? `matched(${currentItem.id})` : 'none';
-    const rawTmdb = canonicalIds.tmdbId || currentItem.tmdbId || currentItem.tmdb_id || 'NULL';
-    const mediaTypeLabel = currentItem.type === 'series' ? 'tv' : 'movie';
-    console.log(`[id-trace] route param: ${routeParam}`);
-    console.log(`[id-trace] DB lookup: ${dbMatchLabel}`);
-    console.log(`[id-trace] content.id: ${currentItem.id}`);
-    console.log(`[id-trace] content.tmdb_id: ${rawTmdb} | imdb_id: ${canonicalIds.imdbId || 'NULL'}`);
-    console.log(`[id-trace] content.media_type: ${mediaTypeLabel}`);
-    console.log(`[id-trace] final iframe src (${activeProviderId}#${activeAttemptNumber}): ${inlineEmbedUrl}`);
+    if (import.meta.env.DEV) {
+      const routeParam =
+        typeof window !== 'undefined' ? window.location.pathname : currentItem.id;
+      const dbMatchLabel = currentItem?.id ? `matched(${currentItem.id})` : 'none';
+      const rawTmdb = canonicalIds.tmdbId || currentItem.tmdbId || currentItem.tmdb_id || 'NULL';
+      const mediaTypeLabel = currentItem.type === 'series' ? 'tv' : 'movie';
+      console.log(`[id-trace] route param: ${routeParam}`);
+      console.log(`[id-trace] DB lookup: ${dbMatchLabel}`);
+      console.log(`[id-trace] content.id: ${currentItem.id}`);
+      console.log(`[id-trace] content.tmdb_id: ${rawTmdb} | imdb_id: ${canonicalIds.imdbId || 'NULL'}`);
+      console.log(`[id-trace] content.media_type: ${mediaTypeLabel}`);
+      console.log(`[id-trace] final iframe src (${activeProviderId}#${activeAttemptNumber}): ${inlineEmbedUrl}`);
+    }
   }, [
     hasStartedPlayback,
     currentItem.id,
@@ -1021,11 +1025,33 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     };
   }, [stopInlinePlaybackToBanner]);
 
-  const revealInlineEmbed = (episode?: Episode, allowCooldownBypass = false) => {
-    const targetEp = episode || defaultSeriesEpisode;
-    const customUrl = getCustomStreamUrlFor(targetEp);
-    const customEmbedUrl = customUrl && !isDirectMediaStreamUrl(customUrl) ? customUrl : undefined;
+  // Block casual DevTools/view-source inspection shortcuts during active playback
+  useEffect(() => {
+    if (!hasStartedPlayback) return;
+    const handleKeyGuard = (e: KeyboardEvent) => {
+      const key = e.key.toUpperCase();
+      if (
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'I' || key === 'J' || key === 'C')) ||
+        ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'U')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', handleKeyGuard, true);
+    return () => window.removeEventListener('keydown', handleKeyGuard, true);
+  }, [hasStartedPlayback]);
 
+  const revealInlineEmbed = (episode?: Episode, allowCooldownBypass = false) => {
+    if (!isAuthenticated) {
+      setHasStartedPlayback(false);
+      showToast('Please sign in to start watching.', 'info');
+      openAuthModal();
+      return false;
+    }
+
+    const targetEp = episode || defaultSeriesEpisode;
     const saved = getProgress(currentItem.id, targetEp?.id);
     const resumeSec =
       saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
@@ -1050,62 +1076,121 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       }
     );
 
-    if (customEmbedUrl) {
-      const customBuilt: BuiltEmbedSource = {
-        providerId: 'bingeapi',
-        providerName: 'Direct Embed',
-        url: customEmbedUrl,
-        allowedHosts: allowedEmbedHosts,
-        supportsPostMessage: false,
-        timeoutMs: 12000,
-      };
-      setInlineEpisode(targetEp);
-      setHasStartedPlayback(true);
-      setIsInlineRevealed(true);
-      activateAttempt(customBuilt, 1, {
-        mediaType: req.mediaType,
-        season: req.season,
-        episode: req.episode,
-      });
-      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
-      return true;
-    }
-
-    const firstAttempt = allowCooldownBypass
-      ? resolverRef.current.resetForManualRetry(req)
-      : resolverRef.current.startSession(req);
-
-    if (!firstAttempt) {
-      emitPlayerAnalyticsEvent({
-        event: 'provider_failed',
-        contentId: currentItem.id,
-        tmdbId: canonicalIds.tmdbId,
-        imdbId: canonicalIds.imdbId,
-        providerId: remoteStreamConfig.featureFlags.forceLegacyVidPrime ? 'vidprime' : 'bingeapi',
-        attemptNumber: 1,
-        reason: 'missing_id',
-        durationMs: 0,
-      });
-      setInlineEpisode(targetEp);
-      setHasStartedPlayback(true);
-      setIsInlineRevealed(true);
-      setAllProvidersFailed(true);
-      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
-      return true;
-    }
-
     setInlineEpisode(targetEp);
     setHasStartedPlayback(true);
     setIsInlineRevealed(true);
-    activateAttempt(firstAttempt.source, firstAttempt.attemptNumber, {
-      mediaType: req.mediaType,
-      season: req.season,
-      episode: req.episode,
-    });
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    void (async () => {
+      try {
+        const authRes = await api.sources.authorizeStream({
+          contentId: currentItem.id,
+          season: req.season,
+          episode: req.episode,
+          episodeId: targetEp?.id,
+        });
+
+        if (authRes.directUrl && isDirectMediaStreamUrl(authRes.directUrl)) {
+          stopInlinePlaybackToBanner();
+          setLaunchingPlay(true);
+          try {
+            if (currentItem.type === 'series' && targetEp) {
+              await startPlaying(currentItem, targetEp);
+            } else {
+              await startPlaying(currentItem);
+            }
+          } finally {
+            setLaunchingPlay(false);
+          }
+          return;
+        }
+
+        if (authRes.directUrl) {
+          const customBuilt: BuiltEmbedSource = {
+            providerId: 'bingeapi',
+            providerName: 'Direct Embed',
+            url: authRes.directUrl,
+            allowedHosts: allowedEmbedHosts,
+            supportsPostMessage: false,
+            timeoutMs: 12000,
+          };
+          activateAttempt(customBuilt, 1, {
+            mediaType: req.mediaType,
+            season: req.season,
+            episode: req.episode,
+          });
+          return;
+        }
+
+        if (Array.isArray(authRes.sources) && authRes.sources.length > 0) {
+          const mappedByProvider = new Map<string, any>();
+          for (const s of authRes.sources) {
+            if (!mappedByProvider.has(s.provider)) {
+              mappedByProvider.set(s.provider, s);
+            }
+          }
+          authorizedStreamsRef.current.set(currentItem.id, authRes.sources);
+        }
+
+        const firstAttempt = allowCooldownBypass
+          ? resolverRef.current.resetForManualRetry(req)
+          : resolverRef.current.startSession(req);
+
+        const authorizedPrimary = authRes.primarySource;
+        const resolvedAttempt = firstAttempt || (authorizedPrimary
+          ? {
+              source: {
+                providerId: (authorizedPrimary.provider as ProviderId) || 'bingeapi',
+                providerName: authorizedPrimary.label || authorizedPrimary.provider,
+                url: authorizedPrimary.url,
+                allowedHosts: allowedEmbedHosts,
+                supportsPostMessage: authorizedPrimary.provider === 'bingeapi',
+                timeoutMs: 12000,
+              } as BuiltEmbedSource,
+              attemptNumber: 1,
+            }
+          : null);
+
+        if (!resolvedAttempt) {
+          emitPlayerAnalyticsEvent({
+            event: 'provider_failed',
+            contentId: currentItem.id,
+            tmdbId: canonicalIds.tmdbId,
+            imdbId: canonicalIds.imdbId,
+            providerId: remoteStreamConfig.featureFlags.forceLegacyVidPrime ? 'vidprime' : 'bingeapi',
+            attemptNumber: 1,
+            reason: 'missing_id',
+            durationMs: 0,
+          });
+          setAllProvidersFailed(true);
+          return;
+        }
+
+        activateAttempt(resolvedAttempt.source, resolvedAttempt.attemptNumber, {
+          mediaType: req.mediaType,
+          season: req.season,
+          episode: req.episode,
+        });
+      } catch (err: any) {
+        stopInlinePlaybackToBanner();
+        if (err?.status === 401) {
+          showToast('Please sign in to start watching.', 'info');
+          openAuthModal();
+          return;
+        }
+        if (err?.status === 403) {
+          showToast(err?.message || 'Subscribe or get a Watch Pass to watch this title', 'info');
+          openPlanSelector(currentItem);
+          return;
+        }
+        if (err?.status === 429) {
+          showToast(err?.message || 'Too many playback requests. Please wait a moment.', 'error');
+          return;
+        }
+        showToast(err?.message || 'Unable to authorize playback right now.', 'error');
+      }
+    })();
+
     return true;
   };
 
@@ -1161,6 +1246,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const handlePrimaryAction = async () => {
     if (launchingPlay || checkingAccess) return;
+    if (!isAuthenticated) {
+      showToast('Please sign in to start watching.', 'info');
+      openAuthModal();
+      return;
+    }
     if (canWatch) {
       let targetEp = currentItem.type === 'series' ? defaultSeriesEpisode : undefined;
       if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
@@ -1205,6 +1295,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const handlePlayEpisode = async (episode: Episode) => {
     if (launchingPlay) return;
+    if (!isAuthenticated) {
+      showToast('Please sign in to start watching.', 'info');
+      openAuthModal();
+      return;
+    }
     if (canWatch) {
       setHasStartedPlayback(true);
       const customUrl = getCustomStreamUrlFor(episode);
@@ -1300,6 +1395,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       <div
         ref={heroBoxRef}
         className="details-hero-container"
+        onContextMenu={(e) => {
+          if (hasStartedPlayback) e.preventDefault();
+        }}
         style={{
           position: 'relative',
           width: '100%',

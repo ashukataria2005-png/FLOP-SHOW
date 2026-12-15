@@ -1,7 +1,8 @@
 import { Router, Response } from 'express';
 import { mediaService } from '../services/mediaService.js';
 import { contentService } from '../services/contentService.js';
-import { optionalAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
+import { optionalAuth, requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
+import { sanitizePublicContentList } from '../utils/contentSanitizer.js';
 
 export const mediaRouter = Router();
 
@@ -13,12 +14,12 @@ mediaRouter.get('/', async (req, res, next) => {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
     const limit = isAll ? 2000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : undefined);
-    const items = await contentService.listPublished({
+    const items = sanitizePublicContentList(await contentService.listPublished({
       type,
       genreSlug: genre,
       limit,
       all: isAll,
-    });
+    }));
     res.json({ count: items.length, items });
   } catch (err) {
     next(err);
@@ -26,12 +27,18 @@ mediaRouter.get('/', async (req, res, next) => {
 });
 
 // GET /api/media/content/:contentId
-// Optional auth allows public trailers, but enforces ownership for main content
+// Trailers remain public; MAIN stream resolution requires authenticated session + entitlement
 mediaRouter.get('/content/:contentId', optionalAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const mediaType = (req.query.type as 'MAIN' | 'TRAILER') || 'MAIN';
     const userId = req.user?.id;
     const userRole = req.user?.role;
+    if (mediaType === 'MAIN' && !userId) {
+      res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required to play main content.' },
+      });
+      return;
+    }
     const contentId = Array.isArray(req.params.contentId) ? req.params.contentId[0] : req.params.contentId;
     const result = await mediaService.getPlayableContentMedia(contentId, mediaType, userId, userRole);
     res.json(result);
@@ -46,6 +53,12 @@ mediaRouter.get('/episode/:episodeId', optionalAuth, async (req: AuthenticatedRe
     const mediaType = (req.query.type as 'MAIN' | 'TRAILER') || 'MAIN';
     const userId = req.user?.id;
     const userRole = req.user?.role;
+    if (mediaType === 'MAIN' && !userId) {
+      res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required to play episodes.' },
+      });
+      return;
+    }
     const episodeId = Array.isArray(req.params.episodeId) ? req.params.episodeId[0] : req.params.episodeId;
     const result = await mediaService.getPlayableEpisodeMedia(episodeId, mediaType, userId, userRole);
     res.json(result);
@@ -56,7 +69,7 @@ mediaRouter.get('/episode/:episodeId', optionalAuth, async (req: AuthenticatedRe
 
 // GET /api/media/download/content/:contentId
 // Secure server-side download authorization check
-mediaRouter.get('/download/content/:contentId', optionalAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+mediaRouter.get('/download/content/:contentId', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const userId = req.user?.id;
     const userRole = req.user?.role;
@@ -85,7 +98,7 @@ mediaRouter.get('/download/content/:contentId', optionalAuth, async (req: Authen
 });
 
 // GET /api/media/download/episode/:episodeId
-mediaRouter.get('/download/episode/:episodeId', optionalAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+mediaRouter.get('/download/episode/:episodeId', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const userId = req.user?.id;
     const userRole = req.user?.role;

@@ -184,24 +184,24 @@ export const contentRepository = {
       whereParams.push(term, term, term, term, term);
     }
 
-    let orderBy = 'c.featured DESC, c.release_year DESC, c.created_at DESC';
-    if (filters.sortBy === 'newest') {
-      orderBy = 'c.created_at DESC, c.release_year DESC';
-    } else if (filters.sortBy === 'oldest') {
-      orderBy = 'c.created_at ASC, c.release_year ASC';
-    } else if (filters.sortBy === 'title') {
-      orderBy = 'c.title ASC';
-    } else if (filters.sortBy === 'price_asc') {
-      orderBy = 'c.price ASC';
-    } else if (filters.sortBy === 'price_desc') {
-      orderBy = 'c.price DESC';
-    } else if (filters.sortBy === 'priority') {
-      orderBy = 'c.display_priority DESC, c.created_at DESC';
-    }
+    const SORT_COLUMN_MAP: Record<string, string> = {
+      newest: 'c.created_at DESC, c.release_year DESC',
+      oldest: 'c.created_at ASC, c.release_year ASC',
+      title: 'c.title ASC',
+      price_asc: 'c.price ASC',
+      price_desc: 'c.price DESC',
+      priority: 'c.display_priority DESC, c.created_at DESC',
+      featured: 'c.featured DESC, c.release_year DESC, c.created_at DESC',
+    };
+    const orderBy =
+      (filters.sortBy && SORT_COLUMN_MAP[filters.sortBy]) ||
+      'c.featured DESC, c.release_year DESC, c.created_at DESC';
 
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
-    const limit = filters.all ? 10000 : (filters.limit !== undefined ? filters.limit : 1000);
-    const offset = filters.offset || 0;
+    const limit = filters.all
+      ? 10000
+      : Math.min(10000, Math.max(1, Math.trunc(Number(filters.limit ?? 1000) || 1000)));
+    const offset = Math.max(0, Math.trunc(Number(filters.offset ?? 0) || 0));
 
     const sql = `
       SELECT DISTINCT c.*,

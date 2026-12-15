@@ -410,6 +410,22 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
   // ─── ALL HOOKS UNCONDITIONAL — Rules of Hooks requires this ─────────────────
 
+  useEffect(() => {
+    const handleKeyGuard = (e: KeyboardEvent) => {
+      const key = e.key.toUpperCase();
+      if (
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'I' || key === 'J' || key === 'C')) ||
+        ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'U')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', handleKeyGuard, true);
+    return () => window.removeEventListener('keydown', handleKeyGuard, true);
+  }, []);
+
   // Reset zoomMode to 'fit' (scale 1, object-contain) on every new video/episode launch
   useEffect(() => {
     setZoomMode('fit');
@@ -1110,6 +1126,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     <div
       ref={containerRef}
       className={`media-player-container ${isFullscreen ? 'is-fullscreen' : ''} ${cssRotated ? 'is-css-rotated' : ''}`}
+      onContextMenu={(e) => e.preventDefault()}
       onMouseMove={handleUserActivity}
       onTouchStart={handleUserActivity}
       onClick={handleContainerTap}

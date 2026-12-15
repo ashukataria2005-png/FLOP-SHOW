@@ -49,6 +49,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
     user,
     walletBalance,
     logout,
+    logoutAllDevices,
     openAuthModal,
     updateProfile,
     isAuthenticated,
@@ -601,16 +602,26 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
           </div>
 
           {/* Account Switcher / Sign Out */}
-          <div style={{ display: 'flex', gap: '12px' }}>
+          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
             {isAuthenticated ? (
-              <button
-                onClick={logout}
-                className="btn btn-secondary btn-block"
-                style={{ color: '#F87171', borderColor: 'rgba(244, 63, 94, 0.3)' }}
-              >
-                <LogOut size={16} />
-                <span>Sign Out</span>
-              </button>
+              <>
+                <button
+                  onClick={logout}
+                  className="btn btn-secondary btn-block"
+                  style={{ flex: '1 1 180px', color: '#F87171', borderColor: 'rgba(244, 63, 94, 0.3)' }}
+                >
+                  <LogOut size={16} />
+                  <span>Sign Out</span>
+                </button>
+                <button
+                  onClick={() => { void logoutAllDevices(); }}
+                  className="btn btn-secondary btn-block"
+                  style={{ flex: '1 1 200px', color: '#FCA5A5', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+                >
+                  <Shield size={16} />
+                  <span>Log Out From All Devices</span>
+                </button>
+              </>
             ) : (
               <button onClick={openAuthModal} className="btn btn-primary btn-block">
                 <User size={16} />
@@ -2289,14 +2300,24 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                   </div>
                 </div>
                 {isAuthenticated ? (
-                  <button
-                    onClick={logout}
-                    className="btn btn-secondary btn-sm"
-                    style={{ color: '#F87171', borderColor: 'rgba(244, 63, 94, 0.3)' }}
-                  >
-                    <LogOut size={14} />
-                    <span>Sign Out</span>
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      onClick={logout}
+                      className="btn btn-secondary btn-sm"
+                      style={{ color: '#F87171', borderColor: 'rgba(244, 63, 94, 0.3)' }}
+                    >
+                      <LogOut size={14} />
+                      <span>Sign Out</span>
+                    </button>
+                    <button
+                      onClick={() => { void logoutAllDevices(); }}
+                      className="btn btn-secondary btn-sm"
+                      style={{ color: '#FCA5A5', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+                    >
+                      <Shield size={14} />
+                      <span>Log Out From All Devices</span>
+                    </button>
+                  </div>
                 ) : (
                   <button onClick={openAuthModal} className="btn btn-primary btn-sm">
                     <User size={14} />

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { contentService } from '../services/contentService.js';
 import { adminService } from '../services/adminService.js';
 import { homeCurationService } from '../services/homeCurationService.js';
+import { sanitizePublicContentList, sanitizePublicContentRecord } from '../utils/contentSanitizer.js';
 
 export const contentRouter = Router();
 
@@ -16,7 +17,7 @@ contentRouter.use((_req, res, next) => {
 // GET /api/content/featured
 contentRouter.get('/featured', async (_req, res, next) => {
   try {
-    const items = await contentService.getFeatured();
+    const items = sanitizePublicContentList(await contentService.getFeatured());
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ items });
   } catch (err) {
@@ -43,12 +44,12 @@ contentRouter.get('/movies', async (req, res, next) => {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
     const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
-    const items = await contentService.listPublished({
+    const items = sanitizePublicContentList(await contentService.listPublished({
       type: 'MOVIE',
       genreSlug: genre,
       limit,
       all: isAll,
-    });
+    }));
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ count: items.length, items });
   } catch (err) {
@@ -62,12 +63,12 @@ contentRouter.get('/series', async (req, res, next) => {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
     const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
-    const items = await contentService.listPublished({
+    const items = sanitizePublicContentList(await contentService.listPublished({
       type: 'SERIES',
       genreSlug: genre,
       limit,
       all: isAll,
-    });
+    }));
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ count: items.length, items });
   } catch (err) {
@@ -82,7 +83,7 @@ contentRouter.get('/search', async (req, res, next) => {
     const type = req.query.type as 'MOVIE' | 'SERIES' | undefined;
     const genre = req.query.genre as string | undefined;
 
-    const items = await contentService.search(q, { type, genreSlug: genre });
+    const items = sanitizePublicContentList(await contentService.search(q, { type, genreSlug: genre }));
     res.json({ query: q, count: items.length, items });
   } catch (err) {
     next(err);
@@ -99,14 +100,14 @@ contentRouter.get('/', async (req, res, next) => {
     const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
     const offset = req.query.offset ? parseInt(req.query.offset as string, 10) : undefined;
 
-    const items = await contentService.listPublished({
+    const items = sanitizePublicContentList(await contentService.listPublished({
       type,
       genreSlug: genre,
       featured,
       limit,
       offset,
       all: isAll,
-    });
+    }));
 
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ count: items.length, items });
@@ -125,7 +126,7 @@ contentRouter.get('/hero', async (_req, res, next) => {
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.setHeader('Pragma', 'no-cache');
     res.json({
-      hero,
+      hero: sanitizePublicContentRecord(hero),
       mainHeroId: curation?.mainHeroId || hero?.id || null,
       heroCarouselIds: curation?.heroCarouselIds ?? curation?.rows?.hero?.pinnedIds ?? [],
     });
@@ -137,7 +138,7 @@ contentRouter.get('/hero', async (_req, res, next) => {
 // GET /api/content/spotlight (Dedicated Cinematic Spotlight)
 contentRouter.get('/spotlight', async (_req, res, next) => {
   try {
-    const spotlights = await contentService.getSpotlights();
+    const spotlights = sanitizePublicContentList(await contentService.getSpotlights());
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ spotlight: spotlights[0] || null, spotlights });
   } catch (err) {
@@ -148,7 +149,7 @@ contentRouter.get('/spotlight', async (_req, res, next) => {
 // GET /api/content/spotlights (Multiple Cinematic Spotlights)
 contentRouter.get('/spotlights', async (_req, res, next) => {
   try {
-    const spotlights = await contentService.getSpotlights();
+    const spotlights = sanitizePublicContentList(await contentService.getSpotlights());
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
     res.json({ spotlights });
   } catch (err) {
@@ -233,7 +234,7 @@ contentRouter.get('/:idOrSlug', async (req, res, next) => {
       });
       return;
     }
-    res.json({ item });
+    res.json({ item: sanitizePublicContentRecord(item) });
   } catch (err) {
     next(err);
   }

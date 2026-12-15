@@ -57,8 +57,10 @@ function buildApiUrl(endpoint: string): string {
  */
 const USER_TOKEN_KEY = 'flops_token';
 const USER_TOKEN_ALT_KEY = 'flops_user_token';
+const USER_REFRESH_KEY = 'flops_refresh_token';
 const LEGACY_USER_TOKEN_KEY = 'flopshow_auth_token';
 const ADMIN_TOKEN_KEY = 'flops_admin_token';
+const ADMIN_REFRESH_KEY = 'flops_admin_refresh_token';
 const LEGACY_ADMIN_TOKEN_KEY = 'flopshow_admin_token';
 
 export const tokenStorage = {
@@ -73,6 +75,13 @@ export const tokenStorage = {
       return null;
     }
   },
+  getRefresh: (): string | null => {
+    try {
+      return localStorage.getItem(USER_REFRESH_KEY);
+    } catch {
+      return null;
+    }
+  },
   set: (token: string): void => {
     try {
       localStorage.setItem(USER_TOKEN_KEY, token);
@@ -82,10 +91,20 @@ export const tokenStorage = {
       // Ignore in non-browser environments
     }
   },
+  setRefresh: (refreshToken?: string | null): void => {
+    try {
+      if (refreshToken && refreshToken.trim()) {
+        localStorage.setItem(USER_REFRESH_KEY, refreshToken.trim());
+      }
+    } catch {
+      // Ignore
+    }
+  },
   clear: (): void => {
     try {
       localStorage.removeItem(USER_TOKEN_KEY);
       localStorage.removeItem(USER_TOKEN_ALT_KEY);
+      localStorage.removeItem(USER_REFRESH_KEY);
       localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
       localStorage.removeItem('flops_user');
       localStorage.removeItem('user');
@@ -103,6 +122,13 @@ export const adminTokenStorage = {
       return null;
     }
   },
+  getRefresh: (): string | null => {
+    try {
+      return localStorage.getItem(ADMIN_REFRESH_KEY);
+    } catch {
+      return null;
+    }
+  },
   set: (token: string): void => {
     try {
       localStorage.setItem(ADMIN_TOKEN_KEY, token);
@@ -111,9 +137,19 @@ export const adminTokenStorage = {
       // Ignore
     }
   },
+  setRefresh: (refreshToken?: string | null): void => {
+    try {
+      if (refreshToken && refreshToken.trim()) {
+        localStorage.setItem(ADMIN_REFRESH_KEY, refreshToken.trim());
+      }
+    } catch {
+      // Ignore
+    }
+  },
   clear: (): void => {
     try {
       localStorage.removeItem(ADMIN_TOKEN_KEY);
+      localStorage.removeItem(ADMIN_REFRESH_KEY);
       localStorage.removeItem(LEGACY_ADMIN_TOKEN_KEY);
       localStorage.removeItem('flops_admin_user');
       localStorage.removeItem('flopshow_admin_permissions');
@@ -207,6 +243,10 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   const method = String(options.method || 'GET').toUpperCase();
   const isGet = method === 'GET';
   const shouldBustGet = isGet && isCacheBustedEndpoint(endpoint);
+  const isAuthEndpoint =
+    endpoint.startsWith('/auth/') ||
+    endpoint === '/admin/login' ||
+    endpoint === '/admin-login';
 
   if (isGet) {
     headers['Cache-Control'] = headers['Cache-Control'] || 'no-cache, no-store, must-revalidate';
@@ -227,7 +267,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
       response = await fetch(requestUrl, {
         ...options,
         cache: options.cache || (isGet ? 'no-store' : undefined),
-        credentials: options.credentials || 'omit',
+        credentials: options.credentials || (isAuthEndpoint ? 'include' : 'omit'),
         headers
       });
     } catch (networkErr: any) {
@@ -276,15 +316,34 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 
   if (!response.ok) {
-    // If 401 Unauthorized, attempt transparent token refresh ONCE before throwing or destroying session
-    if (response.status === 401 && !options._isRetry && token) {
+    // If 401 Unauthorized, attempt rotating refresh ONCE before throwing or clearing session
+    const scopedRefreshToken = isAdminEndpoint
+      ? adminTokenStorage.getRefresh()
+      : tokenStorage.getRefresh();
+    if (
+      response.status === 401 &&
+      !options._isRetry &&
+      !isAuthLoginEndpoint &&
+      endpoint !== '/auth/refresh' &&
+      (token || scopedRefreshToken)
+    ) {
       try {
+        const refreshHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Auth-Scope': isAdminEndpoint ? 'admin' : 'user',
+        };
+        if (token) refreshHeaders['Authorization'] = `Bearer ${token}`;
+        if (scopedRefreshToken) refreshHeaders['X-Refresh-Token'] = scopedRefreshToken;
+
         const refreshResponse = await fetch(buildApiUrl('/auth/refresh'), {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          }
+          credentials: 'include',
+          headers: refreshHeaders,
+          body: JSON.stringify(
+            scopedRefreshToken
+              ? { refreshToken: scopedRefreshToken, scope: isAdminEndpoint ? 'admin' : 'user' }
+              : { scope: isAdminEndpoint ? 'admin' : 'user' }
+          ),
         });
 
         if (refreshResponse.ok) {
@@ -293,8 +352,10 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
             const freshToken = refreshData.token;
             if (isAdminEndpoint) {
               adminTokenStorage.set(freshToken);
+              adminTokenStorage.setRefresh(refreshData.refreshToken);
             } else {
               tokenStorage.set(freshToken);
+              tokenStorage.setRefresh(refreshData.refreshToken);
             }
 
             // Retry original request once with fresh token
@@ -308,6 +369,12 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
               headers: retryHeaders,
               _isRetry: true
             });
+          }
+        } else if (refreshResponse.status === 401) {
+          if (isAdminEndpoint) {
+            adminTokenStorage.clear();
+          } else {
+            tokenStorage.clear();
           }
         }
       } catch {
@@ -422,20 +489,22 @@ export const api = {
   // --------------------------------------------------------------------------
   auth: {
     async register(name: string, email?: string, password?: string, phone?: string) {
-      const data = await request<{ user: any; token: string; wallet: any }>('/auth/register', {
+      const data = await request<{ user: any; token: string; refreshToken?: string; wallet: any }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify({ name, email, phone, password })
       });
       tokenStorage.set(data.token);
+      tokenStorage.setRefresh(data.refreshToken);
       return data;
     },
 
     async login(email: string, password: string) {
-      const data = await request<{ user: any; token: string; wallet: any }>('/auth/login', {
+      const data = await request<{ user: any; token: string; refreshToken?: string; wallet: any }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password })
       });
       tokenStorage.set(data.token);
+      tokenStorage.setRefresh(data.refreshToken);
       return data;
     },
 
@@ -444,6 +513,7 @@ export const api = {
       adminTokenStorage.clear();
       try {
         localStorage.removeItem('flops_admin_token');
+        localStorage.removeItem('flops_admin_refresh_token');
         localStorage.removeItem('flopshow_admin_token');
         localStorage.removeItem('flopshow_admin_permissions');
         localStorage.removeItem('flopshow_admin_quick_login');
@@ -453,21 +523,22 @@ export const api = {
       }
 
       // Try dedicated /admin/login endpoint first, fallback to /auth/admin-login
-      let data: { user: any; token: string };
+      let data: { user: any; token: string; refreshToken?: string };
       try {
-        data = await request<{ user: any; token: string }>('/admin/login', {
+        data = await request<{ user: any; token: string; refreshToken?: string }>('/admin/login', {
           method: 'POST',
           body: JSON.stringify({ adminId, adminPassword })
         });
       } catch (err: any) {
-        data = await request<{ user: any; token: string }>('/auth/admin-login', {
+        data = await request<{ user: any; token: string; refreshToken?: string }>('/auth/admin-login', {
           method: 'POST',
           body: JSON.stringify({ adminId, adminPassword })
         });
       }
 
-      // Strictly isolated: admin session ONLY gets flops_admin_token
+      // Strictly isolated: admin session ONLY gets flops_admin_token + flops_admin_refresh_token
       adminTokenStorage.set(data.token);
+      adminTokenStorage.setRefresh(data.refreshToken);
       return data;
     },
 
@@ -481,31 +552,38 @@ export const api = {
     },
 
     async refresh() {
-      const data = await request<{ success: boolean; user: any; wallet: any; token: string }>('/auth/refresh', {
-        method: 'POST'
+      const rt = tokenStorage.getRefresh();
+      const data = await request<{ success: boolean; user: any; wallet: any; token: string; refreshToken?: string }>('/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify(rt ? { refreshToken: rt, scope: 'user' } : { scope: 'user' })
       });
       if (data && data.token) {
         // Consumer app token only
         tokenStorage.set(data.token);
+        tokenStorage.setRefresh(data.refreshToken);
       }
       return data;
     },
 
     async adminQuickLogin() {
-      const data = await request<{ success: boolean; user: any; token: string; message: string }>('/auth/admin-quick-login', {
+      const data = await request<{ success: boolean; user: any; token: string; refreshToken?: string; message: string }>('/auth/admin-quick-login', {
         method: 'POST'
       });
       if (data && data.token) {
         adminTokenStorage.set(data.token);
+        adminTokenStorage.setRefresh(data.refreshToken);
       }
       return data;
     },
 
     async changePassword(currentPassword: string, newPassword: string) {
-      return request<{ success: boolean; message: string }>('/auth/change-password', {
+      const res = await request<{ success: boolean; message: string; token?: string; refreshToken?: string }>('/auth/change-password', {
         method: 'POST',
         body: JSON.stringify({ currentPassword, newPassword })
       });
+      if (res?.token) tokenStorage.set(res.token);
+      if (res?.refreshToken) tokenStorage.setRefresh(res.refreshToken);
+      return res;
     },
 
     async updateProfile(name: string, email?: string) {
@@ -516,15 +594,36 @@ export const api = {
     },
 
     logout() {
+      const rt = tokenStorage.getRefresh();
+      if (rt) {
+        void fetch(buildApiUrl('/auth/logout'), {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: rt }),
+        }).catch(() => {});
+      }
       // Isolated consumer app logout: clears ONLY user token and profile
       tokenStorage.clear();
       try {
         localStorage.removeItem('flops_token');
         localStorage.removeItem('flops_user_token');
+        localStorage.removeItem('flops_refresh_token');
         localStorage.removeItem('flopshow_auth_token');
         localStorage.removeItem('flops_user');
         localStorage.removeItem('user');
       } catch {}
+    },
+
+    async logoutAll() {
+      try {
+        return await request<{ success: boolean; message: string }>('/auth/logout-all', {
+          method: 'POST',
+        });
+      } finally {
+        tokenStorage.clear();
+      }
     },
 
     adminLogout() {
@@ -1006,6 +1105,46 @@ export const api = {
   // SOURCE ENGINE V2 (/api/sources/*)
   // --------------------------------------------------------------------------
   sources: {
+    async authorizeStream(params: {
+      contentId: string;
+      season?: number;
+      episode?: number;
+      episodeId?: string;
+      providerId?: string;
+    }) {
+      const res = await request<{
+        success: boolean;
+        authorized: boolean;
+        playbackToken: string;
+        expiresAt: string;
+        expiresInSeconds: number;
+        contentId: string;
+        tmdbId: string | null;
+        imdbId: string | null;
+        mediaType: 'movie' | 'tv';
+        season: number;
+        episode: number;
+        directUrl: string | null;
+        directKind: 'hls' | 'mp4' | 'iframe' | null;
+        primarySource: NormalizedSourceItem | null;
+        sources: NormalizedSourceItem[];
+        fallbackSources: NormalizedSourceItem[];
+      }>('/sources/authorize-stream', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+      return {
+        ...res,
+        directUrl: res.directUrl ? resolveMediaUrl(res.directUrl, API_BASE_URL) : null,
+        sources: Array.isArray(res.sources)
+          ? res.sources.map((s) => ({ ...s, url: resolveMediaUrl(s.url, API_BASE_URL) }))
+          : [],
+        fallbackSources: Array.isArray(res.fallbackSources)
+          ? res.fallbackSources.map((s) => ({ ...s, url: resolveMediaUrl(s.url, API_BASE_URL) }))
+          : [],
+      };
+    },
+
     async getSources(params: {
       tmdbId: string;
       type: 'movie' | 'tv';

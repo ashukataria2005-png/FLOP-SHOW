@@ -1,7 +1,7 @@
 import { createServer } from './server.js';
 import { runMigrationsAsync } from './db/migrator.js';
 import { seedDatabase } from './db/seed.js';
-import { config } from './config/env.js';
+import { config, validateSecurityConfig } from './config/env.js';
 import { telegramService } from './services/telegramService.js';
 import { metadataCron } from './jobs/metadataCron.js';
 import { ensureMinimumCatalogOnBoot } from './services/catalogSyncService.js';
@@ -10,6 +10,7 @@ import { startHeroAutoRotationScheduler, stopHeroAutoRotationScheduler } from '.
 
 async function start() {
   try {
+    validateSecurityConfig();
     console.log('------------------------------------------------------------');
     console.log('Starting FLOPSHOW Backend Services...');
     console.log(`Environment: ${config.nodeEnv}`);

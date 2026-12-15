@@ -489,14 +489,17 @@ export async function syncAllTmdbMetadata(
   if (options.onlyIncomplete) {
     whereSql = `WHERE tmdb_id IS NULL OR duration IS NULL OR duration = '' OR (type = 'SERIES' AND id NOT IN (SELECT DISTINCT content_id FROM seasons))`;
   }
-  const limitSql = options.limit && options.limit > 0 ? `LIMIT ${Number(options.limit)}` : '';
+  const hasLimit = typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0;
+  const limitParams: number[] = hasLimit ? [Math.min(5000, Math.max(1, Math.trunc(options.limit!)))] : [];
+  const limitSql = hasLimit ? 'LIMIT ?' : '';
 
   const { rows } = await db.query(
     `SELECT id, type, title, release_year, duration, tmdb_id, poster, backdrop, director, cast_json
      FROM content
      ${whereSql}
      ORDER BY CASE WHEN tmdb_id IS NULL THEN 0 ELSE 1 END, release_year DESC
-     ${limitSql};`
+     ${limitSql};`,
+    limitParams
   );
 
   const items = rows as Array<{

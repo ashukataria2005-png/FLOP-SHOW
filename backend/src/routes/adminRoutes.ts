@@ -31,6 +31,7 @@ import {
   HeroShuffleMode,
 } from '../services/homeCurationService.js';
 import { bumpConfigRevision } from '../services/configRevisionService.js';
+import { listAdminAuditLogs, recordAdminAuditLog } from '../services/auditLogService.js';
 import {
   getEnrichmentStatus,
   resetEnrichmentChecklist,
@@ -45,16 +46,41 @@ const param = (p: string | string[] | undefined): string => (Array.isArray(p) ? 
 adminRouter.use(requireAuth);
 adminRouter.use(requireAdmin);
 
-// Bump global config_revision whenever an Admin mutation succeeds so Web & Android APK sync immediately
+// Bump global config_revision and record immutable admin audit trail on mutations
 adminRouter.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) && !req.path.includes('login')) {
     res.on('finish', () => {
       if (res.statusCode < 400) {
         void bumpConfigRevision();
+        const actor = (req as AuthenticatedRequest).user;
+        if (actor?.id) {
+          const cleanPath = req.path.replace(/^\/+/, '');
+          const targetType = cleanPath.split('/')[0] || 'admin';
+          const rawTargetId = (req.params as Record<string, unknown> | undefined)?.id ?? cleanPath.split('/')[1] ?? null;
+          void recordAdminAuditLog({
+            adminId: actor.id,
+            action: `${req.method.toUpperCase()} /api/admin/${cleanPath}`,
+            targetType,
+            targetId: rawTargetId ? String(rawTargetId) : null,
+            details: req.body && typeof req.body === 'object' ? req.body : undefined,
+            req,
+          });
+        }
       }
     });
   }
   next();
+});
+
+// Super-Admin read-only audit log inspection
+adminRouter.get('/audit-logs', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 100;
+    const logs = await listAdminAuditLogs(limit);
+    res.json({ success: true, count: logs.length, logs });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // ----------------------------------------------------------------------------
@@ -1415,7 +1441,7 @@ adminRouter.post('/sub-admins', requireSuperAdmin, async (req: AuthenticatedRequ
       });
     }
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(cleanPassword, salt);
     const id = `admin-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
@@ -1475,7 +1501,7 @@ adminRouter.put('/sub-admins/:id', requireSuperAdmin, async (req: AuthenticatedR
           error: { code: 'INVALID_INPUT', message: 'Password must be at least 6 characters long.' }
         });
       }
-      const salt = await bcrypt.genSalt(10);
+      const salt = await bcrypt.genSalt(12);
       passwordHash = await bcrypt.hash(password.trim(), salt);
     }
 

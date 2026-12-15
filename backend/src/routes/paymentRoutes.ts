@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { paymentRequestService } from '../services/paymentRequestService.js';
 import { telegramService } from '../services/telegramService.js';
+import { recordAdminAuditLog } from '../services/auditLogService.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
 
@@ -101,7 +102,7 @@ paymentRouter.get('/admin/settings', requireAuth, requireAnyPermission(['setting
 });
 
 // Admin update payment configuration
-paymentRouter.post('/admin/settings', requireAuth, requireAnyPermission(['settings', 'payments', 'monetization']), async (req, res, next) => {
+paymentRouter.post('/admin/settings', requireAuth, requireAnyPermission(['settings', 'payments', 'monetization']), async (req: AuthenticatedRequest, res, next) => {
   try {
     const { upiId, merchantName, approvalMode } = req.body;
     // Only pass 'enabled' when it is explicitly provided; otherwise undefined preserves existing value.
@@ -111,6 +112,14 @@ paymentRouter.post('/admin/settings', requireAuth, requireAnyPermission(['settin
       enabled,
       merchantName,
       approvalMode,
+    });
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'UPDATE_PAYMENT_SETTINGS',
+      targetType: 'payment_settings',
+      targetId: 'upi',
+      details: { enabled, approvalMode },
+      req,
     });
     res.json({
       success: true,
@@ -128,6 +137,14 @@ paymentRouter.post('/admin/requests/:id/approve', requireAuth, requirePermission
     const id = String(req.params.id);
     const { adminNote } = req.body;
     const result = await paymentRequestService.approvePayment(req.user!.id, id, adminNote);
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'APPROVE_PAYMENT_REQUEST',
+      targetType: 'payment_request',
+      targetId: id,
+      details: { adminNote },
+      req,
+    });
     res.json({
       success: true,
       ...result,
@@ -143,6 +160,14 @@ paymentRouter.post('/admin/requests/:id/reject', requireAuth, requirePermission(
     const id = String(req.params.id);
     const { adminNote } = req.body;
     const payment = await paymentRequestService.rejectPayment(req.user!.id, id, adminNote);
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'REJECT_PAYMENT_REQUEST',
+      targetType: 'payment_request',
+      targetId: id,
+      details: { adminNote },
+      req,
+    });
     res.json({
       success: true,
       message: 'Payment request rejected. Wallet balance unchanged.',

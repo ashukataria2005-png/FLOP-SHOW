@@ -191,3 +191,243 @@ export function isExcludedFromHomeRails(item: ContentItem | null | undefined): b
   if ((item.releaseYear || 0) < 2016) return true;
   return false;
 }
+
+const STANDARD_GENRE_MAP: Record<string, string[]> = {
+  genre_action: ['action'],
+  action: ['action'],
+  genre_comedy: ['comedy'],
+  comedy: ['comedy'],
+  genre_thriller: ['thriller'],
+  thriller: ['thriller'],
+  genre_crime: ['crime'],
+  crime: ['crime'],
+  genre_drama: ['drama'],
+  drama: ['drama'],
+  genre_scifi: ['sci-fi', 'science fiction', 'sci fi'],
+  'sci-fi': ['sci-fi', 'science fiction', 'sci fi'],
+  'science fiction': ['sci-fi', 'science fiction', 'sci fi'],
+  genre_romance: ['romance'],
+  romance: ['romance'],
+  genre_horror: ['horror'],
+  horror: ['horror'],
+  genre_fantasy: ['fantasy', 'adventure'],
+  fantasy: ['fantasy', 'adventure'],
+  genre_mystery: ['mystery'],
+  mystery: ['mystery'],
+};
+
+const BRAND_ROW_ALIASES: Array<{ keys: string[]; aliases: string[]; exactTokens?: string[]; matchTitle?: boolean }> = [
+  {
+    keys: ['collection_hbo', 'hbo', 'hbo collection', 'hbo max', 'max'],
+    aliases: ['hbo', 'hbo max', 'home box office', 'hbo originals', 'hbo original'],
+    exactTokens: ['max'],
+  },
+  {
+    keys: ['collection_marvel', 'marvel', 'marvel universe collection', 'marvel studios', 'mcu'],
+    aliases: ['marvel', 'marvel studios', 'marvel entertainment', 'marvel television', 'mcu'],
+  },
+  {
+    keys: ['collection_dc', 'dc', 'dc universe collection', 'dc studios', 'dc comics'],
+    aliases: ['dc', 'dc studios', 'dc entertainment', 'dc comics', 'dc universe'],
+  },
+  {
+    keys: ['collection_warner', 'warner bros', 'warner bros.', 'warner bros. collection'],
+    aliases: ['warner bros.', 'warner bros', 'warner brothers', 'warner bros. pictures', 'new line cinema', 'wb'],
+  },
+  {
+    keys: ['collection_universal', 'universal', 'universal pictures', 'universal pictures collection'],
+    aliases: ['universal pictures', 'universal studios', 'universal television', 'universal'],
+  },
+  {
+    keys: ['collection_sony', 'sony', 'sony pictures', 'sony pictures collection'],
+    aliases: ['sony pictures', 'sony pictures television', 'columbia pictures', 'tristar pictures', 'tristar', 'sony'],
+  },
+  {
+    keys: ['collection_paramount', 'paramount', 'paramount pictures', 'paramount pictures collection'],
+    aliases: ['paramount pictures', 'paramount+', 'paramount plus', 'paramount television', 'paramount'],
+  },
+  {
+    keys: ['collection_disney', 'disney', 'disney collection', 'disney+', 'disney plus', 'hotstar'],
+    aliases: ['disney', 'disney+', 'disney plus', 'disney+ hotstar', 'hotstar', 'walt disney', 'walt disney pictures', 'pixar', '20th century studios'],
+  },
+  {
+    keys: ['collection_spiderman', 'spider-man', 'spiderman', 'spider-man collection'],
+    aliases: ['spider-man', 'spider man', 'spiderman'],
+    matchTitle: true,
+  },
+  {
+    keys: ['netflix'],
+    aliases: ['netflix'],
+  },
+  {
+    keys: ['amazon prime', 'prime video', 'amazon', 'prime'],
+    aliases: ['amazon prime', 'amazon prime video', 'prime video', 'amazon studios', 'amazon mgm studios', 'amazon'],
+  },
+  {
+    keys: ['apple tv+', 'apple tv', 'apple'],
+    aliases: ['apple tv+', 'apple tv', 'apple original films', 'apple studios'],
+  },
+  {
+    keys: ['sonyliv', 'sony liv'],
+    aliases: ['sonyliv', 'sony liv'],
+  },
+  {
+    keys: ['zee5'],
+    aliases: ['zee5', 'zee studios'],
+  },
+  {
+    keys: ['jiocinema', 'jio cinema'],
+    aliases: ['jiocinema', 'jio cinema', 'jio studios', 'viacom18'],
+  },
+  {
+    keys: ['mx player'],
+    aliases: ['mx player', 'mxplayer'],
+  },
+  {
+    keys: ['a24'],
+    aliases: ['a24'],
+  },
+];
+
+export function isBrandOrNetworkRowKey(rowKeyOrLabel: string): boolean {
+  const key = (rowKeyOrLabel || '').trim().toLowerCase();
+  if (!key) return false;
+  if (key.startsWith('collection_')) return true;
+  return BRAND_ROW_ALIASES.some((entry) => entry.keys.includes(key));
+}
+
+function escapeRegExp(val: string): string {
+  return val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function collectBrandMetadataStrings(item: ContentItem): string[] {
+  const bucket: string[] = [];
+  const pushArr = (arr?: unknown) => {
+    if (!Array.isArray(arr)) return;
+    for (const v of arr) {
+      if (typeof v === 'string' && v.trim()) bucket.push(v.trim());
+    }
+  };
+  const pushScalar = (val?: unknown) => {
+    if (typeof val === 'string' && val.trim()) {
+      for (const part of val.split(/[•|,;/]+/)) {
+        const clean = part.trim();
+        if (clean) bucket.push(clean);
+      }
+      bucket.push(val.trim());
+    }
+  };
+
+  pushArr(item.genres);
+  pushArr(item.categories);
+  pushArr(item.tags);
+  pushArr(item.collections);
+  pushArr(item.networks);
+  pushArr(item.studios);
+  pushArr(item.productionCompanies);
+  pushArr(item.extendedDetails?.studios);
+  pushScalar(item.network);
+  pushScalar(item.studio);
+  pushScalar(item.platform);
+  pushScalar(item.ottPlatform);
+  pushScalar(item.categoryLabel);
+
+  return Array.from(new Set(bucket));
+}
+
+/**
+ * Unified multi-field category, genre, network, studio & collection matcher shared
+ * across DiscoverPage rails and Admin "Rows & Shuffles" preview/picker.
+ */
+export function matchesCategoryOrNetworkRow(
+  item: ContentItem | null | undefined,
+  rowKeyOrLabel: string
+): boolean {
+  if (!item || isIndianTvSerial(item)) return false;
+
+  const key = (rowKeyOrLabel || '').trim().toLowerCase();
+  if (!key || key === 'trending' || key === 'top10' || key === 'hero') return true;
+
+  // Standard genre rows preserve standard genres matching behavior
+  const genreTargets = STANDARD_GENRE_MAP[key];
+  if (genreTargets) {
+    return (
+      Array.isArray(item.genres) &&
+      item.genres.some((g) => genreTargets.includes(String(g || '').trim().toLowerCase()))
+    );
+  }
+
+  // System curated rows
+  if (key === 'latest_indian_series') {
+    return item.type === 'series' && isIndianOriginTitle(item);
+  }
+  if (key === 'latest_indian_movies' || key === 'desi_indian') {
+    return isIndianOriginTitle(item);
+  }
+  if (key === 'world_cinema') {
+    const lang = (item.language || '').trim().toLowerCase();
+    return !isIndianOriginTitle(item) && lang !== 'english' && lang !== '';
+  }
+  if (key === 'free') {
+    return Boolean(item.isFree || item.price === 0);
+  }
+  if (key === 'new_releases') {
+    return (item.releaseYear || 0) >= 2024;
+  }
+  if (key === 'movies_all') {
+    return item.type === 'movie';
+  }
+  if (key === 'series_all') {
+    return item.type === 'series';
+  }
+  if (key === 'top_rated') {
+    return typeof item.rating === 'number' && item.rating >= 7.8;
+  }
+
+  // Brand / network / studio / special collections
+  const fields = collectBrandMetadataStrings(item);
+  const fieldsLower = fields.map((f) => f.toLowerCase());
+  const brandDef = BRAND_ROW_ALIASES.find((b) => b.keys.includes(key));
+
+  if (key === 'korean' || key === 'k-drama' || key === 'kdrama') {
+    const lang = (item.originalLanguage || item.language || '').toLowerCase();
+    const countries = [...(item.originCountries || []), ...(item.extendedDetails?.countries || [])].map((c) => c.toLowerCase());
+    return lang === 'ko' || lang.includes('korean') || countries.some((c) => c === 'kr' || c.includes('korea')) || fieldsLower.some((f) => f.includes('korean') || f.includes('k-drama'));
+  }
+  if (key === 'anime') {
+    return fieldsLower.some((f) => f === 'anime' || f.includes('anime'));
+  }
+  if (key === 'award winners' || key === 'critically acclaimed') {
+    return (typeof item.rating === 'number' && item.rating >= 8.2) || fieldsLower.some((f) => f.includes('award') || f.includes('acclaimed'));
+  }
+  if (key === 'blockbusters') {
+    return Boolean(item.isFeatured || (typeof item.rating === 'number' && item.rating >= 8.0)) || fieldsLower.some((f) => f.includes('blockbuster'));
+  }
+
+  const aliases = brandDef?.aliases || [key.replace(/^collection_/, '').replace(/[_-]+/g, ' ').trim()];
+  const exactTokens = brandDef?.exactTokens || [];
+
+  for (const field of fieldsLower) {
+    for (const exact of exactTokens) {
+      if (field === exact) return true;
+    }
+    for (const alias of aliases) {
+      if (field === alias) return true;
+      const rx = new RegExp(`(^|[^a-z0-9])${escapeRegExp(alias)}([^a-z0-9]|$)`, 'i');
+      if (rx.test(field)) {
+        // Guard "Sony Pictures" vs "SonyLIV"
+        if (key === 'collection_sony' && field.includes('sonyliv')) continue;
+        return true;
+      }
+    }
+  }
+
+  if (brandDef?.matchTitle && item.title) {
+    const titleLower = item.title.toLowerCase();
+    if (aliases.some((alias) => titleLower.includes(alias))) {
+      return true;
+    }
+  }
+
+  return false;
+}

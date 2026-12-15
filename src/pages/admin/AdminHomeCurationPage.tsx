@@ -3,6 +3,12 @@ import { api } from '../../services/api';
 import { ContentItem } from '../../types/content';
 import { useApp } from '../../context/AppContext';
 import {
+  isBrandOrNetworkRowKey,
+  isExcludedFromHomeRails,
+  isIndianTvSerial,
+  matchesCategoryOrNetworkRow,
+} from '../../utils/contentFilters';
+import {
   Shuffle,
   ArrowUp,
   ArrowDown,
@@ -60,21 +66,41 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
   const [trendingTop3Ids, setTrendingTop3Ids] = useState<string[]>([]);
   const [trendingTop3Rotating, setTrendingTop3Rotating] = useState<boolean>(false);
 
-  // Catalog search picker for adding/pinning titles into the selected row
+  // Full catalog loaded on Admin mount so all 2,000+ titles & brand metadata match accurately
+  const [adminFullCatalog, setAdminFullCatalog] = useState<ContentItem[] | null>(null);
   const [pickerSearch, setPickerSearch] = useState<string>('');
-  const [pickerResults, setPickerResults] = useState<ContentItem[]>([]);
-  const [pickerLoading, setPickerLoading] = useState<boolean>(false);
 
   // Cache metadata by contentId for rendering pinned items cleanly even across pagination
   const [itemsById, setItemsById] = useState<Record<string, ContentItem>>({});
 
+  const effectiveCatalog = React.useMemo(() => {
+    const base = adminFullCatalog && adminFullCatalog.length > 0 ? adminFullCatalog : (catalog || []);
+    return base.filter((c) => Boolean(c && c.id && !isIndianTvSerial(c)));
+  }, [adminFullCatalog, catalog]);
+
   useEffect(() => {
     const nextMap: Record<string, ContentItem> = {};
-    for (const c of catalog || []) {
+    for (const c of effectiveCatalog) {
       nextMap[c.id] = c;
     }
     setItemsById(prev => ({ ...nextMap, ...prev }));
-  }, [catalog]);
+  }, [effectiveCatalog]);
+
+  useEffect(() => {
+    let mounted = true;
+    api.admin
+      .listContent({ status: 'PUBLISHED', limit: 3500, all: true })
+      .then((allItems) => {
+        if (!mounted || !Array.isArray(allItems) || allItems.length === 0) return;
+        setAdminFullCatalog(allItems);
+      })
+      .catch(() => {
+        // Keep context catalog fallback seamlessly
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const loadCuration = useCallback(async () => {
     setLoading(true);
@@ -128,40 +154,6 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
     loadCuration();
   }, []);
 
-  // Debounced server-side search for the title picker
-  useEffect(() => {
-    const timer = window.setTimeout(async () => {
-      setPickerLoading(true);
-      try {
-        const res = await api.admin.listContentPage({
-          search: pickerSearch.trim() || undefined,
-          page: 1,
-          limit: 20,
-          sortBy: 'newest',
-        });
-        const itemsList = Array.isArray(res?.items) ? res.items : [];
-        setPickerResults(itemsList);
-        setItemsById(prev => {
-          const copy = { ...prev };
-          for (const item of itemsList) {
-            if (item && item.id) copy[item.id] = item;
-          }
-          return copy;
-        });
-      } catch {
-        // Fallback to local catalog filter
-        const q = pickerSearch.trim().toLowerCase();
-        const fallback = (Array.isArray(catalog) ? catalog : [])
-          .filter(c => c && (!q || (c.title || '').toLowerCase().includes(q)))
-          .slice(0, 20);
-        setPickerResults(fallback);
-      } finally {
-        setPickerLoading(false);
-      }
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [pickerSearch, catalog]);
-
   const activeMeta = rowsMeta.find(r => r.key === selectedRowKey);
   const activeRow: RowConfig = rowsMap[selectedRowKey] || {
     key: selectedRowKey,
@@ -184,6 +176,52 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
     }
     return ordered;
   }, [rowsMeta, rowOrder]);
+
+  const matchingItemsByRowKey = React.useMemo(() => {
+    const map: Record<string, ContentItem[]> = {};
+    for (const meta of orderedRowsMeta) {
+      const isBrand = isBrandOrNetworkRowKey(meta.key);
+      const isExemptYear =
+        isBrand ||
+        meta.key === 'latest_indian_series' ||
+        meta.key === 'latest_indian_movies' ||
+        meta.key === 'free' ||
+        meta.key === 'desi_indian' ||
+        meta.key === 'new_releases';
+      const matches = effectiveCatalog
+        .filter((item) => {
+          if (!isExemptYear && isExcludedFromHomeRails(item)) return false;
+          return matchesCategoryOrNetworkRow(item, meta.key);
+        })
+        .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.releaseYear || 0) - (a.releaseYear || 0));
+      map[meta.key] = matches;
+    }
+    return map;
+  }, [effectiveCatalog, orderedRowsMeta]);
+
+  const activeRowMatchingItems = matchingItemsByRowKey[activeRow.key] || [];
+
+  const pickerResults = React.useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    const filtered = q
+      ? activeRowMatchingItems.filter((item) => {
+          const titleMatch = (item.title || '').toLowerCase().includes(q);
+          const yearMatch = String(item.releaseYear || '').includes(q);
+          const tmdbMatch = String(item.tmdbId || item.tmdb_id || '').toLowerCase().includes(q);
+          const metaMatch = [
+            ...(item.genres || []),
+            ...(item.studios || []),
+            ...(item.networks || []),
+            ...(item.productionCompanies || []),
+            item.network || '',
+            item.studio || '',
+            item.categoryLabel || '',
+          ].some((m) => String(m).toLowerCase().includes(q));
+          return titleMatch || yearMatch || tmdbMatch || metaMatch;
+        })
+      : activeRowMatchingItems;
+    return filtered.slice(0, 100);
+  }, [activeRowMatchingItems, pickerSearch]);
 
   const hasUnsavedChanges = React.useMemo(() => {
     if (!savedSnapshotRef.current) return false;
@@ -325,20 +363,15 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
   const handleShuffleRow = async (rowKey: string) => {
     setShufflingKey(rowKey);
     try {
-      // Seed candidate pool with relevant catalog IDs if row currently has <= 1 pinned item
-      const currentPins = rowsMap[rowKey]?.pinnedIds || [];
-      let candidateIds: string[] | undefined = undefined;
-      if (currentPins.length <= 1) {
-        const pool = (catalog || []).slice(0, 36).map(c => c.id);
-        candidateIds = pool;
-      }
+      const matchedItems = matchingItemsByRowKey[rowKey] || [];
+      const candidateIds = matchedItems.slice(0, 60).map(c => c.id);
       const res = await api.admin.shuffleHomeRow(rowKey, candidateIds);
       if (res?.curation?.rows) {
         setRowsMap(res.curation.rows);
         savedSnapshotRef.current = JSON.stringify({ rowsMap: res.curation.rows, rowOrder });
       }
       window.dispatchEvent(new Event('flopshow_home_curation_updated'));
-      showToast(`Shuffled "${rowsMap[rowKey]?.label || rowKey}" for all users!`, 'success');
+      showToast(`Shuffled "${rowsMap[rowKey]?.label || rowKey}" (${matchedItems.length} matching titles)!`, 'success');
     } catch (err: any) {
       showToast(err?.message || 'Shuffle failed', 'error');
     } finally {
@@ -641,9 +674,15 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
                         </span>
                       )}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '2px' }}>
-                      {pinCount > 0 ? `${pinCount} pinned` : 'Auto sorted'}
-                      {cfg?.shuffleSeed ? ' • Shuffled' : ''}
+                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ color: '#F5C518', fontWeight: 700 }}>
+                        {(matchingItemsByRowKey[meta.key] || []).length} matching titles
+                      </span>
+                      <span>•</span>
+                      <span>
+                        {pinCount > 0 ? `${pinCount} pinned` : 'Auto sorted'}
+                        {cfg?.shuffleSeed ? ' • Shuffled' : ''}
+                      </span>
                     </div>
                   </button>
 
@@ -1013,16 +1052,31 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
               }}
             >
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px' }}>
-                <h3 style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-                  Add / Pin Titles into &ldquo;{activeRow.label}&rdquo;
-                </h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
+                    Matching Titles in &ldquo;{activeRow.label}&rdquo;
+                  </h3>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      padding: '3px 10px',
+                      borderRadius: '999px',
+                      backgroundColor: 'rgba(245, 197, 24, 0.16)',
+                      border: '1px solid rgba(245, 197, 24, 0.4)',
+                      color: '#F5C518',
+                    }}
+                  >
+                    {activeRowMatchingItems.length} matching titles
+                  </span>
+                </div>
                 <div style={{ position: 'relative', width: '260px', maxWidth: '100%' }}>
                   <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#9CA3AF' }} />
                   <input
                     type="text"
                     value={pickerSearch}
                     onChange={(e) => setPickerSearch(e.target.value)}
-                    placeholder="Search title, year, TMDB ID…"
+                    placeholder={`Filter inside ${activeRow.label}…`}
                     style={{
                       width: '100%',
                       padding: '8px 10px 8px 32px',
@@ -1038,8 +1092,10 @@ export const AdminHomeCurationPage: React.FC<AdminHomeCurationPageProps> = ({ on
                 </div>
               </div>
 
-              {pickerLoading ? (
-                <div style={{ padding: '20px', textAlign: 'center', color: '#9CA3AF', fontSize: '13px' }}>Searching catalog…</div>
+              {pickerResults.length === 0 ? (
+                <div style={{ padding: '20px', textAlign: 'center', color: '#9CA3AF', fontSize: '13px' }}>
+                  No matching titles found for &ldquo;{activeRow.label}&rdquo;{pickerSearch.trim() ? ` matching "${pickerSearch.trim()}"` : ''}.
+                </div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
                   {pickerResults.map((item) => {

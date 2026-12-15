@@ -42,6 +42,15 @@ export interface ContentItem {
   originCountries?: string[];
   genres: string[]; // e.g. ["Drama", "Thriller"]
   categories?: string[];
+  tags?: string[];
+  collections?: string[];
+  network?: string | null;
+  networks?: string[];
+  studio?: string | null;
+  studios?: string[];
+  platform?: string | null;
+  ottPlatform?: string | null;
+  productionCompanies?: string[];
   price: number; // in INR e.g. 30 or 35, 0 = free
   customPrice?: number | null; // custom individual price override in INR, null if using default
   isNow?: boolean; // displays "NOW" badge

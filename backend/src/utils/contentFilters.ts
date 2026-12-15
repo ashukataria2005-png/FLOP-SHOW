@@ -362,3 +362,120 @@ export async function fetchEligibleNonSerialCandidates(
 
   return clean;
 }
+
+const BACKEND_ROW_ALIASES: Record<string, { aliases: string[]; exactTokens?: string[]; matchTitle?: boolean }> = {
+  collection_hbo: { aliases: ['hbo', 'hbo max', 'home box office', 'hbo originals'], exactTokens: ['max'] },
+  collection_marvel: { aliases: ['marvel', 'marvel studios', 'marvel entertainment', 'marvel television', 'mcu'] },
+  collection_dc: { aliases: ['dc', 'dc studios', 'dc entertainment', 'dc comics', 'dc universe'] },
+  collection_warner: { aliases: ['warner bros.', 'warner bros', 'warner brothers', 'warner bros. pictures', 'new line cinema', 'wb'] },
+  collection_universal: { aliases: ['universal pictures', 'universal studios', 'universal television', 'universal'] },
+  collection_sony: { aliases: ['sony pictures', 'sony pictures television', 'columbia pictures', 'tristar pictures', 'tristar', 'sony'] },
+  collection_paramount: { aliases: ['paramount pictures', 'paramount+', 'paramount plus', 'paramount television', 'paramount'] },
+  collection_disney: { aliases: ['disney', 'disney+', 'disney plus', 'disney+ hotstar', 'hotstar', 'walt disney', 'pixar', '20th century studios'] },
+  collection_spiderman: { aliases: ['spider-man', 'spider man', 'spiderman'], matchTitle: true },
+};
+
+const BACKEND_GENRE_ROW_MAP: Record<string, string[]> = {
+  genre_action: ['action'],
+  genre_comedy: ['comedy'],
+  genre_thriller: ['thriller'],
+  genre_crime: ['crime'],
+  genre_drama: ['drama'],
+  genre_scifi: ['sci-fi', 'science fiction', 'sci fi'],
+  genre_romance: ['romance'],
+  genre_horror: ['horror'],
+  genre_fantasy: ['fantasy', 'adventure'],
+  genre_mystery: ['mystery'],
+};
+
+/**
+ * Matches a DB ContentRecord against a Home row key (for server-side shuffle validation).
+ */
+export function matchesHomeRowKeyRecord(
+  row: {
+    id: string;
+    title?: string | null;
+    type?: string | null;
+    language?: string | null;
+    release_year?: number | null;
+    rating?: number | null;
+    price?: number | null;
+    category_label?: string | null;
+    genres?: string[];
+    studios?: string[];
+    networks?: string[];
+    productionCompanies?: string[];
+    tags?: string[];
+    collections?: string[];
+    network?: string | null;
+    studio?: string | null;
+    platform?: string | null;
+    ottPlatform?: string | null;
+    originCountries?: string[];
+    originalLanguage?: string | null;
+  },
+  rowKey: string
+): boolean {
+  const key = (rowKey || '').trim().toLowerCase();
+  if (!key || key === 'hero' || key === 'trending' || key === 'top10') return true;
+
+  const genreTargets = BACKEND_GENRE_ROW_MAP[key];
+  if (genreTargets) {
+    return (row.genres || []).some((g) => genreTargets.includes(g.toLowerCase()));
+  }
+
+  const lang = String(row.originalLanguage || row.language || '').trim().toLowerCase();
+  const isIndian =
+    (row.originCountries || []).some((c) => c.toLowerCase() === 'in' || c.toLowerCase() === 'india') ||
+    INDIAN_LANGUAGES.has(lang) ||
+    String(row.category_label || '').toLowerCase().includes('indian');
+
+  if (key === 'latest_indian_series') return row.type === 'SERIES' && isIndian;
+  if (key === 'latest_indian_movies' || key === 'desi_indian') return isIndian;
+  if (key === 'world_cinema') return !isIndian && lang !== 'english' && lang !== '';
+  if (key === 'free') return Number(row.price || 0) === 0;
+  if (key === 'new_releases') return Number(row.release_year || 0) >= 2024;
+  if (key === 'movies_all') return row.type === 'MOVIE';
+  if (key === 'series_all') return row.type === 'SERIES';
+  if (key === 'top_rated') return Number(row.rating || 0) >= 7.8;
+
+  const def = BACKEND_ROW_ALIASES[key];
+  if (!def) return true;
+
+  const fields: string[] = [
+    ...(row.genres || []),
+    ...(row.studios || []),
+    ...(row.networks || []),
+    ...(row.productionCompanies || []),
+    ...(row.tags || []),
+    ...(row.collections || []),
+  ];
+  for (const scalar of [row.category_label, row.network, row.studio, row.platform, row.ottPlatform]) {
+    if (typeof scalar === 'string' && scalar.trim()) {
+      for (const part of scalar.split(/[•|,;/]+/)) {
+        if (part.trim()) fields.push(part.trim());
+      }
+      fields.push(scalar.trim());
+    }
+  }
+
+  for (const rawField of fields) {
+    const field = rawField.toLowerCase();
+    if (def.exactTokens?.some((t) => field === t)) return true;
+    for (const alias of def.aliases) {
+      if (field === alias) return true;
+      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(field)) {
+        if (key === 'collection_sony' && field.includes('sonyliv')) continue;
+        return true;
+      }
+    }
+  }
+
+  if (def.matchTitle && row.title) {
+    const titleLower = row.title.toLowerCase();
+    if (def.aliases.some((alias) => titleLower.includes(alias))) return true;
+  }
+
+  return false;
+}

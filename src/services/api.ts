@@ -460,6 +460,29 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
           ? item.extendedDetails.countries
           : undefined,
     genres: item.genres || [],
+    categories: Array.isArray(item.categories) ? item.categories : undefined,
+    tags: Array.isArray(item.tags) ? item.tags : undefined,
+    collections: Array.isArray(item.collections) ? item.collections : undefined,
+    network: item.network ?? item.extendedDetails?.network ?? undefined,
+    networks: Array.isArray(item.networks)
+      ? item.networks
+      : Array.isArray(item.extendedDetails?.networks)
+        ? item.extendedDetails.networks
+        : undefined,
+    studio: item.studio ?? undefined,
+    studios: Array.isArray(item.studios)
+      ? item.studios
+      : Array.isArray(item.extendedDetails?.studios)
+        ? item.extendedDetails.studios
+        : undefined,
+    platform: item.platform ?? item.extendedDetails?.platform ?? undefined,
+    ottPlatform: item.ottPlatform ?? item.ott_platform ?? undefined,
+    productionCompanies: Array.isArray(item.productionCompanies)
+      ? item.productionCompanies
+      : Array.isArray(item.production_companies)
+        ? item.production_companies
+        : undefined,
+    categoryLabel: item.category_label ?? item.categoryLabel ?? undefined,
     price: priceRupees,
     customPrice: customPriceRupees,
     isFree: priceRupees === 0,

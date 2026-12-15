@@ -10,7 +10,12 @@ import { ContentItem } from '../types/content';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { getResolvedTop10 } from '../utils/top10Rotation';
-import { isExcludedFromHomeRails, isIndianTvSerial } from '../utils/contentFilters';
+import {
+  isExcludedFromHomeRails,
+  isIndianTvSerial,
+  isBrandOrNetworkRowKey,
+  matchesCategoryOrNetworkRow,
+} from '../utils/contentFilters';
 
 interface DiscoverPageProps {
   onSelectItem: (
@@ -473,8 +478,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return hasIndiaCountry || hasIndianLang;
     };
 
-    // Keep Home feeds focused on modern OTT/cinema (>= 2016) & exclude all Indian TV serials/soaps (still 100% searchable)
-    const homeCatalog = activeCatalog.filter(c => !isExcludedFromHomeRails(c));
+    // Keep general Home feeds focused on modern OTT/cinema (>= 2016) & exclude all Indian TV serials/soaps (still 100% searchable).
+    // Brand / studio / franchise collections (HBO, DC, Marvel, Warner, Spider-Man, etc.) include all years while strictly excluding serials.
+    const nonSerialCatalog = activeCatalog.filter(c => !isIndianTvSerial(c));
+    const prioritizedCollectionsPool = [...nonSerialCatalog].sort((a, b) => {
+      if ((b.rating || 0) !== (a.rating || 0)) return (b.rating || 0) - (a.rating || 0);
+      return (b.releaseYear || 0) - (a.releaseYear || 0);
+    });
+    const homeCatalog = nonSerialCatalog.filter(c => !isExcludedFromHomeRails(c));
     const prioritizedHome = [...homeCatalog].sort((a, b) => {
       const aModernOtt = (a.releaseYear || 0) >= 2018 ? 1 : 0;
       const bModernOtt = (b.releaseYear || 0) >= 2018 ? 1 : 0;
@@ -500,6 +511,33 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return !isStrictlyIndianOrigin(c) && lang !== 'english' && lang !== '';
     });
 
+    const STRICT_CATEGORY_PIN_ROWS = new Set([
+      'latest_indian_series',
+      'latest_indian_movies',
+      'free',
+      'desi_indian',
+      'world_cinema',
+      'genre_action',
+      'genre_comedy',
+      'genre_thriller',
+      'genre_crime',
+      'genre_drama',
+      'genre_scifi',
+      'genre_romance',
+      'genre_horror',
+      'genre_fantasy',
+      'genre_mystery',
+      'collection_spiderman',
+      'collection_marvel',
+      'collection_dc',
+      'collection_hbo',
+      'collection_warner',
+      'collection_universal',
+      'collection_sony',
+      'collection_paramount',
+      'collection_disney',
+    ]);
+
     const applyRowCuration = (rowKey: string, list: ContentItem[]): ContentItem[] => {
       const rowCfg = homeCuration?.rows?.[rowKey];
       if (!rowCfg) return list;
@@ -508,11 +546,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         ordered = deterministicShuffle(ordered, rowCfg.shuffleSeed);
       }
       if (Array.isArray(rowCfg.pinnedIds) && rowCfg.pinnedIds.length > 0) {
+        const enforceCategoryMatch = STRICT_CATEGORY_PIN_ROWS.has(rowKey);
         const pinned: ContentItem[] = [];
         const pinnedSet = new Set<string>();
         for (const pid of rowCfg.pinnedIds) {
           const found = activeCatalog.find(c => c.id === pid);
-          if (found && !isIndianTvSerial(found) && !pinnedSet.has(found.id)) {
+          if (
+            found &&
+            !isIndianTvSerial(found) &&
+            !pinnedSet.has(found.id) &&
+            (!enforceCategoryMatch || matchesCategoryOrNetworkRow(found, rowKey))
+          ) {
             pinnedSet.add(found.id);
             pinned.push(found);
           }
@@ -609,15 +653,42 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       mysteryItems: applyRowCuration('genre_mystery', byGenre(prioritizedHome, 'Mystery')),
       movieItems: applyRowCuration('movies_all', prioritizedHome.filter(c => c.type === 'movie')),
       seriesItems: applyRowCuration('series_all', prioritizedHome.filter(c => c.type === 'series')),
-      spidermanItems: applyRowCuration('collection_spiderman', byGenre(prioritizedHome, 'Spider-Man')),
-      marvelItems: applyRowCuration('collection_marvel', byGenre(prioritizedHome, 'Marvel')),
-      dcItems: applyRowCuration('collection_dc', byGenre(prioritizedHome, 'DC')),
-      hboItems: applyRowCuration('collection_hbo', byGenre(prioritizedHome, 'HBO')),
-      warnerBrosItems: applyRowCuration('collection_warner', byGenre(prioritizedHome, 'Warner Bros.')),
-      universalItems: applyRowCuration('collection_universal', byGenre(prioritizedHome, 'Universal Pictures')),
-      sonyItems: applyRowCuration('collection_sony', byGenre(prioritizedHome, 'Sony Pictures')),
-      paramountItems: applyRowCuration('collection_paramount', byGenre(prioritizedHome, 'Paramount Pictures')),
-      disneyItems: applyRowCuration('collection_disney', byGenre(prioritizedHome, 'Disney')),
+      spidermanItems: applyRowCuration(
+        'collection_spiderman',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_spiderman'))
+      ),
+      marvelItems: applyRowCuration(
+        'collection_marvel',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_marvel'))
+      ),
+      dcItems: applyRowCuration(
+        'collection_dc',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_dc'))
+      ),
+      hboItems: applyRowCuration(
+        'collection_hbo',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_hbo'))
+      ),
+      warnerBrosItems: applyRowCuration(
+        'collection_warner',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_warner'))
+      ),
+      universalItems: applyRowCuration(
+        'collection_universal',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_universal'))
+      ),
+      sonyItems: applyRowCuration(
+        'collection_sony',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_sony'))
+      ),
+      paramountItems: applyRowCuration(
+        'collection_paramount',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_paramount'))
+      ),
+      disneyItems: applyRowCuration(
+        'collection_disney',
+        prioritizedCollectionsPool.filter(c => matchesCategoryOrNetworkRow(c, 'collection_disney'))
+      ),
       newReleases: applyRowCuration(
         'new_releases',
         [...prioritizedHome]
@@ -755,16 +826,44 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     orderedSlots.splice(Math.min(1, orderedSlots.length), 0, '__telegram__');
   }
 
+  // Pre-reserve up to 20 titles per visible brand/network collection row so massive generic catch-all rails
+  // (e.g. Popular Series, Drama, Top Rated) do not starve niche studio rows like HBO down to 5 items.
+  const reservedBrandIds = new Set<string>();
+  for (const key of effectiveRowOrder) {
+    if (!isBrandOrNetworkRowKey(key)) continue;
+    const pool = candidatesByKey[key] || [];
+    let added = 0;
+    for (const item of pool) {
+      if (!item || !item.id || reservedBrandIds.has(item.id)) continue;
+      reservedBrandIds.add(item.id);
+      added++;
+      if (added >= 20) break;
+    }
+  }
+
   // Strict global cross-row deduplication: every title appears in at most ONE Home row
   const usedHomeRowIds = new Set<string>();
-  const takeUniqueForRow = (pool: ContentItem[], maxDisplay: number): ContentItem[] => {
+  const takeUniqueForRow = (
+    pool: ContentItem[],
+    maxDisplay: number,
+    deferBrandReserved = false
+  ): ContentItem[] => {
     const picked: ContentItem[] = [];
     const localSeen = new Set<string>();
     for (const item of pool) {
       if (!item || !item.id || localSeen.has(item.id) || usedHomeRowIds.has(item.id)) continue;
+      if (deferBrandReserved && reservedBrandIds.has(item.id)) continue;
       localSeen.add(item.id);
       picked.push(item);
       if (picked.length >= maxDisplay) break;
+    }
+    if (deferBrandReserved && picked.length < Math.min(12, maxDisplay)) {
+      for (const item of pool) {
+        if (!item || !item.id || localSeen.has(item.id) || usedHomeRowIds.has(item.id)) continue;
+        localSeen.add(item.id);
+        picked.push(item);
+        if (picked.length >= maxDisplay) break;
+      }
     }
     for (const item of picked) {
       usedHomeRowIds.add(item.id);
@@ -838,7 +937,18 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
 
     const meta = rowMetaByKey[slotKey];
     if (!meta) continue;
-    const rowItems = takeUniqueForRow(candidatesByKey[slotKey] || [], 24);
+    const isBrandRow = isBrandOrNetworkRowKey(slotKey);
+    const deferBrandReserved =
+      !isBrandRow &&
+      slotKey !== 'latest_indian_series' &&
+      slotKey !== 'latest_indian_movies' &&
+      slotKey !== 'free' &&
+      slotKey !== 'trending';
+    const rowItems = takeUniqueForRow(
+      candidatesByKey[slotKey] || [],
+      isBrandRow ? 20 : 24,
+      deferBrandReserved
+    );
     if (rowItems.length === 0) continue;
 
     contentRows.push(

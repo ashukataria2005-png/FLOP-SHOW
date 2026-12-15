@@ -1,7 +1,11 @@
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { bumpConfigRevision, getConfigRevision } from './configRevisionService.js';
-import { fetchEligibleNonSerialCandidates } from '../utils/contentFilters.js';
+import {
+  fetchEligibleNonSerialCandidates,
+  isIndianTvSerialRecord,
+  matchesHomeRowKeyRecord,
+} from '../utils/contentFilters.js';
 
 export type HeroShuffleMode = 'imdb_top_100' | 'random';
 
@@ -866,9 +870,34 @@ export const homeCurationService = {
       updatedAt: new Date().toISOString(),
     };
 
-    const pool = Array.isArray(row.pinnedIds) && row.pinnedIds.length > 1
-      ? [...row.pinnedIds]
-      : (Array.isArray(candidateIds) && candidateIds.length > 1 ? [...candidateIds] : []);
+    const allPublished = await contentRepository.list({ status: 'PUBLISHED', all: true });
+    const rowMatched = allPublished.filter(
+      (r) => !isIndianTvSerialRecord(r as any) && matchesHomeRowKeyRecord(r, rowKey)
+    );
+    const matchedIdSet = new Set(rowMatched.map((r) => r.id));
+
+    let pool: string[] = [];
+    if (matchedIdSet.size > 0) {
+      const validExistingPins = (Array.isArray(row.pinnedIds) ? row.pinnedIds : []).filter((id) =>
+        matchedIdSet.has(id)
+      );
+      const validPassed = (Array.isArray(candidateIds) ? candidateIds : []).filter((id) =>
+        matchedIdSet.has(id)
+      );
+      pool =
+        validExistingPins.length > 1
+          ? validExistingPins
+          : validPassed.length > 1
+            ? validPassed
+            : rowMatched.map((r) => r.id);
+    } else {
+      pool =
+        Array.isArray(row.pinnedIds) && row.pinnedIds.length > 1
+          ? [...row.pinnedIds]
+          : Array.isArray(candidateIds) && candidateIds.length > 1
+            ? [...candidateIds]
+            : [];
+    }
 
     const shuffled = fisherYatesShuffle(pool);
 

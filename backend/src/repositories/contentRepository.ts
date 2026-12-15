@@ -36,6 +36,17 @@ export interface ContentRecord {
   is_hero?: number;
   tmdb_id?: string | null;
   genres?: string[]; // array of genre names
+  studios?: string[];
+  networks?: string[];
+  productionCompanies?: string[];
+  tags?: string[];
+  collections?: string[];
+  network?: string | null;
+  studio?: string | null;
+  platform?: string | null;
+  ottPlatform?: string | null;
+  originCountries?: string[];
+  originalLanguage?: string | null;
 }
 
 export async function getDefaultPrices(): Promise<{ defaultMoviePrice: number; defaultSeriesPrice: number }> {
@@ -271,15 +282,68 @@ export const contentRepository = {
 
       let originCountries: string[] | undefined;
       let originalLanguage: string | null = null;
+      let studios: string[] | undefined;
+      let networks: string[] | undefined;
+      let productionCompanies: string[] | undefined;
+      let tags: string[] | undefined;
+      let collections: string[] | undefined;
+      let network: string | null = null;
+      let studio: string | null = null;
+      let platform: string | null = null;
+      let ottPlatform: string | null = null;
+
       const rawExtra = (r as any).mec_extra_json;
       if (typeof rawExtra === 'string' && rawExtra.trim()) {
         try {
-          const parsedExtra = JSON.parse(rawExtra) as { countries?: unknown; originalLanguage?: unknown };
+          const parsedExtra = JSON.parse(rawExtra) as {
+            countries?: unknown;
+            originalLanguage?: unknown;
+            studios?: unknown;
+            networks?: unknown;
+            productionCompanies?: unknown;
+            tags?: unknown;
+            collections?: unknown;
+            network?: unknown;
+            studio?: unknown;
+            platform?: unknown;
+            ottPlatform?: unknown;
+          };
           if (Array.isArray(parsedExtra.countries)) {
             originCountries = parsedExtra.countries.map(c => String(c).trim()).filter(Boolean);
           }
           if (typeof parsedExtra.originalLanguage === 'string' && parsedExtra.originalLanguage.trim()) {
             originalLanguage = parsedExtra.originalLanguage.trim();
+          }
+          if (Array.isArray(parsedExtra.studios)) {
+            studios = parsedExtra.studios.map(s => String(s).trim()).filter(Boolean);
+          }
+          if (Array.isArray(parsedExtra.networks)) {
+            networks = parsedExtra.networks.map(s => String(s).trim()).filter(Boolean);
+          } else if (studios && r.type === 'SERIES') {
+            networks = studios;
+          }
+          if (Array.isArray(parsedExtra.productionCompanies)) {
+            productionCompanies = parsedExtra.productionCompanies.map(s => String(s).trim()).filter(Boolean);
+          } else if (studios && r.type === 'MOVIE') {
+            productionCompanies = studios;
+          }
+          if (Array.isArray(parsedExtra.tags)) {
+            tags = parsedExtra.tags.map(s => String(s).trim()).filter(Boolean);
+          }
+          if (Array.isArray(parsedExtra.collections)) {
+            collections = parsedExtra.collections.map(s => String(s).trim()).filter(Boolean);
+          }
+          if (typeof parsedExtra.network === 'string' && parsedExtra.network.trim()) {
+            network = parsedExtra.network.trim();
+          }
+          if (typeof parsedExtra.studio === 'string' && parsedExtra.studio.trim()) {
+            studio = parsedExtra.studio.trim();
+          }
+          if (typeof parsedExtra.platform === 'string' && parsedExtra.platform.trim()) {
+            platform = parsedExtra.platform.trim();
+          }
+          if (typeof parsedExtra.ottPlatform === 'string' && parsedExtra.ottPlatform.trim()) {
+            ottPlatform = parsedExtra.ottPlatform.trim();
           }
         } catch {
           // ignore malformed metadata extra_json
@@ -296,6 +360,15 @@ export const contentRepository = {
         ...priced,
         ...(originCountries ? { originCountries } : {}),
         ...(originalLanguage ? { originalLanguage } : {}),
+        ...(studios && studios.length > 0 ? { studios } : {}),
+        ...(networks && networks.length > 0 ? { networks } : {}),
+        ...(productionCompanies && productionCompanies.length > 0 ? { productionCompanies } : {}),
+        ...(tags && tags.length > 0 ? { tags } : {}),
+        ...(collections && collections.length > 0 ? { collections } : {}),
+        ...(network ? { network } : {}),
+        ...(studio ? { studio } : {}),
+        ...(platform ? { platform } : {}),
+        ...(ottPlatform ? { ottPlatform } : {}),
       };
     });
   },

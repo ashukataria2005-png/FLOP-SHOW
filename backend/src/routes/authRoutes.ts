@@ -73,7 +73,20 @@ function extractRefreshToken(req: Request): string {
 authRouter.post('/register', authRateLimiter, async (req, res, next) => {
   try {
     const { name, email, phone, password } = req.body || {};
-    const result = await authService.register({ name, email, phone, password });
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanPhoneDigits = typeof phone === 'string' || typeof phone === 'number'
+      ? String(phone).replace(/\D/g, '')
+      : '';
+    if (!cleanEmail || !cleanPhoneDigits) {
+      res.status(400).json({
+        error: {
+          code: 'MISSING_FIELDS',
+          message: 'Email address and 10-digit mobile number are both required.',
+        },
+      });
+      return;
+    }
+    const result = await authService.register({ name, email: cleanEmail, phone: cleanPhoneDigits, password });
     const session = await sessionService.createSession(result.user.id, req);
     const accessToken = authService.generateToken(result.user, {
       sessionId: session.sessionId,

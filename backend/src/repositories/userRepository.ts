@@ -55,10 +55,13 @@ export const userRepository = {
 
   async findByPhone(phone: string): Promise<UserRecord | null> {
     const db = getAdapter();
-    const clean = phone.replace(/[^0-9]/g, '');
+    const digits = phone.replace(/[^0-9]/g, '');
+    const clean10 = digits.length > 10 ? digits.slice(-10) : digits;
+    if (!clean10) return null;
     const { rows } = await db.query(
-      `SELECT * FROM users WHERE phone = ? OR phone = ?;`,
-      [clean, `+91${clean}`]
+      `SELECT * FROM users
+       WHERE REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '-', ''), '+', '') IN (?, ?, ?);`,
+      [clean10, `91${clean10}`, `0${clean10}`]
     );
     return (rows[0] as UserRecord) || null;
   },
@@ -68,12 +71,13 @@ export const userRepository = {
     if (trimmed.includes('@')) {
       return this.findByEmail(trimmed);
     }
-    const cleanPhone = trimmed.replace(/[^0-9]/g, '');
-    if (cleanPhone.length >= 10) {
-      const byPhone = await this.findByPhone(cleanPhone);
+    const cleanDigits = trimmed.replace(/[^0-9]/g, '');
+    if (cleanDigits.length >= 10) {
+      const clean10 = cleanDigits.slice(-10);
+      const byPhone = await this.findByPhone(clean10);
       if (byPhone) return byPhone;
-      // also check synthetic email for mobile signup
-      return this.findByEmail(`${cleanPhone}@flopshow.user`);
+      // Legacy fallback for historical mobile-only signups
+      return this.findByEmail(`${clean10}@flopshow.user`);
     }
     return this.findByEmail(trimmed);
   },

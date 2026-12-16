@@ -924,8 +924,10 @@ const AppContent: React.FC = () => {
         )}
       </main>
 
-      {/* Persistent Global Footer */}
-      {!selectedItem && <Footer onNavigate={handleNavigate} />}
+      {/* Home-Only Compact Footer */}
+      {!selectedItem && !pendingTitleParam && currentTab === 'discover' && (
+        <Footer onNavigate={handleNavigate} />
+      )}
 
       {/* Mobile Fixed Bottom Navigation */}
       <BottomNav currentTab={selectedItem ? '' : currentTab} onNavigate={handleNavigate} />

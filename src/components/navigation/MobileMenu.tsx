@@ -134,21 +134,24 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     };
   }, []);
 
-  // Lock background html/body scroll & touch completely when hamburger drawer is open
+  // Lock background html/body scroll & disable pull-to-refresh chaining when hamburger drawer is open
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
     const prevBodyOverflow = document.body.style.overflow;
     const prevHtmlOverflow = document.documentElement.style.overflow;
-    const prevBodyTouchAction = document.body.style.touchAction;
+    const prevBodyOverscroll = document.body.style.overscrollBehaviorY;
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehaviorY;
 
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
-    document.body.style.touchAction = 'none';
+    document.body.style.overscrollBehaviorY = 'none';
+    document.documentElement.style.overscrollBehaviorY = 'none';
 
     return () => {
       document.body.style.overflow = prevBodyOverflow;
       document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.touchAction = prevBodyTouchAction;
+      document.body.style.overscrollBehaviorY = prevBodyOverscroll;
+      document.documentElement.style.overscrollBehaviorY = prevHtmlOverscroll;
     };
   }, [isOpen]);
 
@@ -245,7 +248,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
         inset: 0,
         zIndex: 1020,
         display: 'flex',
-        touchAction: 'none',
+        overscrollBehavior: 'contain',
         animation: 'fadeIn 90ms cubic-bezier(0.2, 0, 0, 1)'
       }}
     >
@@ -271,6 +274,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           width: '85%',
           maxWidth: '340px',
           height: '100%',
+          maxHeight: '100dvh',
           backgroundColor: '#0C0C12',
           borderRight: '1px solid rgba(255, 255, 255, 0.1)',
           display: 'flex',
@@ -278,10 +282,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           zIndex: 1,
           boxShadow: '10px 0 40px rgba(0, 0, 0, 0.8)',
           animation: 'slideFromLeft 110ms cubic-bezier(0.2, 0, 0, 1)',
-          overflowY: 'auto',
-          overscrollBehavior: 'contain',
-          WebkitOverflowScrolling: 'touch',
-          touchAction: 'pan-y'
+          overflow: 'hidden',
         }}
       >
         {/* Header Bar inside Drawer */}
@@ -292,7 +293,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            backgroundColor: 'rgba(255, 255, 255, 0.02)'
+            backgroundColor: 'rgba(255, 255, 255, 0.02)',
+            flexShrink: 0
           }}
         >
           <Logo size="sm" onClick={() => handleNavClick('discover')} />
@@ -315,6 +317,23 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
             <X size={18} />
           </button>
         </div>
+
+        {/* Dedicated Scrollable Drawer Body (free bi-directional scroll without triggering pull-to-refresh) */}
+        <div
+          className="menu-scroll-container flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            overflowX: 'hidden',
+            overscrollBehavior: 'contain',
+            overscrollBehaviorY: 'contain',
+            WebkitOverflowScrolling: 'touch',
+            touchAction: 'pan-y',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
 
         {/* User Card / Plan Status */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
@@ -588,7 +607,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
         <>
         {/* Navigation List */}
         <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-          <span style={{ fontSize: '10px', fontWeight: 800, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '4px 10px' }}>
+          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '4px 10px' }}>
             Navigation
           </span>
           {navItems.map(item => {
@@ -607,8 +626,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
                   backgroundColor: isActive ? 'rgba(245, 166, 35, 0.12)' : 'transparent',
                   border: isActive ? '1px solid rgba(245, 166, 35, 0.3)' : '1px solid transparent',
                   color: isActive ? 'var(--brand-gold, #F5C518)' : '#D1D5DB',
-                  fontSize: '13.5px',
-                  lineHeight: 1.3,
+                  fontSize: '15px',
+                  lineHeight: 1.35,
                   fontWeight: isActive ? 700 : 500,
                   cursor: 'pointer',
                   textAlign: 'left',
@@ -649,10 +668,10 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+            <span style={{ fontSize: '12px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
               Community &amp; Socials
             </span>
-            <span style={{ fontSize: '10px', color: '#10B981', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ fontSize: '11px', color: '#10B981', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
               <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }} />
               Live Links
             </span>
@@ -690,7 +709,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
                     border: `1px solid ${platform.border}`,
                     color: platform.color,
                     textDecoration: 'none',
-                    fontSize: '11.5px',
+                    fontSize: '13px',
                     fontWeight: 700,
                     transition: 'all 0.15s ease',
                     opacity: hasUrl ? 1 : 0.6
@@ -712,6 +731,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
         </div>
         </>
         )}
+        </div>
       </div>
 
       <style>{`

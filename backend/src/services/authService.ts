@@ -86,47 +86,51 @@ export const authService = {
   }): Promise<{ user: SafeUser; token: string }> {
     const cleanName = (params.name || '').trim();
     const rawEmail = (params.email || '').trim().toLowerCase();
-    const rawPhone = (params.phone || '').trim().replace(/[^0-9]/g, '');
+    const rawDigits = (params.phone || '').trim().replace(/[^0-9]/g, '');
+    const finalPhone =
+      rawDigits.length === 12 && rawDigits.startsWith('91')
+        ? rawDigits.slice(2)
+        : rawDigits.length === 11 && rawDigits.startsWith('0')
+          ? rawDigits.slice(1)
+          : rawDigits;
 
     if (!cleanName) {
-      throw new Error('Name is required.');
+      const err = new Error('Full name is required.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawEmail) || rawEmail.endsWith('@flopshow.user')) {
+      const err = new Error('Please enter a valid Email / Gmail address.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    if (!/^[6-9]\d{9}$/.test(finalPhone) || /^(\d)\1{9}$/.test(finalPhone)) {
+      const err = new Error('Please enter a valid 10-digit Indian mobile number.');
+      (err as any).statusCode = 400;
+      throw err;
     }
 
     if (!params.password || params.password.length < 6) {
-      throw new Error('Password must be at least 6 characters long.');
+      const err = new Error('Password must be at least 6 characters long.');
+      (err as any).statusCode = 400;
+      throw err;
     }
 
-    if (!rawEmail && !rawPhone) {
-      throw new Error('Please provide an email address or mobile number to register.');
-    }
+    const [existingEmail, existingPhone] = await Promise.all([
+      userRepository.findByEmail(rawEmail),
+      userRepository.findByPhone(finalPhone),
+    ]);
 
-    let finalEmail = rawEmail;
-    let finalPhone: string | null = null;
-
-    if (rawPhone) {
-      if (rawPhone.length < 10) {
-        throw new Error('Please enter a valid 10-digit mobile number.');
-      }
-      finalPhone = rawPhone.length > 10 ? rawPhone.slice(-10) : rawPhone;
-      // If user registered with mobile only, generate synthetic email
-      if (!finalEmail) {
-        finalEmail = `${finalPhone}@flopshow.user`;
-      }
-      const existingPhone = await userRepository.findByPhone(finalPhone);
-      if (existingPhone) {
-        const err = new Error('An account with this mobile number already exists.');
-        (err as any).statusCode = 409;
-        throw err;
-      }
-    }
-
-    if (rawEmail && (!rawEmail.includes('@') || !rawEmail.includes('.'))) {
-      throw new Error('Please enter a valid email address.');
-    }
-
-    const existingEmail = await userRepository.findByEmail(finalEmail);
     if (existingEmail) {
       const err = new Error('An account with this email address already exists.');
+      (err as any).statusCode = 409;
+      throw err;
+    }
+
+    if (existingPhone) {
+      const err = new Error('An account with this mobile number already exists.');
       (err as any).statusCode = 409;
       throw err;
     }
@@ -139,7 +143,7 @@ export const authService = {
     await userRepository.create({
       id,
       name: cleanName,
-      email: finalEmail,
+      email: rawEmail,
       phone: finalPhone,
       passwordHash,
       role: 'USER',
@@ -180,7 +184,7 @@ export const authService = {
     ) {
       const db = getAdapter();
       const { rows: adminRows } = await db.query(
-        "SELECT id, name, email, role, status, created_at, updated_at FROM users WHERE role = 'ADMIN' AND status = 'ACTIVE' LIMIT 1"
+        "SELECT id, name, email, phone, role, status, created_at, updated_at FROM users WHERE role = 'ADMIN' AND status = 'ACTIVE' LIMIT 1"
       );
       if (adminRows.length > 0) {
         const dbAdmin = adminRows[0] as any;
@@ -188,6 +192,7 @@ export const authService = {
           id: dbAdmin.id,
           name: dbAdmin.name || 'Ashu Kataria',
           email: dbAdmin.email,
+          phone: dbAdmin.phone || null,
           role: 'ADMIN',
           status: 'ACTIVE',
           createdAt: dbAdmin.created_at || new Date().toISOString(),

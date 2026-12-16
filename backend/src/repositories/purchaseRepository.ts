@@ -4,6 +4,8 @@ export interface PurchaseRecord {
   id: string;
   user_id: string;
   content_id: string;
+  canonical_content_id?: string | null;
+  tmdb_id?: string | null;
   amount_paid: number;
   status: 'COMPLETED' | 'REFUNDED' | 'FAILED';
   purchased_at: string;
@@ -16,7 +18,40 @@ export interface PurchaseRecord {
   slug?: string;
 }
 
+function buildContentIdCandidates(rawId: string): { raw: string; numericTmdb: string | null } {
+  const raw = String(rawId || '').trim();
+  const match = raw.match(/^(?:tmdb-(?:tv|movie)-)?(\d+)$/i);
+  return {
+    raw,
+    numericTmdb: match ? match[1] : null,
+  };
+}
+
 export const purchaseRepository = {
+  async resolveCanonicalContentId(rawContentId: string, adapter?: DbAdapter): Promise<string> {
+    const db = adapter || getAdapter();
+    const { raw, numericTmdb } = buildContentIdCandidates(rawContentId);
+    if (!raw) return '';
+
+    if (numericTmdb) {
+      const { rows } = await db.query(
+        `SELECT id FROM content
+         WHERE id = ? OR slug = ? OR CAST(tmdb_id AS TEXT) = ?
+            OR id = ? OR id = ?
+         LIMIT 1;`,
+        [raw, raw, numericTmdb, `tmdb-tv-${numericTmdb}`, `tmdb-movie-${numericTmdb}`]
+      );
+      if (rows[0]) return String((rows[0] as { id: string }).id);
+    } else {
+      const { rows } = await db.query(
+        `SELECT id FROM content WHERE id = ? OR slug = ? LIMIT 1;`,
+        [raw, raw]
+      );
+      if (rows[0]) return String((rows[0] as { id: string }).id);
+    }
+    return raw;
+  },
+
   async createPurchase(
     purchase: {
       id: string;
@@ -32,17 +67,21 @@ export const purchaseRepository = {
     const db = adapter || getAdapter();
     const status = purchase.status || 'COMPLETED';
 
-    // Resolve to primary key content.id in case slug was passed
-    const { rows: contentRows } = await db.query(
-      `SELECT id FROM content WHERE id = ? OR slug = ? LIMIT 1;`,
-      [purchase.contentId, purchase.contentId]
-    );
-    const targetContentId = contentRows[0] ? (contentRows[0] as { id: string }).id : purchase.contentId;
+    // Resolve to primary key content.id in case slug or TMDB id/prefix was passed
+    const { raw, numericTmdb } = buildContentIdCandidates(purchase.contentId);
+    const targetContentId = await this.resolveCanonicalContentId(purchase.contentId, db);
 
-    // Check if an existing purchase row exists for this user and content (to handle repurchase after expiration)
+    // Check if an existing purchase row exists for this user and content (across canonical id, raw id, or tmdb variants)
     const { rows: existingRows } = await db.query(
-      `SELECT id FROM purchases WHERE user_id = ? AND (content_id = ? OR content_id = ?) LIMIT 1;`,
-      [purchase.userId, targetContentId, purchase.contentId]
+      numericTmdb
+        ? `SELECT id FROM purchases
+           WHERE user_id = ?
+             AND (content_id = ? OR content_id = ? OR content_id = ? OR content_id = ? OR content_id = ?)
+           LIMIT 1;`
+        : `SELECT id FROM purchases WHERE user_id = ? AND (content_id = ? OR content_id = ?) LIMIT 1;`,
+      numericTmdb
+        ? [purchase.userId, targetContentId, raw, numericTmdb, `tmdb-tv-${numericTmdb}`, `tmdb-movie-${numericTmdb}`]
+        : [purchase.userId, targetContentId, raw]
     );
 
     if (existingRows.length > 0) {
@@ -85,34 +124,78 @@ export const purchaseRepository = {
   /**
    * Server-side entitlement check:
    * Purchase is active strictly if status is COMPLETED and expires_at > CURRENT_TIMESTAMP.
-   * No permanent purchases are permitted.
+   * Matches canonical content.id, slug, tmdb_id, and tmdb-tv-/tmdb-movie- prefixes.
    */
   async isOwned(userId: string, contentId: string, adapter?: DbAdapter): Promise<boolean> {
     const db = adapter || getAdapter();
     const now = new Date().toISOString();
+    const { raw, numericTmdb } = buildContentIdCandidates(contentId);
+    if (!raw) return false;
+
     const { rows } = await db.query(
-      `SELECT 1 FROM purchases p
-       LEFT JOIN content c ON (p.content_id = c.id OR p.content_id = c.slug)
-       WHERE p.user_id = ?
-         AND (p.content_id = ? OR c.id = ? OR c.slug = ?)
-         AND p.status = 'COMPLETED'
-         AND p.expires_at IS NOT NULL
-         AND p.expires_at > ?
-       LIMIT 1;`,
-      [userId, contentId, contentId, contentId, now]
+      numericTmdb
+        ? `SELECT 1 FROM purchases p
+           LEFT JOIN content c ON (
+             p.content_id = c.id
+             OR p.content_id = c.slug
+             OR (c.tmdb_id IS NOT NULL AND (
+               p.content_id = CAST(c.tmdb_id AS TEXT)
+               OR p.content_id = ('tmdb-tv-' || CAST(c.tmdb_id AS TEXT))
+               OR p.content_id = ('tmdb-movie-' || CAST(c.tmdb_id AS TEXT))
+             ))
+           )
+           WHERE p.user_id = ?
+             AND (
+               p.content_id = ? OR p.content_id = ? OR p.content_id = ? OR p.content_id = ?
+               OR c.id = ? OR c.slug = ?
+               OR (c.tmdb_id IS NOT NULL AND CAST(c.tmdb_id AS TEXT) = ?)
+             )
+             AND p.status = 'COMPLETED'
+             AND p.expires_at IS NOT NULL
+             AND p.expires_at > ?
+           LIMIT 1;`
+        : `SELECT 1 FROM purchases p
+           LEFT JOIN content c ON (p.content_id = c.id OR p.content_id = c.slug)
+           WHERE p.user_id = ?
+             AND (p.content_id = ? OR c.id = ? OR c.slug = ?)
+             AND p.status = 'COMPLETED'
+             AND p.expires_at IS NOT NULL
+             AND p.expires_at > ?
+           LIMIT 1;`,
+      numericTmdb
+        ? [
+            userId,
+            raw,
+            numericTmdb,
+            `tmdb-tv-${numericTmdb}`,
+            `tmdb-movie-${numericTmdb}`,
+            raw,
+            raw,
+            numericTmdb,
+            now,
+          ]
+        : [userId, raw, raw, raw, now]
     );
     return rows.length > 0;
   },
 
   /**
-   * Get all user purchases with expiry details and active status.
+   * Get all user purchases with expiry details, canonical IDs, and active status.
    */
   async getPurchasesByUser(userId: string): Promise<PurchaseRecord[]> {
     const db = getAdapter();
     const { rows } = await db.query(
-      `SELECT p.*, c.title, c.poster, c.type, c.slug
+      `SELECT p.*, c.id AS canonical_content_id, c.tmdb_id, c.title, c.poster, c.type, c.slug
        FROM purchases p
-       JOIN content c ON (p.content_id = c.id OR p.content_id = c.slug)
+       LEFT JOIN content c ON (
+         p.content_id = c.id
+         OR p.content_id = c.slug
+         OR (c.tmdb_id IS NOT NULL AND (
+           p.content_id = CAST(c.tmdb_id AS TEXT)
+           OR p.content_id = ('tmdb-tv-' || CAST(c.tmdb_id AS TEXT))
+           OR p.content_id = ('tmdb-movie-' || CAST(c.tmdb_id AS TEXT))
+         ))
+       )
        WHERE p.user_id = ? AND p.status = 'COMPLETED'
        ORDER BY p.purchased_at DESC;`,
       [userId]
@@ -128,6 +211,9 @@ export const purchaseRepository = {
 
       return {
         ...p,
+        content_id: p.canonical_content_id || p.content_id,
+        canonical_content_id: p.canonical_content_id || p.content_id,
+        tmdb_id: p.tmdb_id ? String(p.tmdb_id) : null,
         expires_at: expiresAt,
         is_expired: isExpired,
         days_remaining: daysRemaining,

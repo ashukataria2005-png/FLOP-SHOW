@@ -12,7 +12,8 @@ import {
   Copy,
   Eye,
   EyeOff,
-  Webhook
+  Webhook,
+  RefreshCw
 } from 'lucide-react';
 import { generateUpiQrDataUrl } from '../../utils/upiQr';
 
@@ -40,6 +41,12 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
   const [showSecretKey, setShowSecretKey] = useState(false);
   const [savingCashfree, setSavingCashfree] = useState(false);
   const [testingCashfree, setTestingCashfree] = useState(false);
+  const [reconcilingCashfree, setReconcilingCashfree] = useState(false);
+  const [reconcileResult, setReconcileResult] = useState<{
+    scannedCount: number;
+    repairedCount: number;
+    alreadyActiveCount: number;
+  } | null>(null);
   const [cashfreeTestResult, setCashfreeTestResult] = useState<{
     connected: boolean;
     message: string;
@@ -175,6 +182,30 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
       showToast(msg, 'error');
     } finally {
       setTestingCashfree(false);
+    }
+  };
+
+  const handleReconcileCashfreeOrders = async () => {
+    if (reconcilingCashfree) return;
+    try {
+      setReconcilingCashfree(true);
+      setReconcileResult(null);
+      const res = await api.payments.reconcileAllCashfreeOrders();
+      setReconcileResult({
+        scannedCount: res.scannedCount || 0,
+        repairedCount: res.repairedCount || 0,
+        alreadyActiveCount: res.alreadyActiveCount || 0,
+      });
+      showToast(
+        res.repairedCount > 0
+          ? `Reconciled ${res.repairedCount} missing entitlement(s) across ${res.scannedCount} PAID orders!`
+          : `All ${res.scannedCount} PAID orders already have active entitlements.`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to reconcile PAID Cashfree orders.', 'error');
+    } finally {
+      setReconcilingCashfree(false);
     }
   };
 
@@ -744,6 +775,24 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
             </div>
           )}
 
+          {reconcileResult && (
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                border: '1px solid rgba(16, 185, 129, 0.38)',
+                color: '#A7F3D0',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                marginBottom: '14px',
+              }}
+            >
+              Reconciliation complete: scanned <strong>{reconcileResult.scannedCount}</strong> PAID order(s), granted/repaired{' '}
+              <strong>{reconcileResult.repairedCount}</strong>, already active <strong>{reconcileResult.alreadyActiveCount}</strong>.
+            </div>
+          )}
+
           {/* Read-Only Webhook URL Display */}
           <div
             style={{
@@ -794,6 +843,28 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleReconcileCashfreeOrders}
+            disabled={reconcilingCashfree}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 20px',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(245, 197, 24, 0.14)',
+              border: '1px solid rgba(245, 197, 24, 0.45)',
+              color: '#FDE68A',
+              fontSize: '13.5px',
+              fontWeight: 800,
+              cursor: reconcilingCashfree ? 'wait' : 'pointer',
+            }}
+          >
+            <RefreshCw size={16} className={reconcilingCashfree ? 'animate-spin' : undefined} />
+            <span>{reconcilingCashfree ? 'Re-syncing PAID Orders...' : 'Re-sync / Grant Entitlement'}</span>
+          </button>
+
           <button
             type="button"
             onClick={handleTestCashfreeConnection}

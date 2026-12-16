@@ -108,10 +108,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     setIsInlinePlayerActive,
     adsConfig,
     watchPassPlans,
-    currencySymbol
+    currencySymbol,
+    syncPurchases
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
+  const [serverOwned, setServerOwned] = useState<boolean>(false);
   const [loadingDetails, setLoadingDetails] = useState<boolean>(
     () => item.type === 'series' && (!item.seasons || item.seasons.length === 0)
   );
@@ -295,11 +297,16 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         if (active) setLoadingDetails(false);
       });
 
-    // Check user pass status for this specific item without flashing Subscribe button
+    // Check user pass status + direct ownership for this specific item without flashing Subscribe button
+    setServerOwned(false);
     if (isAuthenticated) {
       setPassStatusLoading(true);
-      api.watchPasses.getContentStatus(item.id)
-        .then(res => {
+      Promise.all([
+        api.watchPasses.getContentStatus(item.id).catch(() => null),
+        api.purchases.checkOwnership(item.id).catch(() => false),
+      ])
+        .then(([res, isDirectOwned]) => {
+          if (!active) return;
           if (res) {
             setPassStatus({
               hasActivePass: Boolean(res.hasActivePass),
@@ -308,10 +315,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               isExpired: Boolean(res.isExpired)
             });
           }
+          if (isDirectOwned) {
+            setServerOwned(true);
+            void syncPurchases();
+          }
         })
         .catch(() => {})
         .finally(() => {
-          setPassStatusLoading(false);
+          if (active) setPassStatusLoading(false);
         });
     } else {
       setPassStatusLoading(false);
@@ -326,7 +337,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const seasons = currentItem.seasons || [];
   const activeSeason = seasons.find(s => s.seasonNumber === selectedSeasonNumber) || seasons[0];
   const episodes = activeSeason?.episodes || [];
-  const owned = isOwned(currentItem.id);
+  const owned = isOwned(currentItem.id) || serverOwned;
   const isInList = inMyList(currentItem.id);
 
   // Available audio tracks for horizontal language slider

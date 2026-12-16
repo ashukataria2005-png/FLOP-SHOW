@@ -67,7 +67,35 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onSelectItem, onNaviga
   }, []);
 
   const ownedItems = purchases
-    .map(p => activeCatalog.find(c => c.id === p.contentId))
+    .filter(p => !p.isExpired)
+    .map((p): ContentItem | undefined => {
+      const matched = activeCatalog.find(
+        c =>
+          c.id === p.contentId ||
+          c.id === p.canonicalContentId ||
+          (p.slug && (c as any).slug === p.slug) ||
+          (p.tmdbId && String(c.tmdbId || (c as any).tmdb_id || '') === String(p.tmdbId))
+      );
+      if (matched) return matched;
+      if (!p.title && !p.poster) return undefined;
+      const isSeries = String(p.contentType || '').toLowerCase().includes('series') || String(p.contentId).includes('tv-');
+      return {
+        id: p.canonicalContentId || p.contentId,
+        tmdbId: p.tmdbId,
+        type: isSeries ? 'series' : 'movie',
+        title: p.title || 'Unlocked Title',
+        description: 'Unlocked 30-day access pass.',
+        about: 'Unlocked 30-day access pass.',
+        posterUrl: p.poster || '',
+        backdropUrl: p.poster || '',
+        releaseYear: new Date().getFullYear(),
+        rating: 8.0,
+        genres: [],
+        language: 'Hindi',
+        isFree: false,
+        price: p.price || 0,
+      };
+    })
     .filter((c): c is ContentItem => c !== undefined);
 
   const combinedPasses: Array<{

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { authService } from '../services/authService.js';
 import { walletService } from '../services/walletService.js';
 import { sessionService } from '../services/sessionService.js';
+import { purchaseRepository } from '../repositories/purchaseRepository.js';
 import { config } from '../config/env.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { authRateLimiter } from '../middlewares/rateLimitMiddleware.js';
@@ -194,22 +195,52 @@ authRouter.post('/reset-password', authRateLimiter, (_req, res) => {
   res.status(400).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
 });
 
-// GET /api/auth/me (validates session and refreshes short-lived access JWT)
+// GET /api/auth/me (validates session, refreshes short-lived access JWT, and returns active entitlements)
 authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.set('Pragma', 'no-cache');
+
     const user = await authService.getUserProfile(req.user!.id);
     if (!user) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found.' } });
       return;
     }
 
-    const wallet = await walletService.getBalance(user.id);
-    const versionInfo = await sessionService.getUserSessionVersion(user.id);
+    const [wallet, versionInfo, allPurchases] = await Promise.all([
+      walletService.getBalance(user.id),
+      sessionService.getUserSessionVersion(user.id),
+      purchaseRepository.getPurchasesByUser(user.id).catch(() => []),
+    ]);
+
+    const unlockedContentIds = Array.from(
+      new Set(
+        allPurchases
+          .filter(p => !p.is_expired)
+          .flatMap(p => {
+            const ids: string[] = [];
+            if (p.content_id) ids.push(p.content_id);
+            if (p.canonical_content_id) ids.push(p.canonical_content_id);
+            if (p.slug) ids.push(p.slug);
+            if (p.tmdb_id) {
+              ids.push(String(p.tmdb_id), `tmdb-tv-${p.tmdb_id}`, `tmdb-movie-${p.tmdb_id}`);
+            }
+            return ids;
+          })
+      )
+    );
+
     const refreshedToken = authService.generateToken(user, {
       sessionId: req.user!.sid,
       sessionVersion: versionInfo?.sessionVersion ?? req.user!.sv,
     });
-    res.json({ user, wallet, token: refreshedToken });
+    res.json({
+      user,
+      wallet,
+      token: refreshedToken,
+      purchases: allPurchases,
+      unlockedContentIds,
+    });
   } catch (err) {
     next(err);
   }

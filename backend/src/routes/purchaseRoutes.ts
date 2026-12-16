@@ -30,6 +30,8 @@ purchaseRouter.post('/', async (req: AuthenticatedRequest, res: Response, next) 
 // GET /api/purchases/check/:contentId
 purchaseRouter.get('/check/:contentId', async (req: AuthenticatedRequest, res: Response, next) => {
   try {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.set('Pragma', 'no-cache');
     const owned = await purchaseService.checkOwnership(req.user!.id, req.params.contentId as string);
     res.json({ contentId: req.params.contentId, isOwned: owned });
   } catch (err) {

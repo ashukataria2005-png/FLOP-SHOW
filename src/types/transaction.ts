@@ -13,6 +13,9 @@ export interface WalletTransaction {
 export interface PurchaseRecord {
   id: string;
   contentId: string;
+  canonicalContentId?: string;
+  slug?: string;
+  tmdbId?: string;
   title: string;
   price: number;
   purchasedAt: string;

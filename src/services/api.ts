@@ -210,6 +210,12 @@ function isCacheBustedEndpoint(endpoint: string): boolean {
     clean.startsWith('/monetization') ||
     clean.startsWith('/payments') ||
     clean.startsWith('/api/payments') ||
+    clean.startsWith('/library/purchases') ||
+    clean.startsWith('/api/library/purchases') ||
+    clean.startsWith('/purchases') ||
+    clean.startsWith('/api/purchases') ||
+    clean === '/auth/me' ||
+    clean === '/api/auth/me' ||
     clean.startsWith('/app/version') ||
     clean.startsWith('/api/app/version')
   );
@@ -617,7 +623,13 @@ export const api = {
     },
 
     async me() {
-      const data = await request<{ user: any; wallet: any; token?: string }>('/auth/me');
+      const data = await request<{
+        user: any;
+        wallet: any;
+        token?: string;
+        purchases?: any[];
+        unlockedContentIds?: string[];
+      }>('/auth/me');
       if (data && data.token) {
         // Consumer app token only
         tokenStorage.set(data.token);
@@ -1086,6 +1098,25 @@ export const api = {
         paidCount: number;
         fulfilledOrders: Array<{ orderId: string; status: string; message: string }>;
       }>('/payments/cashfree/sync-pending', {
+        method: 'POST',
+      });
+    },
+
+    async reconcileAllCashfreeOrders() {
+      return request<{
+        success: boolean;
+        scannedCount: number;
+        repairedCount: number;
+        alreadyActiveCount: number;
+        orders: Array<{
+          orderId: string;
+          userId: string;
+          purpose: string;
+          contentId: string | null;
+          status: 'REPAIRED' | 'ALREADY_ACTIVE';
+          message: string;
+        }>;
+      }>('/admin/payments/cashfree/reconcile-all', {
         method: 'POST',
       });
     },

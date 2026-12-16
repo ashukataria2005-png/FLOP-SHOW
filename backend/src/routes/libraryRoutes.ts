@@ -10,6 +10,8 @@ libraryRouter.use(requireAuth);
 // GET /api/library/purchases
 libraryRouter.get('/purchases', async (req: AuthenticatedRequest, res: Response, next) => {
   try {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.set('Pragma', 'no-cache');
     const purchases = await libraryService.getPurchases(req.user!.id);
     res.json({ count: purchases.length, purchases });
   } catch (err) {

@@ -1125,7 +1125,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (token) {
       startupTasks.push(
         withStartupTimeout(api.auth.me(), 4000)
-          .then(({ user: serverUser, wallet: serverWallet }) => {
+          .then(({ user: serverUser, wallet: serverWallet, purchases: serverPurchases }) => {
             if (serverUser) {
               const isSuper = Boolean(
                 serverUser.is_super_admin === 1 ||
@@ -1153,6 +1153,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               saveToStorage('user', restoredUser);
               if (serverWallet?.balanceRupees !== undefined) {
                 setWalletBalance(serverWallet.balanceRupees);
+              }
+              if (Array.isArray(serverPurchases)) {
+                setPurchases(mapBackendPurchasesToLocal(serverPurchases));
               }
               setIsAuthenticated(true);
 
@@ -1478,26 +1481,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [isAuthenticated, user?.id]);
 
+  const mapBackendPurchasesToLocal = (backendPurchases: any[]): PurchaseRecord[] =>
+    backendPurchases.map((p: any) => ({
+      id: p.id,
+      contentId: p.content_id || p.contentId,
+      canonicalContentId: p.canonical_content_id || p.canonicalContentId || p.content_id || p.contentId,
+      slug: p.slug || undefined,
+      tmdbId: p.tmdb_id || p.tmdbId ? String(p.tmdb_id || p.tmdbId) : undefined,
+      title: p.title || p.content_title || '',
+      price: typeof p.amount_paid === 'number' ? p.amount_paid / 100 : (p.price || 0),
+      purchasedAt: new Date(p.created_at || p.purchased_at || Date.now()).toLocaleString('en-IN', {
+        day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: true
+      }),
+      expiresAt: p.expires_at || null,
+      isExpired: Boolean(p.is_expired),
+      daysRemaining: typeof p.days_remaining === 'number' ? p.days_remaining : null,
+      contentType: p.content_type || p.type || 'movie',
+      poster: p.poster || undefined
+    }));
+
   const syncPurchases = async () => {
     try {
       const backendPurchases = await api.library.getPurchases();
       if (Array.isArray(backendPurchases)) {
-        const localPurchases: PurchaseRecord[] = backendPurchases.map((p: any) => ({
-          id: p.id,
-          contentId: p.content_id || p.contentId,
-          title: p.title || p.content_title || '',
-          price: typeof p.amount_paid === 'number' ? p.amount_paid / 100 : (p.price || 0),
-          purchasedAt: new Date(p.created_at || p.purchased_at || Date.now()).toLocaleString('en-IN', {
-            day: 'numeric', month: 'short', year: 'numeric',
-            hour: '2-digit', minute: '2-digit', hour12: true
-          }),
-          expiresAt: p.expires_at || null,
-          isExpired: Boolean(p.is_expired),
-          daysRemaining: typeof p.days_remaining === 'number' ? p.days_remaining : null,
-          contentType: p.content_type || 'movie',
-          poster: p.poster || null
-        }));
-        setPurchases(localPurchases);
+        setPurchases(mapBackendPurchasesToLocal(backendPurchases));
       }
     } catch {
       // Keep existing purchases on network error
@@ -1847,14 +1855,50 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
 
   // Purchases & Library
+  const extractRawTmdbNumeric = (val?: string | number | null): string | null => {
+    if (val === undefined || val === null) return null;
+    const match = String(val).trim().match(/^(?:tmdb-(?:tv|movie)-)?(\d+)$/i);
+    return match ? match[1] : null;
+  };
+
   const isOwned = (contentId: string): boolean => {
     if (!plansEnabled) return true;
-    const catalogItem = catalog.find(c => c.id === contentId || (c as any).slug === contentId);
+    const targetRawTmdb = extractRawTmdbNumeric(contentId);
+    const catalogItem = catalog.find(
+      c =>
+        c.id === contentId ||
+        (c as any).slug === contentId ||
+        (targetRawTmdb &&
+          (extractRawTmdbNumeric(c.tmdbId || (c as any).tmdb_id) === targetRawTmdb ||
+            extractRawTmdbNumeric(c.id) === targetRawTmdb))
+    );
     if (catalogItem && catalogItem.price === 0) return true; // Free items are always owned
+
+    const targetKeys = new Set<string>([contentId]);
+    if (targetRawTmdb) {
+      targetKeys.add(targetRawTmdb);
+      targetKeys.add(`tmdb-tv-${targetRawTmdb}`);
+      targetKeys.add(`tmdb-movie-${targetRawTmdb}`);
+    }
+    if (catalogItem) {
+      targetKeys.add(catalogItem.id);
+      if ((catalogItem as any).slug) targetKeys.add(String((catalogItem as any).slug));
+      const catTmdb = extractRawTmdbNumeric(catalogItem.tmdbId || (catalogItem as any).tmdb_id || catalogItem.id);
+      if (catTmdb) {
+        targetKeys.add(catTmdb);
+        targetKeys.add(`tmdb-tv-${catTmdb}`);
+        targetKeys.add(`tmdb-movie-${catTmdb}`);
+      }
+    }
+
     return purchases.some(p => {
       if (p.isExpired) return false;
-      if (p.contentId === contentId) return true;
-      if (catalogItem && (p.contentId === catalogItem.id || (catalogItem as any).slug === p.contentId)) return true;
+      const pKeys = [p.contentId, p.canonicalContentId, p.slug, p.tmdbId].filter(Boolean) as string[];
+      for (const pk of pKeys) {
+        if (targetKeys.has(pk)) return true;
+        const pRawTmdb = extractRawTmdbNumeric(pk);
+        if (pRawTmdb && targetKeys.has(pRawTmdb)) return true;
+      }
       return false;
     });
   };

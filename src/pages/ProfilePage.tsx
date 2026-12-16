@@ -262,8 +262,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
     }
     if (activePurchases.length > 0) {
       const p = activePurchases[0];
-      const match = catalog.find(c => c.id === p.contentId);
-      return match ? `${match.title} (Movie Pass)` : 'Single Movie Pass';
+      const match = catalog.find(
+        c =>
+          c.id === p.contentId ||
+          c.id === p.canonicalContentId ||
+          (p.slug && (c as any).slug === p.slug) ||
+          (p.tmdbId && String(c.tmdbId || (c as any).tmdb_id || '') === String(p.tmdbId))
+      );
+      const displayTitle = match?.title || p.title;
+      return displayTitle ? `${displayTitle} (30-Day Pass)` : 'Single Title Pass';
     }
     if (pendingSubscription) {
       return 'VIP Subscription (Pending Approval)';

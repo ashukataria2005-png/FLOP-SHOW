@@ -555,6 +555,192 @@ export const cashfreeService = {
     };
   },
 
+  async ensureOrderEntitlement(
+    order: CashfreeOrderRecord,
+    cfDetails: { cfOrderId?: string | null; cfPaymentId?: string | null },
+    txAdapter: DbAdapter
+  ): Promise<{ granted: boolean; message: string }> {
+    const now = new Date().toISOString();
+
+    if (order.purpose === 'vip_plan') {
+      const { rows: existingSubRef } = await txAdapter.query(
+        `SELECT id FROM subscriptions WHERE payment_reference = ? LIMIT 1;`,
+        [order.order_id]
+      );
+      if (existingSubRef.length > 0) {
+        return {
+          granted: false,
+          message: `VIP Subscription (${order.plan_name || order.item_id || 'MONTHLY'}) already active.`,
+        };
+      }
+
+      const plan = ((order.item_id || 'MONTHLY') as SubscriptionPlan);
+      const durationDays = plan === 'YEARLY' ? 365 : plan === '3_MONTHS' ? 90 : plan === 'WEEKLY' ? 7 : 30;
+      const existingActive = await subscriptionRepository.getUserActiveSubscription(order.user_id, txAdapter);
+      const nowMs = Date.now();
+      const existingEndMs = existingActive?.end_date ? new Date(existingActive.end_date).getTime() : 0;
+      const baseMs = existingEndMs > nowMs ? existingEndMs : nowMs;
+      const startDate = existingActive?.start_date || now;
+      const endDate = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+      await subscriptionRepository.createSubscription(
+        {
+          id: `sub_cf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+          userId: order.user_id,
+          plan,
+          status: 'ACTIVE',
+          amountPaid: order.amount_rupees,
+          paymentMethod: 'CASHFREE',
+          paymentReference: order.order_id,
+          adminId: 'CASHFREE_PG',
+          adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.cf_payment_id || order.order_id})`,
+          submittedAt: order.created_at,
+          activatedAt: now,
+          startDate,
+          endDate,
+        },
+        txAdapter
+      );
+      return {
+        granted: true,
+        message: `VIP Subscription (${order.plan_name || plan}) activated until ${new Date(endDate).toLocaleDateString('en-IN')}!`,
+      };
+    }
+
+    if (order.purpose === 'watch_pass') {
+      const { rows: existingPassRef } = await txAdapter.query(
+        `SELECT id FROM watch_passes WHERE payment_reference = ? LIMIT 1;`,
+        [order.order_id]
+      );
+      if (existingPassRef.length > 0) {
+        return {
+          granted: false,
+          message: `Watch Pass (${order.plan_name || order.item_id || 'PASS'}) already active.`,
+        };
+      }
+
+      const plan = ((order.item_id || 'PASS_7D') as WatchPassPlan);
+      const durationMap: Record<string, number> = {
+        PASS_24H: 1,
+        PASS_3D: 3,
+        PASS_7D: 7,
+        PASS_15D: 15,
+        PASS_30D: 30,
+      };
+      const durationDays = durationMap[plan] || 1;
+      const existingPass = await watchPassRepository.getUserActivePass(
+        order.user_id,
+        order.content_id || undefined
+      );
+      const nowMs = Date.now();
+      const existingPassEndMs = existingPass?.expires_at ? new Date(existingPass.expires_at).getTime() : 0;
+      const baseMs = existingPassEndMs > nowMs ? existingPassEndMs : nowMs;
+      const expiresAt = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+      await watchPassRepository.createPass(
+        {
+          id: `wpass_cf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+          userId: order.user_id,
+          contentId: order.content_id || null,
+          plan,
+          durationDays,
+          amountPaid: order.amount_rupees,
+          status: 'ACTIVE',
+          paymentMethod: 'CASHFREE',
+          paymentReference: order.order_id,
+          adminId: 'CASHFREE_PG',
+          adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.cf_payment_id || order.order_id})`,
+          submittedAt: order.created_at,
+          activatedAt: now,
+          expiresAt,
+        },
+        txAdapter
+      );
+      return {
+        granted: true,
+        message: `Watch Pass (${order.plan_name || plan}) activated!`,
+      };
+    }
+
+    if (order.purpose === 'wallet_topup') {
+      const alreadyCredited = await walletRepository.isReferenceProcessed(order.order_id, txAdapter);
+      if (!alreadyCredited) {
+        await walletRepository.createWallet(order.user_id, 0, now, txAdapter);
+        const currentBal = await walletRepository.getBalance(order.user_id, txAdapter);
+        const nextBal = currentBal + order.amount_paise;
+        await walletRepository.updateBalance(order.user_id, nextBal, now, txAdapter);
+        await walletRepository.addTransaction(
+          {
+            id: `tx_cf_${crypto.randomUUID()}`,
+            userId: order.user_id,
+            type: 'RECHARGE',
+            amount: order.amount_paise,
+            balanceAfter: nextBal,
+            description: `Cashfree Wallet Top-up (₹${order.amount_rupees})`,
+            referenceId: order.order_id,
+            createdAt: now,
+          },
+          txAdapter
+        );
+        return {
+          granted: true,
+          message: `₹${order.amount_rupees} added to your Wallet via Cashfree!`,
+        };
+      }
+      return {
+        granted: false,
+        message: `Wallet Top-up (₹${order.amount_rupees}) already credited.`,
+      };
+    }
+
+    // single_title (Movie or Series 30-day unlock)
+    const rawContentRef = String(order.content_id || order.item_id || '').trim();
+    if (!rawContentRef) {
+      return {
+        granted: false,
+        message: `Order ${order.order_id} has no content_id/item_id.`,
+      };
+    }
+
+    const canonicalContentId = await purchaseRepository.resolveCanonicalContentId(rawContentRef, txAdapter);
+    const { rows: existingActive } = await txAdapter.query(
+      `SELECT id, content_id, expires_at FROM purchases
+       WHERE user_id = ?
+         AND (content_id = ? OR content_id = ?)
+         AND status = 'COMPLETED'
+         AND expires_at IS NOT NULL
+         AND expires_at > ?
+       LIMIT 1;`,
+      [order.user_id, canonicalContentId, rawContentRef, now]
+    );
+
+    if (existingActive.length > 0 && (existingActive[0] as any).content_id === canonicalContentId) {
+      return {
+        granted: false,
+        message: `Title "${order.plan_name || canonicalContentId}" is already unlocked.`,
+      };
+    }
+
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    await purchaseRepository.createPurchase(
+      {
+        id: `pur_cf_${crypto.randomUUID()}`,
+        userId: order.user_id,
+        contentId: canonicalContentId,
+        amountPaid: order.amount_paise,
+        status: 'COMPLETED',
+        purchasedAt: now,
+        expiresAt,
+      },
+      txAdapter
+    );
+
+    return {
+      granted: true,
+      message: `Unlocked "${order.plan_name || canonicalContentId}" for 30 days!`,
+    };
+  },
+
   async fulfillPaidOrder(
     orderId: string,
     cfDetails: { cfOrderId?: string | null; cfPaymentId?: string | null } = {}
@@ -577,20 +763,21 @@ export const cashfreeService = {
       }
 
       if (order.status === 'PAID' && order.fulfilled_at) {
+        const verified = await this.ensureOrderEntitlement(order, cfDetails, txAdapter);
         return {
-          alreadyFulfilled: true,
+          alreadyFulfilled: !verified.granted,
           order,
-          message: 'Payment already verified and access activated.',
+          message: verified.granted ? verified.message : 'Payment already verified and access activated.',
         };
       }
 
-      // Atomic idempotency guard: only fulfill if status was NOT already PAID
+      // Atomic idempotency guard: only transition non-PAID rows once
       const updatedCount = await txAdapter.run(
         `UPDATE cashfree_orders
          SET status = 'PAID',
              cf_order_id = COALESCE(?, cf_order_id),
              cf_payment_id = COALESCE(?, cf_payment_id),
-             fulfilled_at = ?,
+             fulfilled_at = COALESCE(fulfilled_at, ?),
              updated_at = ?
          WHERE order_id = ? AND status != 'PAID';`,
         [cfDetails.cfOrderId || null, cfDetails.cfPaymentId || null, now, now, orderId]
@@ -598,10 +785,18 @@ export const cashfreeService = {
 
       if (updatedCount === 0) {
         const { rows: reread } = await txAdapter.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+        const currentOrder = (reread[0] as CashfreeOrderRecord) || order;
+        if (!currentOrder.fulfilled_at) {
+          await txAdapter.run(
+            `UPDATE cashfree_orders SET fulfilled_at = ?, updated_at = ? WHERE order_id = ?;`,
+            [now, now, orderId]
+          );
+        }
+        const verified = await this.ensureOrderEntitlement(currentOrder, cfDetails, txAdapter);
         return {
-          alreadyFulfilled: true,
-          order: (reread[0] as CashfreeOrderRecord) || order,
-          message: 'Payment already verified and access activated.',
+          alreadyFulfilled: !verified.granted,
+          order: currentOrder,
+          message: verified.granted ? verified.message : 'Payment already verified and access activated.',
         };
       }
 
@@ -631,122 +826,12 @@ export const cashfreeService = {
         }
       }
 
-      let message = 'Payment Successful — Access Activated!';
-
-      if (order.purpose === 'vip_plan') {
-        const plan = ((order.item_id || 'MONTHLY') as SubscriptionPlan);
-        const durationDays = plan === 'YEARLY' ? 365 : plan === '3_MONTHS' ? 90 : plan === 'WEEKLY' ? 7 : 30;
-        const existingActive = await subscriptionRepository.getUserActiveSubscription(order.user_id, txAdapter);
-        const nowMs = Date.now();
-        const existingEndMs = existingActive?.end_date ? new Date(existingActive.end_date).getTime() : 0;
-        const baseMs = existingEndMs > nowMs ? existingEndMs : nowMs;
-        const startDate = existingActive?.start_date || now;
-        const endDate = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
-
-        await subscriptionRepository.createSubscription(
-          {
-            id: `sub_cf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-            userId: order.user_id,
-            plan,
-            status: 'ACTIVE',
-            amountPaid: order.amount_rupees,
-            paymentMethod: 'CASHFREE',
-            paymentReference: order.order_id,
-            adminId: 'CASHFREE_PG',
-            adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.order_id})`,
-            submittedAt: order.created_at,
-            activatedAt: now,
-            startDate,
-            endDate,
-          },
-          txAdapter
-        );
-        message = `VIP Subscription (${order.plan_name || plan}) activated until ${new Date(endDate).toLocaleDateString('en-IN')}!`;
-      } else if (order.purpose === 'watch_pass') {
-        const plan = ((order.item_id || 'PASS_7D') as WatchPassPlan);
-        const durationMap: Record<string, number> = {
-          PASS_24H: 1,
-          PASS_3D: 3,
-          PASS_7D: 7,
-          PASS_15D: 15,
-          PASS_30D: 30,
-        };
-        const durationDays = durationMap[plan] || 1;
-        const existingPass = await watchPassRepository.getUserActivePass(
-          order.user_id,
-          order.content_id || undefined
-        );
-        const nowMs = Date.now();
-        const existingPassEndMs = existingPass?.expires_at ? new Date(existingPass.expires_at).getTime() : 0;
-        const baseMs = existingPassEndMs > nowMs ? existingPassEndMs : nowMs;
-        const expiresAt = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
-
-        await watchPassRepository.createPass(
-          {
-            id: `wpass_cf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-            userId: order.user_id,
-            contentId: order.content_id || null,
-            plan,
-            durationDays,
-            amountPaid: order.amount_rupees,
-            status: 'ACTIVE',
-            paymentMethod: 'CASHFREE',
-            paymentReference: order.order_id,
-            adminId: 'CASHFREE_PG',
-            adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.order_id})`,
-            submittedAt: order.created_at,
-            activatedAt: now,
-            expiresAt,
-          },
-          txAdapter
-        );
-        message = `Watch Pass (${order.plan_name || plan}) activated!`;
-      } else if (order.purpose === 'wallet_topup') {
-        const alreadyCredited = await walletRepository.isReferenceProcessed(order.order_id, txAdapter);
-        if (!alreadyCredited) {
-          await walletRepository.createWallet(order.user_id, 0, now, txAdapter);
-          const currentBal = await walletRepository.getBalance(order.user_id, txAdapter);
-          const nextBal = currentBal + order.amount_paise;
-          await walletRepository.updateBalance(order.user_id, nextBal, now, txAdapter);
-          await walletRepository.addTransaction(
-            {
-              id: `tx_cf_${crypto.randomUUID()}`,
-              userId: order.user_id,
-              type: 'RECHARGE',
-              amount: order.amount_paise,
-              balanceAfter: nextBal,
-              description: `Cashfree Wallet Top-up (₹${order.amount_rupees})`,
-              referenceId: order.order_id,
-              createdAt: now,
-            },
-            txAdapter
-          );
-        }
-        message = `₹${order.amount_rupees} added to your Wallet via Cashfree!`;
-      } else {
-        // single_title
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-        const contentId = order.content_id || order.item_id || '';
-        await purchaseRepository.createPurchase(
-          {
-            id: `pur_cf_${crypto.randomUUID()}`,
-            userId: order.user_id,
-            contentId,
-            amountPaid: order.amount_paise,
-            status: 'COMPLETED',
-            purchasedAt: now,
-            expiresAt,
-          },
-          txAdapter
-        );
-        message = `Unlocked "${order.plan_name || 'Title'}" for 30 days!`;
-      }
-
+      const entitlement = await this.ensureOrderEntitlement(order, cfDetails, txAdapter);
       const { rows: updatedRows } = await txAdapter.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
       return {
         alreadyFulfilled: false,
         order: (updatedRows[0] as CashfreeOrderRecord) || order,
-        message,
+        message: entitlement.message,
       };
     });
   },
@@ -970,6 +1055,84 @@ export const cashfreeService = {
       checkedCount: (rows || []).length,
       paidCount,
       fulfilledOrders,
+    };
+  },
+
+  async reconcileAllPaidOrders(): Promise<{
+    scannedCount: number;
+    repairedCount: number;
+    alreadyActiveCount: number;
+    orders: Array<{
+      orderId: string;
+      userId: string;
+      purpose: CashfreePurpose;
+      contentId: string | null;
+      status: 'REPAIRED' | 'ALREADY_ACTIVE';
+      message: string;
+    }>;
+  }> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const now = new Date().toISOString();
+    const { rows } = await db.query(
+      `SELECT * FROM cashfree_orders WHERE status = 'PAID' ORDER BY created_at DESC;`
+    );
+
+    const paidOrders = (rows || []) as CashfreeOrderRecord[];
+    let repairedCount = 0;
+    let alreadyActiveCount = 0;
+    const details: Array<{
+      orderId: string;
+      userId: string;
+      purpose: CashfreePurpose;
+      contentId: string | null;
+      status: 'REPAIRED' | 'ALREADY_ACTIVE';
+      message: string;
+    }> = [];
+
+    for (const order of paidOrders) {
+      const outcome = await db.transaction(async (txAdapter: DbAdapter) => {
+        if (!order.fulfilled_at) {
+          await txAdapter.run(
+            `UPDATE cashfree_orders SET fulfilled_at = ?, updated_at = ? WHERE order_id = ?;`,
+            [now, now, order.order_id]
+          );
+        }
+        return this.ensureOrderEntitlement(
+          order,
+          { cfOrderId: order.cf_order_id, cfPaymentId: order.cf_payment_id },
+          txAdapter
+        );
+      });
+
+      if (outcome.granted) {
+        repairedCount++;
+        details.push({
+          orderId: order.order_id,
+          userId: order.user_id,
+          purpose: order.purpose,
+          contentId: order.content_id || order.item_id || null,
+          status: 'REPAIRED',
+          message: outcome.message,
+        });
+      } else {
+        alreadyActiveCount++;
+        details.push({
+          orderId: order.order_id,
+          userId: order.user_id,
+          purpose: order.purpose,
+          contentId: order.content_id || order.item_id || null,
+          status: 'ALREADY_ACTIVE',
+          message: outcome.message,
+        });
+      }
+    }
+
+    return {
+      scannedCount: paidOrders.length,
+      repairedCount,
+      alreadyActiveCount,
+      orders: details,
     };
   },
 };

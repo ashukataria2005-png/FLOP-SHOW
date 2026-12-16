@@ -862,6 +862,28 @@ adminRouter.post('/payments/cashfree/test', requireAnyPermission(['settings', 'p
   }
 });
 
+// Admin Cashfree Reconcile All PAID Orders & Repair Missing Entitlements
+adminRouter.post('/payments/cashfree/reconcile-all', requireAnyPermission(['settings', 'payments', 'monetization']), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await cashfreeService.reconcileAllPaidOrders();
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'RECONCILE_CASHFREE_ENTITLEMENTS',
+      targetType: 'payment_orders',
+      targetId: 'cashfree_all_paid',
+      details: {
+        scannedCount: result.scannedCount,
+        repairedCount: result.repairedCount,
+        alreadyActiveCount: result.alreadyActiveCount,
+      },
+      req,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ----------------------------------------------------------------------------
 // 6B. ADMIN TELEGRAM BOT MANAGEMENT API (/api/admin/telegram/*)
 // ----------------------------------------------------------------------------

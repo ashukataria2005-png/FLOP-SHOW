@@ -113,6 +113,28 @@ paymentRouter.post('/admin/cashfree/test', requireAuth, requireAnyPermission(['s
   }
 });
 
+// Admin: Reconcile all PAID Cashfree orders and grant missing entitlements
+paymentRouter.post('/admin/cashfree/reconcile-all', requireAuth, requireAnyPermission(['settings', 'payments', 'monetization']), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await cashfreeService.reconcileAllPaidOrders();
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'RECONCILE_CASHFREE_ENTITLEMENTS',
+      targetType: 'payment_orders',
+      targetId: 'cashfree_all_paid',
+      details: {
+        scannedCount: result.scannedCount,
+        repairedCount: result.repairedCount,
+        alreadyActiveCount: result.alreadyActiveCount,
+      },
+      req,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // User: Create Cashfree Order (validates prices strictly server-side)
 paymentRouter.post('/cashfree/create-order', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {

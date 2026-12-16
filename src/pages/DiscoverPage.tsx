@@ -11,7 +11,9 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { getResolvedTop10 } from '../utils/top10Rotation';
 import {
+  isAllowedInHomeAndSuggestions,
   isExcludedFromHomeRails,
+  isHindiLanguageTitle,
   isIndianTvSerial,
   isBrandOrNetworkRowKey,
   matchesCategoryOrNetworkRow,
@@ -250,7 +252,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       api.content.getSpotlights()
         .then(async items => {
           if (!mounted) return;
-          const cleanItems = (items || []).filter(s => !isIndianTvSerial(s));
+          const cleanItems = (items || []).filter(s => isAllowedInHomeAndSuggestions(s));
           if (cleanItems.length > 0) {
             cachedSpotlights = cleanItems;
             writeCachedSpotlights(cleanItems);
@@ -258,7 +260,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           } else {
             try {
               const s = await api.content.getSpotlight();
-              if (mounted && s && !isIndianTvSerial(s)) {
+              if (mounted && s && isAllowedInHomeAndSuggestions(s)) {
                 cachedSpotlights = [s];
                 writeCachedSpotlights([s]);
                 setSpotlights([s]);
@@ -271,7 +273,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         .catch(async () => {
           try {
             const s = await api.content.getSpotlight();
-            if (mounted && s && !isIndianTvSerial(s)) {
+            if (mounted && s && isAllowedInHomeAndSuggestions(s)) {
               cachedSpotlights = [s];
               writeCachedSpotlights([s]);
               setSpotlights([s]);
@@ -306,13 +308,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       const curationHeroId = homeCuration?.mainHeroId;
       if (curationHeroId) {
         const fromCat = activeCatalog.find(c => c.id === curationHeroId);
-        if (fromCat && !isIndianTvSerial(fromCat)) return fromCat;
+        if (fromCat && isAllowedInHomeAndSuggestions(fromCat)) return fromCat;
       }
       if (mainHero) {
         const candidate = activeCatalog.find(c => c.id === mainHero.id) || mainHero;
-        if (!isIndianTvSerial(candidate)) return candidate;
+        if (isAllowedInHomeAndSuggestions(candidate)) return candidate;
       }
-      return activeCatalog.find(c => c.isHero && !isIndianTvSerial(c)) || null;
+      return activeCatalog.find(c => c.isHero && isAllowedInHomeAndSuggestions(c)) || null;
     })();
 
     const configuredIdsRaw = homeCuration
@@ -332,7 +334,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     for (const id of configuredIdsRaw) {
       if (result.length >= 6) break;
       const found = activeCatalog.find(c => c.id === id);
-      if (found && !isIndianTvSerial(found) && !seen.has(found.id) && Boolean(found.backdropUrl || found.posterUrl)) {
+      if (found && !isExcludedFromHomeRails(found) && !seen.has(found.id) && Boolean(found.backdropUrl || found.posterUrl)) {
         seen.add(found.id);
         result.push(found);
       }
@@ -478,20 +480,25 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return hasIndiaCountry || hasIndianLang;
     };
 
-    // Keep general Home feeds focused on modern OTT/cinema (>= 2016) & exclude all Indian TV serials/soaps (still 100% searchable).
-    // Brand / studio / franchise collections (HBO, DC, Marvel, Warner, Spider-Man, etc.) include all years while strictly excluding serials.
-    const nonSerialCatalog = activeCatalog.filter(c => !isIndianTvSerial(c));
+      const isNewHindiRelease = (c: ContentItem): boolean =>
+        isStrictlyIndianOrigin(c) && isHindiLanguageTitle(c) && (c.releaseYear || 0) >= 2020;
+
+    // Keep Home feeds focused on new Hindi (>=2020, 2023-2026 prioritized) & modern International OTT (>=2016) while excluding Soap/Reality/Talk/News & all regional/pre-2020 Indian titles (still 100% searchable).
+    const nonSerialCatalog = activeCatalog.filter(c => isAllowedInHomeAndSuggestions(c));
     const prioritizedCollectionsPool = [...nonSerialCatalog].sort((a, b) => {
       if ((b.rating || 0) !== (a.rating || 0)) return (b.rating || 0) - (a.rating || 0);
       return (b.releaseYear || 0) - (a.releaseYear || 0);
     });
     const homeCatalog = nonSerialCatalog.filter(c => !isExcludedFromHomeRails(c));
     const prioritizedHome = [...homeCatalog].sort((a, b) => {
+      const a2023Hindi = (isNewHindiRelease(a) && (a.releaseYear || 0) >= 2023) ? 1 : 0;
+      const b2023Hindi = (isNewHindiRelease(b) && (b.releaseYear || 0) >= 2023) ? 1 : 0;
+      if (b2023Hindi !== a2023Hindi) return b2023Hindi - a2023Hindi;
       const aModernOtt = (a.releaseYear || 0) >= 2018 ? 1 : 0;
       const bModernOtt = (b.releaseYear || 0) >= 2018 ? 1 : 0;
       if (bModernOtt !== aModernOtt) return bModernOtt - aModernOtt;
-      const aRecentIndian = ((a.releaseYear || 0) >= 2022 && isStrictlyIndianOrigin(a)) ? 1 : 0;
-      const bRecentIndian = ((b.releaseYear || 0) >= 2022 && isStrictlyIndianOrigin(b)) ? 1 : 0;
+      const aRecentIndian = ((a.releaseYear || 0) >= 2020 && isNewHindiRelease(a)) ? 1 : 0;
+      const bRecentIndian = ((b.releaseYear || 0) >= 2020 && isNewHindiRelease(b)) ? 1 : 0;
       if (bRecentIndian !== aRecentIndian) return bRecentIndian - aRecentIndian;
       if ((b.releaseYear || 0) !== (a.releaseYear || 0)) return (b.releaseYear || 0) - (a.releaseYear || 0);
       return (b.rating || 0) - (a.rating || 0);
@@ -501,10 +508,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       .filter(c => typeof c.rating === 'number' && c.rating >= 7.8)
       .sort((a, b) => (b.rating || 0) - (a.rating || 0));
 
-    const indian = prioritizedHome.filter(isStrictlyIndianOrigin);
-    const recentIndianReleasesPool = indian.filter(c => (c.releaseYear || 0) >= 2022);
+    const indian = prioritizedHome.filter(isNewHindiRelease);
+    const recentIndianReleasesPool = indian.filter(c => (c.releaseYear || 0) >= 2023);
     const indianSeriesOnlyPool = indian.filter(c => c.type === 'series');
-    const recentIndianSeriesPool = indianSeriesOnlyPool.filter(c => (c.releaseYear || 0) >= 2022);
+    const recentIndianSeriesPool = indianSeriesOnlyPool.filter(c => (c.releaseYear || 0) >= 2023);
 
     const intl = prioritizedHome.filter(c => {
       const lang = (c.language || '').toLowerCase();
@@ -553,7 +560,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           const found = activeCatalog.find(c => c.id === pid);
           if (
             found &&
-            !isIndianTvSerial(found) &&
+            isAllowedInHomeAndSuggestions(found) &&
             !pinnedSet.has(found.id) &&
             (!enforceCategoryMatch || matchesCategoryOrNetworkRow(found, rowKey))
           ) {
@@ -566,11 +573,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       return ordered;
     };
 
-    // Build "New Indian Releases" first (strictly Indian origin), then exclude its visible IDs from "Latest Indian Web Series"
+    // Build "New Indian Releases" first (Hindi >= 2020, 2023-2026 prioritized), then exclude its visible IDs from "Latest Indian Web Series"
     const curatedNewIndianRaw = applyRowCuration(
       'latest_indian_movies',
       recentIndianReleasesPool.length > 0 ? recentIndianReleasesPool : indian
-    ).filter(isStrictlyIndianOrigin);
+    ).filter(isNewHindiRelease);
     const newIndianReleaseIds = new Set(curatedNewIndianRaw.slice(0, 24).map(item => item.id));
 
     const curatedIndianSeriesRaw = applyRowCuration(
@@ -579,7 +586,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     ).filter(
       item =>
         item.type === 'series' &&
-        isStrictlyIndianOrigin(item) &&
+        isNewHindiRelease(item) &&
         !newIndianReleaseIds.has(item.id)
     );
 
@@ -595,7 +602,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     const trendingTop3Set = new Set<string>();
     for (const slot of [1, 2, 3]) {
       const hit = findByTrendSlot(slot);
-      if (hit && !isIndianTvSerial(hit) && !trendingTop3Set.has(hit.id)) {
+      if (hit && !isExcludedFromHomeRails(hit) && !trendingTop3Set.has(hit.id)) {
         trendingTop3Set.add(hit.id);
         trendingTop3Ordered.push(
           hit.trendingPosition === slot ? hit : { ...hit, trendingPosition: slot }
@@ -621,7 +628,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         const seen = new Set<string>();
         for (const id of top10IdsFromServer) {
           const found = activeCatalog.find(c => c.id === id);
-          if (found && !isIndianTvSerial(found) && !seen.has(found.id)) {
+          if (found && !isExcludedFromHomeRails(found) && !seen.has(found.id)) {
             seen.add(found.id);
             picked.push(found);
           }
@@ -741,8 +748,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
   ];
 
   const rowMetaByKey: Record<string, { categoryLabel: string; defaultTitle: string; seeAllParam?: string; route?: string }> = {
-    latest_indian_series: { categoryLabel: 'TRENDING IN INDIA • 2022–2026', defaultTitle: 'Latest Indian Web Series', route: 'series' },
-    latest_indian_movies: { categoryLabel: 'NEW BOLLYWOOD & REGIONAL • 2022–2026', defaultTitle: 'New Indian Releases', route: 'movies' },
+    latest_indian_series: { categoryLabel: 'NEW HINDI WEB SERIES • 2020–2026', defaultTitle: 'Latest Indian Web Series', route: 'series' },
+    latest_indian_movies: { categoryLabel: 'NEW HINDI RELEASES • 2020–2026', defaultTitle: 'New Indian Releases', route: 'movies' },
     free: { categoryLabel: '100% FREE • WATCH WITHOUT SUBSCRIPTION', defaultTitle: 'Free Movies & Series', route: 'search', seeAllParam: 'free' },
     trending: { categoryLabel: 'WHAT EVERYONE IS WATCHING', defaultTitle: 'Trending Right Now', route: 'search' },
     top_rated: { categoryLabel: 'HIGHEST RATED', defaultTitle: 'Top Rated Titles', route: 'search' },

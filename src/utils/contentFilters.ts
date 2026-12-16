@@ -1,9 +1,12 @@
 import { ContentItem } from '../types/content';
 
 const INDIAN_LANGUAGES = new Set([
-  'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'ur',
+  'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'bho', 'ur',
   'hindi', 'telugu', 'tamil', 'malayalam', 'marathi', 'punjabi', 'kannada', 'bengali', 'gujarati',
+  'odia', 'oriya', 'assamese', 'bhojpuri', 'urdu',
 ]);
+
+const HINDI_LANGUAGES = new Set(['hi', 'hindi']);
 
 const GENUINE_INDIAN_OTT_WHITELIST = [
   'mirzapur',
@@ -83,13 +86,23 @@ const GENUINE_INDIAN_OTT_WHITELIST = [
 ];
 
 const SERIAL_GENRE_OR_TAG_PATTERN =
-  /\b(soap|soap opera|daily soap|tv serial|serial|indian tv|classic serial|natak|doordarshan|episodic daily|telenovela)\b/i;
+  /\b(soap|soap opera|daily soap|tv serial|serial|indian tv|classic serial|natak|doordarshan|episodic daily|telenovela|reality|reality tv|talk|talk show|news)\b/i;
 
 const SERIAL_NETWORK_OR_SHOW_PATTERN =
   /\b(star plus|starplus|zee tv|zeetv|colors tv|colorstv|sony tv|sonytv|sony sab|sab tv|sabtv|dangal tv|star bharat|life ok|sahara one|dd national|doordarshan|anupamaa|yeh rishta|yeh rishta kya kehlata hai|taarak mehta|tarak mehta|kumkum bhagya|kundali bhagya|balika vadhu|naagin|cid|crime patrol|bigg boss|kapil sharma|comedy nights with kapil|kaun banega crorepati|kbc|kyunki saas|kahaani ghar|kasautii|diya aur baati|saath nibhaana|ye hai mohabbatein|bhabiji ghar par|iss pyaar ko kya naam doon|mahabharat.*star|ramayan.*sagar|shaktimaan|hum paanch|khichdi.*serial|sarabhai vs sarabhai)\b/i;
 
 function normalizeText(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9\s&]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function isHindiLanguageTitle(item: ContentItem | null | undefined): boolean {
+  if (!item) return false;
+  const origLang = (item.originalLanguage || '').trim().toLowerCase();
+  if (origLang) {
+    return HINDI_LANGUAGES.has(origLang);
+  }
+  const mainLang = (item.language || '').trim().toLowerCase();
+  return HINDI_LANGUAGES.has(mainLang);
 }
 
 export function isIndianOriginTitle(item: ContentItem): boolean {
@@ -100,16 +113,20 @@ export function isIndianOriginTitle(item: ContentItem): boolean {
     .map((c) => String(c || '').trim().toLowerCase())
     .filter(Boolean);
 
-  if (countries.some((c) => c === 'in' || c === 'india')) {
+  const hasIndiaCountry = countries.some((c) => c === 'in' || c === 'india');
+  if (hasIndiaCountry) {
     return true;
   }
 
   const origLang = (item.originalLanguage || '').trim().toLowerCase();
+  if (origLang) {
+    return INDIAN_LANGUAGES.has(origLang);
+  }
+
   const mainLang = (item.language || '').trim().toLowerCase();
   const catLower = (item.categoryLabel || '').trim().toLowerCase();
 
   return (
-    INDIAN_LANGUAGES.has(origLang) ||
     INDIAN_LANGUAGES.has(mainLang) ||
     catLower.includes('indian') ||
     catLower.includes('bollywood') ||
@@ -167,13 +184,8 @@ export function isIndianTvSerial(item: ContentItem | null | undefined): boolean 
       Number(item.extendedDetails?.episodeCount || 0) || 0,
       seasonEpSum
     );
-    const totalSeasons = Math.max(
-      Number(item.extendedDetails?.seasonCount || 0) || 0,
-      Number(item.seasonsCount || 0) || 0,
-      Array.isArray(item.seasons) ? item.seasons.length : 0
-    );
 
-    if (totalEpisodes > 40 || totalSeasons > 3) {
+    if (totalEpisodes > 50 || ((item.releaseYear || 0) > 0 && (item.releaseYear || 0) < 2018)) {
       return true;
     }
   }
@@ -182,14 +194,45 @@ export function isIndianTvSerial(item: ContentItem | null | undefined): boolean 
 }
 
 /**
- * Excludes ALL Indian TV serials / daily soaps (regardless of release year) AND
- * pre-2016 classic clutter from Homepage suggestion rails.
+ * Checks whether a catalog item is eligible for Home Page feeds, Hero/Spotlights,
+ * Top 10, Trending, and automated Suggestions ("More Like This").
+ * Does NOT affect explicit keyword search or direct detail/watch links.
+ */
+export function isAllowedInHomeAndSuggestions(
+  item: ContentItem | null | undefined,
+  options: { minInternationalYear?: number } = {}
+): boolean {
+  if (!item) return false;
+  if (isIndianTvSerial(item)) return false;
+
+  const genresLower = (item.genres || []).map((g) => String(g || '').trim().toLowerCase());
+  const categoriesLower = (item.categories || []).map((c) => String(c || '').trim().toLowerCase());
+  if (
+    [...genresLower, ...categoriesLower].some((tag) =>
+      /\b(soap|reality|talk|news)\b/i.test(tag)
+    )
+  ) {
+    return false;
+  }
+
+  if (isIndianOriginTitle(item)) {
+    return isHindiLanguageTitle(item) && (item.releaseYear || 0) >= 2020;
+  }
+
+  if (typeof options.minInternationalYear === 'number') {
+    return (item.releaseYear || 0) >= options.minInternationalYear;
+  }
+
+  return true;
+}
+
+/**
+ * Excludes ALL TV serials / daily soaps (Soap/Reality/Talk/News),
+ * all non-Hindi Indian regional titles & pre-2020 Indian titles,
+ * and pre-2016 clutter from Homepage suggestion rails.
  */
 export function isExcludedFromHomeRails(item: ContentItem | null | undefined): boolean {
-  if (!item) return true;
-  if (isIndianTvSerial(item)) return true;
-  if ((item.releaseYear || 0) < 2016) return true;
-  return false;
+  return !isAllowedInHomeAndSuggestions(item, { minInternationalYear: 2016 });
 }
 
 const STANDARD_GENRE_MAP: Record<string, string[]> = {
@@ -343,7 +386,7 @@ export function matchesCategoryOrNetworkRow(
   item: ContentItem | null | undefined,
   rowKeyOrLabel: string
 ): boolean {
-  if (!item || isIndianTvSerial(item)) return false;
+  if (!isAllowedInHomeAndSuggestions(item) || !item) return false;
 
   const key = (rowKeyOrLabel || '').trim().toLowerCase();
   if (!key || key === 'trending' || key === 'top10' || key === 'hero') return true;

@@ -1,7 +1,9 @@
 const INDIAN_LANGUAGES = new Set([
-  'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'ur',
+  'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'bho', 'ur',
   'hindi', 'telugu', 'tamil', 'malayalam', 'marathi', 'punjabi', 'kannada', 'bengali', 'gujarati',
+  'odia', 'oriya', 'assamese', 'bhojpuri', 'urdu',
 ]);
+const HINDI_LANGUAGES = new Set(['hi', 'hindi']);
 
 const GENUINE_INDIAN_OTT_WHITELIST = [
   'mirzapur',
@@ -80,7 +82,7 @@ const GENUINE_INDIAN_OTT_WHITELIST = [
 ];
 
 const SERIAL_GENRE_OR_TAG_PATTERN =
-  /\b(soap|soap opera|daily soap|tv serial|serial|indian tv|classic serial|natak|doordarshan|episodic daily|telenovela)\b/i;
+  /\b(soap|soap opera|daily soap|tv serial|serial|indian tv|classic serial|natak|doordarshan|episodic daily|telenovela|reality|reality tv|talk|talk show|news)\b/i;
 
 const SERIAL_NETWORK_OR_SHOW_PATTERN =
   /\b(star plus|starplus|zee tv|zeetv|colors tv|colorstv|sony tv|sonytv|sony sab|sab tv|sabtv|dangal tv|star bharat|life ok|sahara one|dd national|doordarshan|anupamaa|yeh rishta|yeh rishta kya kehlata hai|taarak mehta|tarak mehta|kumkum bhagya|kundali bhagya|balika vadhu|naagin|cid|crime patrol|bigg boss|kapil sharma|comedy nights with kapil|kaun banega crorepati|kbc|kyunki saas|kahaani ghar|kasautii|diya aur baati|saath nibhaana|ye hai mohabbatein|bhabiji ghar par|iss pyaar ko kya naam doon|mahabharat.*star|ramayan.*sagar|shaktimaan|hum paanch|khichdi.*serial|sarabhai vs sarabhai)\b/i;
@@ -113,6 +115,7 @@ export interface SerialFilterCandidateRow {
   language?: string | null;
   original_language?: string | null;
   origin_countries?: string | string[] | null;
+  release_year?: number | null;
   extra_json?: string | null;
   genres?: string[];
   season_count?: number | null;
@@ -177,15 +180,18 @@ export function isIndianTvSerialRecord(row: SerialFilterCandidateRow): boolean {
     countries.push(...extra.countries.map((c) => String(c || '').trim().toLowerCase()));
   }
 
-  const origLang = String(row.original_language || '').trim().toLowerCase();
+  let origLang = String(row.original_language || '').trim().toLowerCase();
+  if (!origLang && typeof extra?.originalLanguage === 'string') {
+    origLang = extra.originalLanguage.trim().toLowerCase();
+  }
   const mainLang = String(row.language || '').trim().toLowerCase();
   const isIndian =
     countries.some((c) => c === 'in' || c === 'india') ||
-    INDIAN_LANGUAGES.has(origLang) ||
-    INDIAN_LANGUAGES.has(mainLang) ||
+    (origLang ? INDIAN_LANGUAGES.has(origLang) : INDIAN_LANGUAGES.has(mainLang)) ||
     catLabel.toLowerCase().includes('indian');
 
   const mediaType = String(row.type || '').trim().toLowerCase();
+  const relYear = Number(row.release_year || 0) || 0;
   if ((mediaType === 'series' || mediaType === 'tv') && isIndian) {
     if (
       genresList.some((g) => g.includes('family drama') || g.includes('mythology')) &&
@@ -198,16 +204,57 @@ export function isIndianTvSerialRecord(row: SerialFilterCandidateRow): boolean {
       Number(row.episode_count || 0) || 0,
       Number(extra?.episodeCount || 0) || 0
     );
-    const seasonCount = Math.max(
-      Number(row.season_count || 0) || 0,
-      Number(extra?.seasonCount || 0) || 0
-    );
-    if (epCount > 40 || seasonCount > 3) {
+    if (epCount > 50 || (relYear > 0 && relYear < 2018)) {
       return true;
     }
   }
 
   return false;
+}
+
+export function isEligibleForBackendHomeSuggestions(row: SerialFilterCandidateRow): boolean {
+  if (isIndianTvSerialRecord(row)) return false;
+
+  let extra: Record<string, unknown> | null = null;
+  if (typeof row.extra_json === 'string' && row.extra_json.trim().startsWith('{')) {
+    try {
+      extra = JSON.parse(row.extra_json) as Record<string, unknown>;
+    } catch {
+      extra = null;
+    }
+  }
+
+  let countries: string[] = [];
+  if (Array.isArray(row.origin_countries)) {
+    countries = row.origin_countries.map((c) => String(c || '').trim().toLowerCase());
+  } else if (typeof row.origin_countries === 'string' && row.origin_countries.trim()) {
+    countries = row.origin_countries.split(',').map((c) => c.trim().toLowerCase());
+  }
+  if (Array.isArray(extra?.countries)) {
+    countries.push(...extra.countries.map((c) => String(c || '').trim().toLowerCase()));
+  }
+
+  let origLang = String(row.original_language || '').trim().toLowerCase();
+  if (!origLang && typeof extra?.originalLanguage === 'string') {
+    origLang = extra.originalLanguage.trim().toLowerCase();
+  }
+  const mainLang = String(row.language || '').trim().toLowerCase();
+  const catLabel = String(row.category_label || '').toLowerCase();
+
+  const isIndian =
+    countries.some((c) => c === 'in' || c === 'india') ||
+    (origLang ? INDIAN_LANGUAGES.has(origLang) : INDIAN_LANGUAGES.has(mainLang)) ||
+    catLabel.includes('indian') ||
+    catLabel.includes('bollywood') ||
+    catLabel.includes('tollywood');
+
+  if (isIndian) {
+    const effLang = origLang || mainLang;
+    const relYear = Number(row.release_year || 0) || 0;
+    return HINDI_LANGUAGES.has(effLang) && relYear >= 2020;
+  }
+
+  return true;
 }
 
 /**
@@ -239,6 +286,9 @@ export async function fetchEligibleNonSerialCandidates(
           OR LOWER(g.name) LIKE '%indian tv%'
           OR LOWER(g.name) LIKE '%daily soap%'
           OR LOWER(g.name) LIKE '%natak%'
+          OR LOWER(g.name) LIKE '%reality%'
+          OR LOWER(g.name) LIKE '%talk%'
+          OR LOWER(g.name) = 'news'
         )
     )`,
   ];
@@ -343,12 +393,13 @@ export async function fetchEligibleNonSerialCandidates(
       tagline: r.tagline,
       category_label: r.category_label,
       language: r.language,
+      release_year: r.release_year,
       extra_json: r.extra_json,
       genres: genresMap.get(cid) || [],
       season_count: counts?.seasonCount ?? 0,
       episode_count: counts?.episodeCount ?? 0,
     };
-    if (isIndianTvSerialRecord(candidate)) continue;
+    if (!isEligibleForBackendHomeSuggestions(candidate)) continue;
 
     const rawType = String(r.type || 'movie').trim().toLowerCase();
     clean.push({
@@ -424,15 +475,19 @@ export function matchesHomeRowKeyRecord(
     return (row.genres || []).some((g) => genreTargets.includes(g.toLowerCase()));
   }
 
-  const lang = String(row.originalLanguage || row.language || '').trim().toLowerCase();
+  const origLang = String(row.originalLanguage || '').trim().toLowerCase();
+  const mainLang = String(row.language || '').trim().toLowerCase();
+  const effLang = origLang || mainLang;
   const isIndian =
     (row.originCountries || []).some((c) => c.toLowerCase() === 'in' || c.toLowerCase() === 'india') ||
-    INDIAN_LANGUAGES.has(lang) ||
+    (origLang ? INDIAN_LANGUAGES.has(origLang) : INDIAN_LANGUAGES.has(mainLang)) ||
     String(row.category_label || '').toLowerCase().includes('indian');
+  const isHindiRecent = HINDI_LANGUAGES.has(effLang) && Number(row.release_year || 0) >= 2020;
+  if (isIndian && !isHindiRecent) return false;
 
-  if (key === 'latest_indian_series') return row.type === 'SERIES' && isIndian;
-  if (key === 'latest_indian_movies' || key === 'desi_indian') return isIndian;
-  if (key === 'world_cinema') return !isIndian && lang !== 'english' && lang !== '';
+  if (key === 'latest_indian_series') return row.type === 'SERIES' && isIndian && isHindiRecent;
+  if (key === 'latest_indian_movies' || key === 'desi_indian') return isIndian && isHindiRecent;
+  if (key === 'world_cinema') return !isIndian && mainLang !== 'english' && mainLang !== '';
   if (key === 'free') return Number(row.price || 0) === 0;
   if (key === 'new_releases') return Number(row.release_year || 0) >= 2024;
   if (key === 'movies_all') return row.type === 'MOVIE';

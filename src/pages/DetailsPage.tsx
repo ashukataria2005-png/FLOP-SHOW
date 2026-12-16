@@ -12,7 +12,7 @@ import {
   exitLandscapeFullscreen,
 } from '../components/player/hooks/usePopupBlocker';
 import { isDirectMediaStreamUrl } from '../utils/mediaUrl';
-import { isIndianTvSerial } from '../utils/contentFilters';
+import { isAllowedInHomeAndSuggestions, isHindiLanguageTitle, isIndianOriginTitle } from '../utils/contentFilters';
 import { DEFAULT_ACCENT_HEX, NormalizedSourceItem } from '../../lib/sources/providers';
 import {
   BuiltEmbedSource,
@@ -355,19 +355,18 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const [selectedLanguage, setSelectedLanguage] = useState<string>(() => currentItem.language || 'Hindi');
 
-  // Related titles (More Like This): prioritize recent (2022-2026) & Indian titles, avoid pre-2000 clutter and exclude all Indian TV serials
+  // Related titles (More Like This): show Hindi (>=2020, 2023-2026 prioritized) + International, hide non-Hindi regional & TV serials
   const relatedTitles = useMemo(() => {
-    const indianLangs = new Set(['hindi', 'telugu', 'tamil', 'malayalam', 'kannada', 'marathi', 'bengali', 'punjabi']);
     const pool = (catalog || []).filter(
-      c => c.id !== currentItem.id && !isIndianTvSerial(c) && (c.releaseYear || 0) >= 2000
+      c => c.id !== currentItem.id && isAllowedInHomeAndSuggestions(c, { minInternationalYear: 2000 })
     );
     const matches = pool.filter(c => c.genres.some(g => currentItem.genres.includes(g)));
     const source = matches.length >= 6 ? matches : pool;
     return [...source]
       .sort((a, b) => {
-        const aRecentIndian = ((a.releaseYear || 0) >= 2022 && indianLangs.has((a.language || '').toLowerCase())) ? 1 : 0;
-        const bRecentIndian = ((b.releaseYear || 0) >= 2022 && indianLangs.has((b.language || '').toLowerCase())) ? 1 : 0;
-        if (bRecentIndian !== aRecentIndian) return bRecentIndian - aRecentIndian;
+        const aRecentHindi = ((a.releaseYear || 0) >= 2023 && isIndianOriginTitle(a) && isHindiLanguageTitle(a)) ? 1 : 0;
+        const bRecentHindi = ((b.releaseYear || 0) >= 2023 && isIndianOriginTitle(b) && isHindiLanguageTitle(b)) ? 1 : 0;
+        if (bRecentHindi !== aRecentHindi) return bRecentHindi - aRecentHindi;
         if ((b.releaseYear || 0) !== (a.releaseYear || 0)) return (b.releaseYear || 0) - (a.releaseYear || 0);
         return (b.rating || 0) - (a.rating || 0);
       })

@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Crown, Sparkles } from 'lucide-react';
 import { ContentItem } from '../../types/content';
-import { isIndianTvSerial } from '../../utils/contentFilters';
+import { isExcludedFromHomeRails } from '../../utils/contentFilters';
 
 interface OnlyOnFlopshowRowProps {
   catalog: ContentItem[];
@@ -15,7 +15,7 @@ export const OnlyOnFlopshowRow: React.FC<OnlyOnFlopshowRowProps> = ({ catalog, o
 
   // Exclusive titles for "Only on FlopShow" (excluding all Indian TV serials / daily soaps)
   const exclusiveItems = React.useMemo(() => {
-    const eligibleCatalog = catalog.filter(c => !isIndianTvSerial(c));
+    const eligibleCatalog = catalog.filter(c => !isExcludedFromHomeRails(c));
     // Select standout high-prestige series and flagship movies
     const items = eligibleCatalog.filter(c =>
       c.isFeatured ||

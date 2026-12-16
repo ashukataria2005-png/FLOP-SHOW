@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Flame } from 'lucide-react';
 import { ContentItem } from '../../types/content';
 import { getResolvedTop10 } from '../../utils/top10Rotation';
-import { isIndianTvSerial } from '../../utils/contentFilters';
+import { isExcludedFromHomeRails } from '../../utils/contentFilters';
 
 interface Top10RowProps {
   catalog: ContentItem[];
@@ -30,7 +30,7 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideI
   // Compute 24-hour deterministic daily lineup or admin curated items (excluding Indian TV serials)
   const { items: top10Items } = React.useMemo(() => {
     if (Array.isArray(overrideItems) && overrideItems.length > 0) {
-      const cleanOverride = overrideItems.filter(item => !isIndianTvSerial(item));
+      const cleanOverride = overrideItems.filter(item => !isExcludedFromHomeRails(item));
       if (cleanOverride.length > 0) {
         return { items: cleanOverride.slice(0, 10) };
       }

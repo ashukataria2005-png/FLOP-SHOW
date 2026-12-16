@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { runCashfreeCheckout } from '../../utils/cashfreeSdk';
+import {
+  getPendingCheckoutOrder,
+  runCashfreeCheckout,
+  verifyOrderWithRetry,
+} from '../../utils/cashfreeSdk';
 import { QrCode, Loader2, ShieldCheck, Smartphone, Zap } from 'lucide-react';
 
 interface CashfreePayBoxProps {
@@ -43,8 +47,58 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
 
   const [paying, setPaying] = useState(false);
   const autoOpenedRef = useRef(false);
+  const activeOrderIdRef = useRef<string | null>(null);
+  const verifyingOnFocusRef = useRef(false);
 
   const isEnabled = typeof enabledOverride === 'boolean' ? enabledOverride : cashfreeEnabled;
+
+  const refreshAllEntitlements = async () => {
+    await Promise.allSettled([
+      syncPurchases(),
+      syncTransactions(),
+      refreshSubscriptionStatus(),
+      refreshWatchPassStatus(),
+    ]);
+  };
+
+  // Re-verify automatically when returning to the tab / app after UPI app switch
+  useEffect(() => {
+    if (!isEnabled || !isAuthenticated) return;
+
+    const handleReturnCheck = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (verifyingOnFocusRef.current) return;
+      const orderId = activeOrderIdRef.current || getPendingCheckoutOrder()?.orderId;
+      if (!orderId) return;
+
+      verifyingOnFocusRef.current = true;
+      try {
+        const res = await verifyOrderWithRetry(orderId, 3, 2000);
+        if (res.success && res.status === 'PAID') {
+          activeOrderIdRef.current = null;
+          await refreshAllEntitlements();
+          showToast(res.message || 'Payment Successful — Access Activated!', 'success');
+          onSuccess(res.message);
+        }
+      } finally {
+        verifyingOnFocusRef.current = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void handleReturnCheck();
+    };
+    const onFocus = () => {
+      void handleReturnCheck();
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isEnabled, isAuthenticated]);
 
   const handlePayNow = async () => {
     if (paying) return;
@@ -62,17 +116,14 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
         contentId,
         amount: amountRupees,
         promoCode,
-        onEntitledRefresh: async () => {
-          await Promise.all([
-            syncPurchases(),
-            syncTransactions(),
-            refreshSubscriptionStatus(),
-            refreshWatchPassStatus(),
-          ]);
+        onOrderCreated: (oid) => {
+          activeOrderIdRef.current = oid;
         },
+        onEntitledRefresh: refreshAllEntitlements,
       });
 
       if (res.success && res.status === 'PAID') {
+        activeOrderIdRef.current = null;
         showToast(res.message || 'Payment Successful — Access Activated!', 'success');
         onSuccess(res.message);
       } else {
@@ -131,7 +182,7 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
         </div>
 
         <p style={{ fontSize: '12.5px', color: '#D1D5DB', margin: '0 0 12px', lineHeight: 1.5 }}>
-          Scan <strong>UPI QR</strong> or pay directly via <strong>GPay, PhonePe, Paytm, BHIM</strong>, or NetBanking with instant automatic unlock.
+          Scan <strong>UPI QR</strong> or pay directly via <strong>GPay, PhonePe, Paytm, BHIM</strong>, Cards, or NetBanking with instant automatic unlock.
         </p>
 
         {/* Supported UPI & Payment App Badges */}

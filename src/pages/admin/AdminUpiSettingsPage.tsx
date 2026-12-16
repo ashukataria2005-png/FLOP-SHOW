@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE_URL } from '../../services/api';
+import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import {
   QrCode,
@@ -55,10 +55,7 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
         ? 'Warning: This App ID does not start with "TEST" (Live Production key), while Environment is Sandbox.'
         : null;
 
-  const normalizedApiBase = API_BASE_URL.replace(/\/+$/, '');
-  const webhookUrl = normalizedApiBase.startsWith('http')
-    ? `${normalizedApiBase}/payments/cashfree/webhook`
-    : `${typeof window !== 'undefined' ? window.location.origin : ''}${normalizedApiBase.startsWith('/') ? '' : '/'}${normalizedApiBase}/payments/cashfree/webhook`;
+  const webhookUrl = 'https://mystakeindia.com/api/payments/cashfree/webhook';
 
   useEffect(() => {
     fetchSettings();

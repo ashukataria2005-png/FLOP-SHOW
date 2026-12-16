@@ -15,6 +15,10 @@ import { AdConfig } from '../components/player/AdPreroll';
 import { exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
 import { api, tokenStorage, API_BASE_URL, setClientContentRevision } from '../services/api';
 import {
+  clearPendingCheckoutOrder,
+  getPendingCheckoutOrder,
+} from '../utils/cashfreeSdk';
+import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
   isDirectMediaStreamUrl,
@@ -1174,6 +1178,55 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     Promise.allSettled(startupTasks).catch(() => { });
   }, []);
+
+  // Reconcile any pending instant payment on login/app load or tab focus return
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let syncingPending = false;
+
+    const syncPendingOnce = async () => {
+      if (syncingPending || !getPendingCheckoutOrder()) return;
+      syncingPending = true;
+      try {
+        const res = await api.payments.syncPendingCashfreeOrders();
+        if (res?.paidCount > 0) {
+          clearPendingCheckoutOrder();
+          await Promise.allSettled([
+            syncPurchases(),
+            syncTransactions(),
+            refreshSubscriptionStatus(),
+            refreshWatchPassStatus(),
+            api.auth.me().then(({ wallet }) => {
+              if (wallet?.balanceRupees !== undefined) setWalletBalance(wallet.balanceRupees);
+            }),
+          ]);
+          showToast('Payment Successful — Access Activated!', 'success');
+        } else if (res?.checkedCount === 0) {
+          clearPendingCheckoutOrder();
+        }
+      } catch {
+        // Silent fallback; user or webhook can verify later
+      } finally {
+        syncingPending = false;
+      }
+    };
+
+    void syncPendingOnce();
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (getPendingCheckoutOrder()) {
+        void syncPendingOnce();
+      }
+    };
+
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [isAuthenticated]);
 
   // Silent Background Auto-Sync (every 25s + visibilitychange)
   // Updates Admin settings, adsConfig, replayAdOnReopen, home curation & catalog changes without

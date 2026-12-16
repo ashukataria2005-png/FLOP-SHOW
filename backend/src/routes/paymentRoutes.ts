@@ -155,6 +155,16 @@ paymentRouter.post('/cashfree/verify', requireAuth, async (req: AuthenticatedReq
   }
 });
 
+// User: Reconcile recent PENDING orders (fallback even if webhook missed or browser closed early)
+paymentRouter.post('/cashfree/sync-pending', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const result = await cashfreeService.syncPendingOrdersForUser(req.user!.id);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Public: Cashfree Webhook Handler (HMAC-SHA256 verified)
 paymentRouter.post('/cashfree/webhook', async (req: Request, res: Response, next) => {
   try {

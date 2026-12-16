@@ -490,15 +490,10 @@ export const cashfreeService = {
       ]
     );
 
-    const frontendUrl = (
-      input.frontendOrigin ||
-      process.env.FRONTEND_URL ||
-      'https://flop-show-4a14.onrender.com'
-    ).replace(/\/+$/, '');
-    const backendUrl = (
-      input.backendOrigin ||
-      process.env.BACKEND_URL ||
-      'https://flop-show-1.onrender.com'
+    const rawOrigin = (input.frontendOrigin || process.env.FRONTEND_URL || '').trim();
+    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawOrigin);
+    const publicFrontendOrigin = (
+      rawOrigin && !isLocalOrigin ? rawOrigin : 'https://mystakeindia.com'
     ).replace(/\/+$/, '');
 
     const cfEndpoint = `${getCashfreeBaseUrl(cfg.environment)}/orders`;
@@ -514,9 +509,8 @@ export const cashfreeService = {
         customer_phone: sanitizePhone(user.phone),
       },
       order_meta: {
-        return_url: `${frontendUrl}/payment/cashfree/callback?order_id={order_id}`,
-        notify_url: `${backendUrl}/api/payments/cashfree/webhook`,
-        payment_methods: 'upi',
+        return_url: `${publicFrontendOrigin}/payment/cashfree/callback?order_id={order_id}`,
+        notify_url: `${publicFrontendOrigin}/api/payments/cashfree/webhook`,
       },
       order_note: `${purpose}:${planName || itemId || orderId}`.slice(0, 180),
     };
@@ -930,5 +924,52 @@ export const cashfreeService = {
     }
 
     return { ok: true, handled: `ignored:${eventType}` };
+  },
+
+  async syncPendingOrdersForUser(userId: string): Promise<{
+    checkedCount: number;
+    paidCount: number;
+    fulfilledOrders: Array<{ orderId: string; status: string; message: string }>;
+  }> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { rows } = await db.query(
+      `SELECT order_id
+       FROM cashfree_orders
+       WHERE user_id = ? AND status = 'PENDING' AND created_at >= ?
+       ORDER BY created_at DESC
+       LIMIT 10;`,
+      [userId, cutoffIso]
+    );
+
+    const fulfilledOrders: Array<{ orderId: string; status: string; message: string }> = [];
+    let paidCount = 0;
+
+    for (const r of (rows || []) as Array<{ order_id: string }>) {
+      try {
+        const verified = await this.verifyOrder(String(r.order_id), userId);
+        if (verified.success && verified.status === 'PAID') {
+          paidCount++;
+        }
+        fulfilledOrders.push({
+          orderId: String(r.order_id),
+          status: verified.status,
+          message: verified.message,
+        });
+      } catch (err: any) {
+        fulfilledOrders.push({
+          orderId: String(r.order_id),
+          status: 'PENDING',
+          message: err?.message || 'Verification deferred',
+        });
+      }
+    }
+
+    return {
+      checkedCount: (rows || []).length,
+      paidCount,
+      fulfilledOrders,
+    };
   },
 };

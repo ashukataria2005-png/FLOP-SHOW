@@ -1079,6 +1079,17 @@ export const api = {
       });
     },
 
+    async syncPendingCashfreeOrders() {
+      return request<{
+        success: boolean;
+        checkedCount: number;
+        paidCount: number;
+        fulfilledOrders: Array<{ orderId: string; status: string; message: string }>;
+      }>('/payments/cashfree/sync-pending', {
+        method: 'POST',
+      });
+    },
+
     async submitRequest(
       amountRupeesOrData: number | { amountRupees?: number; utr: string; userName?: string; userEmail?: string; contentId?: string | null; productType?: string; planId?: string | null; planName?: string | null; promoCode?: string | null },
       utr?: string,

@@ -37,6 +37,7 @@ export interface ContentItem {
   releaseYear: number; // e.g. 2025
   runtime?: string; // e.g. "2h 08m" (movies)
   seasonsCount?: number; // e.g. 2 (series)
+  episodesCount?: number; // total episodes across seasons (series)
   language: string; // e.g. "Hindi"
   originalLanguage?: string | null;
   originCountries?: string[];

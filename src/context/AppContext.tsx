@@ -13,7 +13,7 @@ import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
 import { AdConfig } from '../components/player/AdPreroll';
 import { exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
-import { api, tokenStorage, API_BASE_URL } from '../services/api';
+import { api, tokenStorage, API_BASE_URL, setClientContentRevision } from '../services/api';
 import {
   resolveMediaUrl,
   isLegacyOrInvalidPlaybackUrl,
@@ -1020,6 +1020,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         4000
       ),
       withStartupTimeout(
+        api.content.getConfigRevision().then(revRes => {
+          if (revRes?.revision) {
+            const revStr = String(revRes.revision);
+            lastConfigRevisionRef.current = revStr;
+            setClientContentRevision(revStr);
+          }
+        }),
+        4000
+      ),
+      withStartupTimeout(
         api.content.getAppVersion().then(ver => {
           if (ver?.configRevision && !lastConfigRevisionRef.current) {
             lastConfigRevisionRef.current = ver.configRevision;
@@ -1201,40 +1211,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     };
 
-    const runSilentSync = async (forceImmediate = false) => {
-      // Never interrupt or re-render active fullscreen/inline video playback on background polls or focus bounces
+    const runSilentSync = async (forceFullSync = false) => {
+      // Never interrupt or re-render active fullscreen/inline video playback, and pause polling when tab is hidden
       if (isInlinePlayerActiveRef.current || activeMediaSourceRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+
       const now = Date.now();
-      const minGap = forceImmediate ? 1_200 : 12_000;
+      const minGap = forceFullSync ? 3_000 : 45_000;
       if (now - lastRunAt < minGap || cancelled) return;
       lastRunAt = now;
 
-      // Fast revision check first so any Admin Panel update immediately purges stale local snapshots
+      // Lightweight revision check (~28 bytes, 0 Neon DB queries on backend)
       let revisionChanged = false;
       try {
-        const ver = await withStartupTimeout(api.content.getAppVersion(), 4000);
-        if (ver) {
-          if (
-            typeof window !== 'undefined' &&
-            (window as any).__FLOPSHOW_ANDROID_APK__ &&
-            Number(ver.versionCode || 0) > Number((window as any).__FLOPSHOW_APK_VERSION_CODE__ || 0)
-          ) {
-            setUpdateAvailable({
-              kind: 'apk',
-              versionName: ver.versionName || `1.0.${ver.versionCode}`,
-              downloadUrl: ver.downloadUrl,
-            });
+        const revData = await withStartupTimeout(api.content.getConfigRevision(), 4000);
+        if (revData?.revision !== undefined && revData?.revision !== null) {
+          const nextRev = String(revData.revision);
+          if (lastConfigRevisionRef.current && nextRev !== lastConfigRevisionRef.current) {
+            revisionChanged = true;
+            purgeStaleLocalSnapshots();
           }
-          if (ver.configRevision) {
-            if (lastConfigRevisionRef.current && ver.configRevision !== lastConfigRevisionRef.current) {
-              revisionChanged = true;
-              purgeStaleLocalSnapshots();
-            }
-            lastConfigRevisionRef.current = ver.configRevision;
-          }
+          lastConfigRevisionRef.current = nextRev;
+          setClientContentRevision(nextRev);
         }
       } catch {
-        // Continue with parallel sync even if /app/version is momentarily unavailable
+        // If revision endpoint is momentarily unreachable, do not hammer heavy DB endpoints
+        return;
+      }
+
+      // Only pull full catalog/settings/curation when backend configRevision actually changed
+      if (!revisionChanged && !forceFullSync) {
+        void checkWebBundleUpdate();
+        return;
+      }
+      if (!revisionChanged) {
+        return;
       }
 
       if (cancelled) return;
@@ -1362,8 +1373,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void runSilentSync(false);
-    }, 15_000);
+    }, 60_000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && !isInlinePlayerActiveRef.current && !activeMediaSourceRef.current) {
@@ -1371,7 +1383,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     };
     const handleFocus = () => {
-      if (isInlinePlayerActiveRef.current || activeMediaSourceRef.current) return;
+      if (document.hidden || isInlinePlayerActiveRef.current || activeMediaSourceRef.current) return;
       void runSilentSync(true);
     };
     document.addEventListener('visibilitychange', handleVisibility);

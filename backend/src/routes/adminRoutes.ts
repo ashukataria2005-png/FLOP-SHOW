@@ -19,6 +19,7 @@ import { ingestionService } from '../services/ingestionService.js';
 import { metadataCron } from '../jobs/metadataCron.js';
 import { telegramService } from '../services/telegramService.js';
 import {
+  backfillMissingSeriesEpisodes,
   expandCatalogTo2000,
   expandLatestIndianCatalog,
   importCustomCatalog,
@@ -1761,6 +1762,17 @@ adminRouter.post('/sync-tmdb-metadata', requirePermission('catalog'), async (req
     const onlyIncomplete = Boolean(req.body?.onlyIncomplete);
     const limit = typeof req.body?.limit === 'number' ? req.body.limit : undefined;
     const result = await syncAllTmdbMetadata({ onlyIncomplete, limit, concurrency: 8 });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/backfill-episodes', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const limit = typeof req.body?.limit === 'number' ? req.body.limit : 500;
+    const concurrency = typeof req.body?.concurrency === 'number' ? req.body.concurrency : 4;
+    const result = await backfillMissingSeriesEpisodes({ limit, concurrency });
     res.json({ success: true, ...result });
   } catch (err) {
     next(err);

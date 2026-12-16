@@ -2,6 +2,7 @@ import { config, isSourceEngineConfigured } from '../config/env.js';
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { bumpConfigRevision } from './configRevisionService.js';
+import { getOrLoadCached } from './responseCacheService.js';
 import { writeInternalErrorLog } from './errorLogService.js';
 import {
   DEFAULT_REMOTE_STREAM_CONFIG,
@@ -273,59 +274,61 @@ async function isUrlAlive(url: string, headers?: Record<string, string>): Promis
 }
 
 export async function getSourceEngineConfig(): Promise<SourceEngineConfig> {
-  try {
-    const db = getAdapter();
-    const { rows } = await db.query(
-      `SELECT value FROM app_settings WHERE key = ? LIMIT 1;`,
-      [SOURCE_CONFIG_SETTING_KEY]
-    );
-    const rawVal = isRecord(rows?.[0]) && typeof rows[0].value === 'string' ? rows[0].value : '';
-    if (rawVal) {
-      const parsed: unknown = JSON.parse(rawVal);
-      if (isRecord(parsed)) {
-        const rawStrategy = parsed.strategy;
-        const strategy: SourceStrategy =
-          rawStrategy === 'direct-only' || rawStrategy === 'iframe-only' || rawStrategy === 'direct-then-iframe'
-            ? rawStrategy
-            : DEFAULT_SOURCE_ENGINE_CONFIG.strategy;
+  return getOrLoadCached('source_engine:config', async () => {
+    try {
+      const db = getAdapter();
+      const { rows } = await db.query(
+        `SELECT value FROM app_settings WHERE key = ? LIMIT 1;`,
+        [SOURCE_CONFIG_SETTING_KEY]
+      );
+      const rawVal = isRecord(rows?.[0]) && typeof rows[0].value === 'string' ? rows[0].value : '';
+      if (rawVal) {
+        const parsed: unknown = JSON.parse(rawVal);
+        if (isRecord(parsed)) {
+          const rawStrategy = parsed.strategy;
+          const strategy: SourceStrategy =
+            rawStrategy === 'direct-only' || rawStrategy === 'iframe-only' || rawStrategy === 'direct-then-iframe'
+              ? rawStrategy
+              : DEFAULT_SOURCE_ENGINE_CONFIG.strategy;
 
-        const rawProviders = Array.isArray(parsed.providers)
-          ? parsed.providers.filter(isRecord).map((p) => p as Partial<ProviderConfig>)
-          : undefined;
+          const rawProviders = Array.isArray(parsed.providers)
+            ? parsed.providers.filter(isRecord).map((p) => p as Partial<ProviderConfig>)
+            : undefined;
 
-        const testTmdbId =
-          typeof parsed.testTmdbId === 'string' && /^\d+$/.test(parsed.testTmdbId.trim())
-            ? parsed.testTmdbId.trim()
-            : DEFAULT_TEST_TMDB_ID;
+          const testTmdbId =
+            typeof parsed.testTmdbId === 'string' && /^\d+$/.test(parsed.testTmdbId.trim())
+              ? parsed.testTmdbId.trim()
+              : DEFAULT_TEST_TMDB_ID;
 
-        const mergedProviders = mergeWithDefaultProviders(rawProviders);
-        const remoteNormalized = normalizeRemoteStreamConfig({
-          configVersion: typeof parsed.configVersion === 'number' ? parsed.configVersion : 1,
-          featureFlags: parsed.featureFlags,
-          providers: mergedProviders.map((p) => ({
-            id: p.id,
-            name: p.label,
-            enabled: p.enabled,
-            priority: p.priority,
-            baseUrl: p.baseUrl,
-            allowedHosts: p.allowedHosts ?? [],
-            timeoutMs: p.timeoutMs ?? 12000,
-            maxAttempts: p.maxAttempts ?? 2,
-            cooldownMs: p.cooldownMs ?? 600000,
-            defaultParams: p.defaultParams ?? {},
-          })),
-        });
+          const mergedProviders = mergeWithDefaultProviders(rawProviders);
+          const remoteNormalized = normalizeRemoteStreamConfig({
+            configVersion: typeof parsed.configVersion === 'number' ? parsed.configVersion : 1,
+            featureFlags: parsed.featureFlags,
+            providers: mergedProviders.map((p) => ({
+              id: p.id,
+              name: p.label,
+              enabled: p.enabled,
+              priority: p.priority,
+              baseUrl: p.baseUrl,
+              allowedHosts: p.allowedHosts ?? [],
+              timeoutMs: p.timeoutMs ?? 12000,
+              maxAttempts: p.maxAttempts ?? 2,
+              cooldownMs: p.cooldownMs ?? 600000,
+              defaultParams: p.defaultParams ?? {},
+            })),
+          });
 
-        return fromRemoteStreamConfig(remoteNormalized, { strategy, testTmdbId });
+          return fromRemoteStreamConfig(remoteNormalized, { strategy, testTmdbId });
+        }
       }
+    } catch {
+      // Fall back cleanly to defaults if table or setting absent
     }
-  } catch {
-    // Fall back cleanly to defaults if table or setting absent
-  }
 
-  return fromRemoteStreamConfig(DEFAULT_REMOTE_STREAM_CONFIG, {
-    strategy: DEFAULT_SOURCE_ENGINE_CONFIG.strategy,
-    testTmdbId: DEFAULT_TEST_TMDB_ID,
+    return fromRemoteStreamConfig(DEFAULT_REMOTE_STREAM_CONFIG, {
+      strategy: DEFAULT_SOURCE_ENGINE_CONFIG.strategy,
+      testTmdbId: DEFAULT_TEST_TMDB_ID,
+    });
   });
 }
 

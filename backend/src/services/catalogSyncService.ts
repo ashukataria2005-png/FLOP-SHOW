@@ -1,7 +1,10 @@
 import { getAdapter } from '../db/adapter.js';
 import { config } from '../config/env.js';
+import { bumpConfigRevision } from './configRevisionService.js';
+import { syncSeriesSeasonsAndEpisodesFromTmdb } from './contentService.js';
+import type { ContentRecord } from '../repositories/contentRepository.js';
 
-const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_BASES = ['https://api.tmdb.org/3', 'https://api.themoviedb.org/3'];
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w780';
 const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/original';
 const TMDB_IMG_STILL = 'https://image.tmdb.org/t/p/w500';
@@ -79,23 +82,24 @@ async function fetchTmdbJson<T = any>(pathWithQuery: string, retries = 2): Promi
   const apiKey = config.tmdbApiKey;
   if (!apiKey) return null;
   const sep = pathWithQuery.includes('?') ? '&' : '?';
-  const url = `${TMDB_BASE}${pathWithQuery}${sep}api_key=${encodeURIComponent(apiKey)}`;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const base = TMDB_BASES[attempt % TMDB_BASES.length];
+    const url = `${base}${pathWithQuery}${sep}api_key=${encodeURIComponent(apiKey)}`;
     try {
       const res = await fetch(url, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(7000),
       });
       if (res.status === 429 && attempt < retries) {
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
         continue;
       }
-      if (!res.ok) return null;
+      if (!res.ok) continue;
       return (await res.json()) as T;
     } catch {
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
       }
     }
   }
@@ -468,6 +472,10 @@ export async function expandCatalogTo2000(targetTotal = 2080): Promise<ExpandCat
     if (r.type === 'SERIES') seriesTotal = Number(r.cnt);
   }
 
+  if (addedCount > 0 || backfilledExistingTmdb > 0) {
+    await bumpConfigRevision().catch(() => {});
+  }
+
   return {
     beforeCount,
     afterCount: moviesTotal + seriesTotal,
@@ -749,6 +757,10 @@ export async function syncAllTmdbMetadata(
     seriesUpdated++;
   });
 
+  if (moviesUpdated > 0 || seriesUpdated > 0 || tmdbIdsBackfilled > 0 || episodesSynced > 0) {
+    await bumpConfigRevision().catch(() => {});
+  }
+
   return {
     totalChecked: items.length,
     tmdbIdsBackfilled,
@@ -1028,6 +1040,10 @@ export async function importCustomCatalog(options: {
     }
   }
 
+  if (addedCount > 0) {
+    await bumpConfigRevision().catch(() => {});
+  }
+
   return {
     addedCount,
     moviesAdded,
@@ -1039,6 +1055,87 @@ export async function importCustomCatalog(options: {
 }
 
 let bootCatalogSyncStarted = false;
+
+export interface SeriesEpisodeBackfillResult {
+  checkedSeries: number;
+  updatedSeries: number;
+  episodesSynced: number;
+  stillZeroEpisodes: number;
+}
+
+/**
+ * Finds all SERIES with valid numeric tmdb_id that currently have 0 episodes in DB,
+ * and populates real TMDB seasons + episodes in controlled batches.
+ */
+export async function backfillMissingSeriesEpisodes(
+  options: { limit?: number; concurrency?: number } = {}
+): Promise<SeriesEpisodeBackfillResult> {
+  const db = getAdapter();
+  const maxLimit = Math.max(1, Math.min(1000, Number(options.limit ?? 500) || 500));
+  const concurrency = Math.max(1, Math.min(8, Number(options.concurrency ?? 4) || 4));
+
+  const { rows } = await db.query(
+    `SELECT c.*
+     FROM content c
+     WHERE c.type = 'SERIES'
+       AND c.tmdb_id IS NOT NULL
+       AND TRIM(c.tmdb_id) <> ''
+       AND (
+         SELECT COUNT(e.id)
+         FROM seasons s
+         JOIN episodes e ON e.season_id = s.id
+         WHERE s.content_id = c.id
+       ) = 0
+     ORDER BY c.featured DESC, c.rating DESC, c.release_year DESC
+     LIMIT ?;`,
+    [maxLimit]
+  );
+
+  const candidates = rows as ContentRecord[];
+  let updatedSeries = 0;
+  let episodesSynced = 0;
+
+  if (candidates.length > 0) {
+    await mapConcurrent(candidates, concurrency, async (series) => {
+      const seasons = await syncSeriesSeasonsAndEpisodesFromTmdb(series, {
+        skipRevisionBump: true,
+        maxConcurrency: 3,
+      });
+      const epCount = seasons.reduce(
+        (acc, s) => acc + (Array.isArray(s.episodes) ? s.episodes.length : 0),
+        0
+      );
+      if (epCount > 0) {
+        updatedSeries += 1;
+        episodesSynced += epCount;
+      }
+    });
+
+    if (updatedSeries > 0) {
+      await bumpConfigRevision().catch(() => {});
+    }
+  }
+
+  const { rows: remRows } = await db.query(
+    `SELECT COUNT(*) as cnt
+     FROM content c
+     WHERE c.type = 'SERIES'
+       AND (
+         SELECT COUNT(e.id)
+         FROM seasons s
+         JOIN episodes e ON e.season_id = s.id
+         WHERE s.content_id = c.id
+       ) = 0;`
+  );
+  const stillZeroEpisodes = Number((remRows[0] as any)?.cnt || 0);
+
+  return {
+    checkedSeries: candidates.length,
+    updatedSeries,
+    episodesSynced,
+    stillZeroEpisodes,
+  };
+}
 
 export async function expandLatestIndianCatalog(minAddedOrTarget = 240): Promise<ExpandCatalogResult> {
   const db = getAdapter();
@@ -1067,6 +1164,12 @@ export async function ensureMinimumCatalogOnBoot(): Promise<void> {
       console.log(`[CatalogBoot] Syncing TMDB metadata for ${incomplete} incomplete items...`);
       const synced = await syncAllTmdbMetadata({ onlyIncomplete: true, limit: 250, concurrency: 6 });
       console.log(`[CatalogBoot] Synced ${synced.moviesUpdated} movies & ${synced.seriesUpdated} series.`);
+    }
+    const epBackfill = await backfillMissingSeriesEpisodes({ limit: 150, concurrency: 4 });
+    if (epBackfill.updatedSeries > 0) {
+      console.log(
+        `[CatalogBoot] Backfilled ${epBackfill.episodesSynced} episodes across ${epBackfill.updatedSeries} zero-episode series (remaining: ${epBackfill.stillZeroEpisodes}).`
+      );
     }
   } catch (err: any) {
     console.warn('[CatalogBoot] Auto-catalog check skipped:', err?.message || err);

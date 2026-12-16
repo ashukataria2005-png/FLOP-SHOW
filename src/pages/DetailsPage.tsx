@@ -112,6 +112,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
+  const [loadingDetails, setLoadingDetails] = useState<boolean>(
+    () => item.type === 'series' && (!item.seasons || item.seasons.length === 0)
+  );
   const [downloading, setDownloading] = useState(false);
   const [launchingPlay, setLaunchingPlay] = useState(false);
   const [passStatusLoading, setPassStatusLoading] = useState<boolean>(false);
@@ -267,8 +270,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   useEffect(() => {
     setDetails(item);
+    let active = true;
+    const needsDetailsFetch = item.type === 'series' && (!item.seasons || item.seasons.length === 0);
+    setLoadingDetails(needsDetailsFetch);
     api.content.getDetails(item.id)
       .then(full => {
+        if (!active) return;
         if (full) {
           setDetails(full);
           if (full.type === 'series' && full.seasons && full.seasons.length > 0) {
@@ -283,7 +290,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingDetails(false);
+      });
 
     // Check user pass status for this specific item without flashing Subscribe button
     if (isAuthenticated) {
@@ -306,6 +316,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     } else {
       setPassStatusLoading(false);
     }
+    return () => {
+      active = false;
+    };
   }, [item.id, isAuthenticated]);
 
   const currentItem = details || item;
@@ -2582,7 +2595,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                     {activeSeason?.title || `Season ${activeSeason?.seasonNumber || 1}`}
                   </h2>
                   <span style={{ fontSize: '13px', color: 'var(--text-secondary, #9CA3AF)', fontWeight: 600 }}>
-                    {episodes.length} {episodes.length === 1 ? 'Episode' : 'Episodes'}
+                    {loadingDetails && episodes.length === 0
+                      ? 'Loading episodes…'
+                      : `${episodes.length} ${episodes.length === 1 ? 'Episode' : 'Episodes'}`}
                   </span>
                 </div>
 
@@ -2632,7 +2647,26 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               </div>
 
               {/* Episode Cards List */}
-              {episodes.length > 0 ? (
+              {loadingDetails && episodes.length === 0 ? (
+                <div
+                  style={{
+                    padding: '36px 20px',
+                    borderRadius: '16px',
+                    backgroundColor: 'rgba(22, 22, 34, 0.4)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    textAlign: 'center',
+                    color: 'var(--text-secondary, #9CA3AF)',
+                    fontSize: '14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '10px'
+                  }}
+                >
+                  <Loader2 size={18} className="animate-spin" style={{ color: 'var(--brand-gold, #F5C518)' }} />
+                  <span>Loading episodes from catalog…</span>
+                </div>
+              ) : episodes.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   {episodes.map(ep => (
                     <EpisodeCard

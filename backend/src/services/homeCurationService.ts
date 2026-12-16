@@ -1,6 +1,7 @@
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { bumpConfigRevision, getConfigRevision } from './configRevisionService.js';
+import { getOrLoadCached } from './responseCacheService.js';
 import {
   fetchEligibleNonSerialCandidates,
   isIndianTvSerialRecord,
@@ -441,64 +442,67 @@ let heroRotationInterval: NodeJS.Timeout | null = null;
 
 export const homeCurationService = {
   async getConfig(options: { skipAutoRotateCheck?: boolean } = {}): Promise<HomeCurationConfig> {
-    let cfg = await readStoredConfigRaw();
     if (options.skipAutoRotateCheck) {
+      return getOrLoadCached('home_curation:raw_config', () => readStoredConfigRaw());
+    }
+
+    const todayIst = getIstDateKey();
+    return getOrLoadCached(`home_curation:config:${todayIst}`, async () => {
+      let cfg = await readStoredConfigRaw();
+
+      if (cfg.heroAutoRotate24h) {
+        const isDue = cfg.heroRotationIstDate !== todayIst;
+        if (isDue) {
+          try {
+            if (!rotationInFlight) {
+              rotationInFlight = this.rotateHeroNow(cfg.heroShuffleMode, true).finally(() => {
+                rotationInFlight = null;
+              });
+            }
+            cfg = await rotationInFlight;
+          } catch (err) {
+            console.warn('[HomeCuration] hero auto-rotate skipped:', err);
+          }
+        }
+      }
+
+      if (cfg.trendingTop3AutoRotate24h) {
+        const tLastMs = cfg.trendingTop3LastRotatedAt ? Date.parse(cfg.trendingTop3LastRotatedAt) : 0;
+        const tDue = !tLastMs || Number.isNaN(tLastMs) || (Date.now() - tLastMs >= ROTATION_INTERVAL_MS);
+        if (tDue) {
+          try {
+            if (!trendingRotationInFlight) {
+              trendingRotationInFlight = this.rotateTrendingTop3Now().finally(() => {
+                trendingRotationInFlight = null;
+              });
+            }
+            cfg = await trendingRotationInFlight;
+          } catch (err) {
+            console.warn('[HomeCuration] trending top 3 auto-rotate skipped:', err);
+          }
+        }
+      }
+
+      if (cfg.top10AutoRotate24h) {
+        const rLastMs = cfg.top10LastRotatedAt ? Date.parse(cfg.top10LastRotatedAt) : 0;
+        const rDue = !rLastMs || Number.isNaN(rLastMs) || (Date.now() - rLastMs >= ROTATION_INTERVAL_MS);
+        if (rDue) {
+          try {
+            if (!top10RotationInFlight) {
+              top10RotationInFlight = this.reshuffleTop10Now(true).finally(() => {
+                top10RotationInFlight = null;
+              });
+            }
+            cfg = await top10RotationInFlight;
+          } catch (err) {
+            console.warn('[HomeCuration] top10 auto-rotate skipped:', err);
+          }
+        }
+      }
+
+      cfg.configRevision = await getConfigRevision();
       return cfg;
-    }
-
-    if (cfg.heroAutoRotate24h) {
-      const todayIst = getIstDateKey();
-      const isDue = cfg.heroRotationIstDate !== todayIst;
-      if (isDue) {
-        try {
-          if (!rotationInFlight) {
-            rotationInFlight = this.rotateHeroNow(cfg.heroShuffleMode, true).finally(() => {
-              rotationInFlight = null;
-            });
-          }
-          cfg = await rotationInFlight;
-        } catch (err) {
-          console.warn('[HomeCuration] hero auto-rotate skipped:', err);
-        }
-      }
-    }
-
-    if (cfg.trendingTop3AutoRotate24h) {
-      const tLastMs = cfg.trendingTop3LastRotatedAt ? Date.parse(cfg.trendingTop3LastRotatedAt) : 0;
-      const tDue = !tLastMs || Number.isNaN(tLastMs) || (Date.now() - tLastMs >= ROTATION_INTERVAL_MS);
-      if (tDue) {
-        try {
-          if (!trendingRotationInFlight) {
-            trendingRotationInFlight = this.rotateTrendingTop3Now().finally(() => {
-              trendingRotationInFlight = null;
-            });
-          }
-          cfg = await trendingRotationInFlight;
-        } catch (err) {
-          console.warn('[HomeCuration] trending top 3 auto-rotate skipped:', err);
-        }
-      }
-    }
-
-    if (cfg.top10AutoRotate24h) {
-      const rLastMs = cfg.top10LastRotatedAt ? Date.parse(cfg.top10LastRotatedAt) : 0;
-      const rDue = !rLastMs || Number.isNaN(rLastMs) || (Date.now() - rLastMs >= ROTATION_INTERVAL_MS);
-      if (rDue) {
-        try {
-          if (!top10RotationInFlight) {
-            top10RotationInFlight = this.reshuffleTop10Now(true).finally(() => {
-              top10RotationInFlight = null;
-            });
-          }
-          cfg = await top10RotationInFlight;
-        } catch (err) {
-          console.warn('[HomeCuration] top10 auto-rotate skipped:', err);
-        }
-      }
-    }
-
-    cfg.configRevision = await getConfigRevision();
-    return cfg;
+    });
   },
 
   async saveConfig(input: Partial<HomeCurationConfig>): Promise<HomeCurationConfig> {

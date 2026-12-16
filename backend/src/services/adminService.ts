@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { contentRepository, ContentRecord } from '../repositories/contentRepository.js';
 import { getAdapter } from '../db/adapter.js';
 import { bumpConfigRevision } from './configRevisionService.js';
+import { getOrLoadCached } from './responseCacheService.js';
 
 export interface TodayStats {
   todayRevenueRupees: number;
@@ -837,15 +838,17 @@ export const adminService = {
   },
 
   async getSettings(): Promise<Record<string, string>> {
-    const db = getAdapter();
-    const { rows } = await db.query('SELECT key, value FROM app_settings;');
-    const result: Record<string, string> = {};
-    for (const r of rows as { key: string; value: string }[]) {
-      result[r.key] = r.value;
-    }
-    if (!result.per_movie_price) result.per_movie_price = '30';
-    if (!result.per_series_price) result.per_series_price = '35';
-    return result;
+    return getOrLoadCached('admin:app_settings_map', async () => {
+      const db = getAdapter();
+      const { rows } = await db.query('SELECT key, value FROM app_settings;');
+      const result: Record<string, string> = {};
+      for (const r of rows as { key: string; value: string }[]) {
+        result[r.key] = r.value;
+      }
+      if (!result.per_movie_price) result.per_movie_price = '30';
+      if (!result.per_series_price) result.per_series_price = '35';
+      return result;
+    });
   },
 
   async updateSettings(settings: Record<string, string>): Promise<void> {

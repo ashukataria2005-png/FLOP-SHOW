@@ -1,7 +1,8 @@
 import { getAdapter } from '../db/adapter.js';
 import { config } from '../config/env.js';
+import { bumpConfigRevision } from './configRevisionService.js';
 
-const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_BASES = ['https://api.tmdb.org/3', 'https://api.themoviedb.org/3'];
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w780';
 const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/original';
 const TMDB_IMG_STILL = 'https://image.tmdb.org/t/p/w500';
@@ -76,23 +77,27 @@ async function tmdbGet<T = any>(pathWithQuery: string): Promise<FetchOutcome<T>>
     return { ok: false, notFound: false, networkError: true, reason: 'missing_tmdb_api_key' };
   }
   const sep = pathWithQuery.includes('?') ? '&' : '?';
-  const url = `${TMDB_BASE}${pathWithQuery}${sep}api_key=${encodeURIComponent(apiKey)}`;
-  try {
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (res.status === 404) {
-      return { ok: false, notFound: true, networkError: false, reason: 'tmdb_404' };
+  let lastReason = 'network_error';
+  for (const base of TMDB_BASES) {
+    const url = `${base}${pathWithQuery}${sep}api_key=${encodeURIComponent(apiKey)}`;
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (res.status === 404) {
+        return { ok: false, notFound: true, networkError: false, reason: 'tmdb_404' };
+      }
+      if (res.ok) {
+        const data = (await res.json()) as T;
+        return { ok: true, data };
+      }
+      lastReason = `http_${res.status}`;
+    } catch (err: any) {
+      lastReason = err?.message || 'network_error';
     }
-    if (!res.ok) {
-      return { ok: false, notFound: false, networkError: true, reason: `http_${res.status}` };
-    }
-    const data = (await res.json()) as T;
-    return { ok: true, data };
-  } catch (err: any) {
-    return { ok: false, notFound: false, networkError: true, reason: err?.message || 'network_error' };
   }
+  return { ok: false, notFound: false, networkError: true, reason: lastReason };
 }
 
 function extractMovieCertification(releaseDates: any): string | null {
@@ -462,6 +467,7 @@ export async function runSingleEnrichmentTick(): Promise<{
     lastCheckedAt = now;
     lastTitle = item.title;
     lastStatus = 'enriched';
+    await bumpConfigRevision().catch(() => {});
 
     return {
       processed: true,

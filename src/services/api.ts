@@ -167,32 +167,61 @@ interface RequestOptions extends RequestInit {
   _isRetry?: boolean;
 }
 
-function isCacheBustedEndpoint(endpoint: string): boolean {
+let activeClientRevision = '';
+export function setClientContentRevision(rev: string | number | null | undefined): void {
+  const clean = rev !== null && rev !== undefined ? String(rev).trim() : '';
+  if (clean && /^\d+$/.test(clean)) {
+    activeClientRevision = clean;
+  }
+}
+
+function isPublicEtagCachedEndpoint(endpoint: string): boolean {
   const clean = endpoint.split('?')[0].toLowerCase();
   return (
-    clean.startsWith('/content') ||
+    clean === '/content' ||
+    clean.startsWith('/content/') ||
     clean.startsWith('/api/content') ||
+    clean === '/settings' ||
+    clean === '/settings/public' ||
+    clean === '/api/settings' ||
+    clean === '/api/settings/public' ||
+    clean === '/hero' ||
+    clean === '/spotlight' ||
+    clean === '/spotlights' ||
+    clean === '/ads/active' ||
+    clean === '/movies' ||
+    clean === '/series' ||
+    clean === '/categories'
+  );
+}
+
+function isCacheBustedEndpoint(endpoint: string): boolean {
+  const clean = endpoint.split('?')[0].toLowerCase();
+  if (clean === '/config-revision' || clean === '/api/config-revision') {
+    return false;
+  }
+  return (
     clean.startsWith('/sources') ||
     clean.startsWith('/api/sources') ||
-    clean.startsWith('/settings') ||
-    clean.startsWith('/api/settings') ||
     clean.startsWith('/plans') ||
     clean.startsWith('/api/plans') ||
     clean.startsWith('/subscriptions') ||
     clean.startsWith('/watch-passes') ||
     clean.startsWith('/monetization') ||
     clean.startsWith('/app/version') ||
-    clean.startsWith('/api/app/version') ||
-    clean === '/hero' ||
-    clean === '/spotlight' ||
-    clean === '/spotlights' ||
-    clean === '/ads/active'
+    clean.startsWith('/api/app/version')
   );
 }
 
 function appendCacheBuster(targetUrl: string): string {
   const sep = targetUrl.includes('?') ? '&' : '?';
   return `${targetUrl}${sep}_t=${Date.now()}`;
+}
+
+function appendRevisionParam(targetUrl: string, rev: string): string {
+  if (!rev || targetUrl.includes('_rev=')) return targetUrl;
+  const sep = targetUrl.includes('?') ? '&' : '?';
+  return `${targetUrl}${sep}_rev=${encodeURIComponent(rev)}`;
 }
 
 /**
@@ -242,13 +271,14 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const method = String(options.method || 'GET').toUpperCase();
   const isGet = method === 'GET';
+  const isEtagPublicGet = isGet && isPublicEtagCachedEndpoint(endpoint) && !endpoint.startsWith('/content/search');
   const shouldBustGet = isGet && isCacheBustedEndpoint(endpoint);
   const isAuthEndpoint =
     endpoint.startsWith('/auth/') ||
     endpoint === '/admin/login' ||
     endpoint === '/admin-login';
 
-  if (isGet) {
+  if (isGet && !isEtagPublicGet) {
     headers['Cache-Control'] = headers['Cache-Control'] || 'no-cache, no-store, must-revalidate';
     headers['Pragma'] = headers['Pragma'] || 'no-cache';
   }
@@ -262,11 +292,15 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   let response!: Response;
 
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-    const requestUrl = shouldBustGet ? appendCacheBuster(url) : url;
+    const requestUrl = shouldBustGet
+      ? appendCacheBuster(url)
+      : isEtagPublicGet && activeClientRevision
+        ? appendRevisionParam(url, activeClientRevision)
+        : url;
     try {
       response = await fetch(requestUrl, {
         ...options,
-        cache: options.cache || (isGet ? 'no-store' : undefined),
+        cache: options.cache || (isGet ? (isEtagPublicGet ? 'default' : 'no-store') : undefined),
         credentials: options.credentials || (isAuthEndpoint ? 'include' : 'omit'),
         headers
       });
@@ -437,6 +471,20 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     ? Math.round(Number(item.custom_price) / 100)
     : (item.customPriceRupees !== undefined ? item.customPriceRupees : (item.customPrice !== undefined ? item.customPrice : null));
 
+  const episodesTotalFromSeasons = seasons.reduce(
+    (sum, s) => sum + (Array.isArray(s.episodes) ? s.episodes.length : 0),
+    0
+  );
+  const rawEpisodesCount = Number(
+    item.episodesCount ?? item.episodes_count ?? item.totalEpisodes ?? item.extendedDetails?.episodeCount ?? 0
+  );
+  const resolvedEpisodesCount =
+    episodesTotalFromSeasons > 0
+      ? episodesTotalFromSeasons
+      : Number.isFinite(rawEpisodesCount) && rawEpisodesCount > 0
+        ? rawEpisodesCount
+        : undefined;
+
   return {
     id: item.id,
     title: item.title,
@@ -450,6 +498,7 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     releaseYear: Number(item.release_year || item.releaseYear || 2025),
     runtime: item.duration || item.runtime || undefined,
     seasonsCount: seasons.length > 0 ? seasons.length : (item.seasonsCount || item.seasons_count || undefined),
+    episodesCount: resolvedEpisodesCount,
     language: item.language || 'Hindi',
     originalLanguage: item.originalLanguage ?? item.original_language ?? null,
     originCountries: Array.isArray(item.originCountries)
@@ -807,6 +856,14 @@ export const api = {
       try {
         const data = await request<{ curation: any }>('/content/home-curation');
         return data?.curation || null;
+      } catch {
+        return null;
+      }
+    },
+
+    async getConfigRevision(): Promise<{ revision: number } | null> {
+      try {
+        return await request<{ revision: number }>('/config-revision', { cache: 'no-store' });
       } catch {
         return null;
       }

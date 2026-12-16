@@ -36,3 +36,4 @@ local.properties
 *.session
 *.session-journal
 __pycache__/
+.neon

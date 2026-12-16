@@ -30,7 +30,7 @@ import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
 import { adminService } from './services/adminService.js';
-import { getConfigRevision } from './services/configRevisionService.js';
+import { getConfigRevision, getConfigRevisionSync } from './services/configRevisionService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -271,6 +271,13 @@ export function createServer(): Express {
   app.get('/api/health', healthCheckHandler);
   app.get('/health', healthCheckHandler);
 
+  // Ultra-lightweight revision endpoint (0 DB queries, reads strictly from RAM)
+  app.get('/api/config-revision', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.json({ revision: getConfigRevisionSync() });
+  });
+
   // Mount API modules
   app.use('/api/auth', authRouter);
 
@@ -301,26 +308,18 @@ export function createServer(): Express {
     contentRouter(req, res, next);
   });
   app.get('/api/spotlights', (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
     req.url = '/spotlights' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
   app.get('/api/settings', (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
     req.url = '/settings' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
   app.get('/api/settings/public', (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
     req.url = '/settings' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });
   app.get('/api/ads/active', (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
     req.url = '/ads' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);
   });

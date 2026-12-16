@@ -46,6 +46,13 @@ import { AuthModal } from './components/auth/AuthModal';
 import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
 import { MediaPlayer } from './components/player/MediaPlayer';
 import { PlayerShowcase } from './components/player/PlayerShowcase';
+import { Footer } from './components/common/Footer';
+import { AboutPage } from './pages/legal/AboutPage';
+import { PublicPricingPage } from './pages/legal/PublicPricingPage';
+import { ContactPage } from './pages/legal/ContactPage';
+import { PrivacyPolicyPage } from './pages/legal/PrivacyPolicyPage';
+import { TermsPage } from './pages/legal/TermsPage';
+import { RefundPolicyPage } from './pages/legal/RefundPolicyPage';
 import { ContentItem } from './types/content';
 import { CheckCircle2, AlertCircle, Info, Crown, RefreshCw, X } from 'lucide-react';
 
@@ -174,6 +181,24 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/plans') {
     return { tab: 'plans' };
   }
+  if (cleanPath === '/about') {
+    return { tab: 'about' };
+  }
+  if (cleanPath === '/pricing') {
+    return { tab: 'pricing' };
+  }
+  if (cleanPath === '/contact') {
+    return { tab: 'contact' };
+  }
+  if (cleanPath === '/privacy-policy') {
+    return { tab: 'privacy-policy' };
+  }
+  if (cleanPath === '/terms') {
+    return { tab: 'terms' };
+  }
+  if (cleanPath === '/refund-policy') {
+    return { tab: 'refund-policy' };
+  }
   if (cleanPath === '/library' || cleanPath === '/watchlist') {
     return { tab: 'library' };
   }
@@ -290,6 +315,18 @@ export function tabToPath(tab: string, param?: string): string {
       return '/series';
     case 'plans':
       return '/plans';
+    case 'about':
+      return '/about';
+    case 'pricing':
+      return '/pricing';
+    case 'contact':
+      return '/contact';
+    case 'privacy-policy':
+      return '/privacy-policy';
+    case 'terms':
+      return '/terms';
+    case 'refund-policy':
+      return '/refund-policy';
     case 'library':
       return '/library';
     case 'wallet':
@@ -685,6 +722,30 @@ const AppContent: React.FC = () => {
     );
   }
 
+  // Public Compliance & Pricing Pages (accessible without login)
+  const isPublicComplianceTab =
+    !selectedItem &&
+    (currentTab === 'about' ||
+      currentTab === 'pricing' ||
+      currentTab === 'contact' ||
+      currentTab === 'privacy-policy' ||
+      currentTab === 'terms' ||
+      currentTab === 'refund-policy');
+
+  if (!isAuthenticated && isPublicComplianceTab) {
+    return (
+      <>
+        {currentTab === 'about' && <AboutPage onNavigate={handleNavigate} />}
+        {currentTab === 'pricing' && <PublicPricingPage onNavigate={handleNavigate} />}
+        {currentTab === 'contact' && <ContactPage onNavigate={handleNavigate} />}
+        {currentTab === 'privacy-policy' && <PrivacyPolicyPage onNavigate={handleNavigate} />}
+        {currentTab === 'terms' && <TermsPage onNavigate={handleNavigate} />}
+        {currentTab === 'refund-policy' && <RefundPolicyPage onNavigate={handleNavigate} />}
+        <AuthModal />
+      </>
+    );
+  }
+
   // Consumer Customer View
   // ── Auth gate: unauthenticated visitors see the full-page login ───────────
   if (!isAuthenticated) {
@@ -752,6 +813,12 @@ const AppContent: React.FC = () => {
             {currentTab === 'plans' && (
               <PlansPage onNavigate={handleNavigate} onSelectItem={handleSelectItem} />
             )}
+            {currentTab === 'about' && <AboutPage onNavigate={handleNavigate} />}
+            {currentTab === 'pricing' && <PublicPricingPage onNavigate={handleNavigate} />}
+            {currentTab === 'contact' && <ContactPage onNavigate={handleNavigate} />}
+            {currentTab === 'privacy-policy' && <PrivacyPolicyPage onNavigate={handleNavigate} />}
+            {currentTab === 'terms' && <TermsPage onNavigate={handleNavigate} />}
+            {currentTab === 'refund-policy' && <RefundPolicyPage onNavigate={handleNavigate} />}
             {currentTab === 'bonus' && (
               <BonusHubPage onNavigate={handleNavigate} onPlayContent={handleSelectItem} />
             )}
@@ -776,6 +843,9 @@ const AppContent: React.FC = () => {
           </>
         )}
       </main>
+
+      {/* Persistent Global Footer */}
+      {!selectedItem && <Footer onNavigate={handleNavigate} />}
 
       {/* Mobile Fixed Bottom Navigation */}
       <BottomNav currentTab={selectedItem ? '' : currentTab} onNavigate={handleNavigate} />

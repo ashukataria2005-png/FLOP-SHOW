@@ -34,6 +34,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
   const [platformTagline, setPlatformTagline] = useState('Stream the Unstreamable');
   const [currencySymbol, setCurrencySymbol] = useState('₹');
   const [supportEmail, setSupportEmail] = useState('support@flopshow.tv');
+  const [supportPhone, setSupportPhone] = useState('+91 98120 00000');
+  const [businessAddress, setBusinessAddress] = useState('Rohtak, Haryana, India');
   const [defaultResolution, setDefaultResolution] = useState('1080p');
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [allowGuestBrowsing, setAllowGuestBrowsing] = useState(true);
@@ -50,6 +52,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
         if (res.settings.platform_tagline) setPlatformTagline(res.settings.platform_tagline);
         if (res.settings.currency_symbol) setCurrencySymbol(res.settings.currency_symbol);
         if (res.settings.support_email) setSupportEmail(res.settings.support_email);
+        if (res.settings.support_phone) setSupportPhone(res.settings.support_phone);
+        if (res.settings.business_address) setBusinessAddress(res.settings.business_address);
         if (res.settings.default_resolution) setDefaultResolution(res.settings.default_resolution);
         if (res.settings.maintenance_mode !== undefined) setMaintenanceMode(res.settings.maintenance_mode === 'true');
         if (res.settings.allow_guest_browsing !== undefined) setAllowGuestBrowsing(res.settings.allow_guest_browsing === 'true');
@@ -78,6 +82,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
         saveSocials(socials);
         await api.admin.updateSettings({
           support_email: supportEmail.trim(),
+          support_phone: supportPhone.trim(),
+          business_address: businessAddress.trim(),
         });
         showToast('Socials & Community settings saved successfully!', 'success');
       } else {
@@ -405,6 +411,56 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
                 onChange={e => setSupportEmail(e.target.value)}
                 required
                 placeholder="support@flopshow.tv"
+                style={{
+                  width: '100%',
+                  marginTop: '8px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#FFFFFF',
+                  fontSize: '13.5px',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+
+            {/* Support Phone */}
+            <div style={{ padding: '16px', borderRadius: '12px', backgroundColor: 'rgba(245, 197, 24, 0.06)', border: '1px solid rgba(245, 197, 24, 0.25)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 800, color: '#F5C518', textTransform: 'uppercase' }}>
+                <HelpCircle size={15} />
+                <span>Support Contact Phone</span>
+              </label>
+              <input
+                type="text"
+                value={supportPhone}
+                onChange={e => setSupportPhone(e.target.value)}
+                placeholder="+91 98120 00000"
+                style={{
+                  width: '100%',
+                  marginTop: '8px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  color: '#FFFFFF',
+                  fontSize: '13.5px',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+
+            {/* Business Operating Address */}
+            <div style={{ padding: '16px', borderRadius: '12px', backgroundColor: 'rgba(245, 197, 24, 0.06)', border: '1px solid rgba(245, 197, 24, 0.25)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 800, color: '#F5C518', textTransform: 'uppercase' }}>
+                <HelpCircle size={15} />
+                <span>Operating Address (Contact Page)</span>
+              </label>
+              <input
+                type="text"
+                value={businessAddress}
+                onChange={e => setBusinessAddress(e.target.value)}
+                placeholder="Rohtak, Haryana, India"
                 style={{
                   width: '100%',
                   marginTop: '8px',

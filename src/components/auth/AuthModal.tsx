@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import { Eye, EyeOff, Loader2, UserCheck, ShieldCheck, Film, Star, Zap } from 'lucide-react';
 import { Logo } from '../common/Logo';
+import { Footer } from '../common/Footer';
 
 type SignupStep = 'details' | 'otp';
 
@@ -538,9 +539,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
         inset:          0,
         zIndex:         9999,
         display:        'flex',
+        flexDirection:  'column',
         alignItems:     'center',
-        justifyContent: 'center',
-        padding:        '20px',
+        justifyContent: 'space-between',
+        padding:        '28px 20px 16px',
         background:     'radial-gradient(ellipse at 50% 0%, rgba(245,166,35,0.07) 0%, transparent 60%), #07070A',
         overflow:       'auto',
       }}>
@@ -561,7 +563,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
           input:focus { outline: none !important; }
         `}</style>
 
-        {card}
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
+          {card}
+        </div>
+        <Footer compact />
       </div>
     );
   }

@@ -222,6 +222,9 @@ interface AppContextType {
   closeAllOverlays: () => void;
   prefetchItemDetails: (itemId: string) => void;
   apkDownloadUrl: string;
+  supportEmail: string;
+  supportPhone: string;
+  businessAddress: string;
   isInlinePlayerActive: boolean;
   setIsInlinePlayerActive: React.Dispatch<React.SetStateAction<boolean>>;
   watchPassInitialPlan: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D';
@@ -416,6 +419,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [planSelectorTarget, setPlanSelectorTarget] = useState<ContentItem | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [apkDownloadUrl, setApkDownloadUrl] = useState('/app-release.apk');
+  const [supportEmail, setSupportEmail] = useState('support@flopshow.tv');
+  const [supportPhone, setSupportPhone] = useState('+91 98120 00000');
+  const [businessAddress, setBusinessAddress] = useState('Rohtak, Haryana, India');
   const [isInlinePlayerActive, setIsInlinePlayerActive] = useState(false);
 
   const openMobileMenu = () => setIsMobileMenuOpen(true);
@@ -971,6 +977,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (pub.apkDownloadUrl) {
             setApkDownloadUrl(pub.apkDownloadUrl);
           }
+          if (pub.supportEmail) setSupportEmail(pub.supportEmail);
+          if (pub.supportPhone) setSupportPhone(pub.supportPhone);
+          if (pub.businessAddress) setBusinessAddress(pub.businessAddress);
           if (pub.app_theme === 'netflix-red' || pub.app_theme === 'flopshow-gold') {
             setTheme(pub.app_theme as AppTheme);
           }
@@ -1308,6 +1317,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           lastSettingsSigRef.current = sig;
           setPlansEnabled(pubRes.value.plansEnabled);
           if (pubRes.value.apkDownloadUrl) setApkDownloadUrl(pubRes.value.apkDownloadUrl);
+          if (pubRes.value.supportEmail) setSupportEmail(pubRes.value.supportEmail);
+          if (pubRes.value.supportPhone) setSupportPhone(pubRes.value.supportPhone);
+          if (pubRes.value.businessAddress) setBusinessAddress(pubRes.value.businessAddress);
           if (pubRes.value.app_theme === 'netflix-red' || pubRes.value.app_theme === 'flopshow-gold') {
             setTheme(pubRes.value.app_theme as AppTheme);
           }
@@ -2459,6 +2471,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         closeAllOverlays,
         prefetchItemDetails,
         apkDownloadUrl,
+        supportEmail,
+        supportPhone,
+        businessAddress,
         isInlinePlayerActive,
         setIsInlinePlayerActive,
         watchPassInitialPlan,

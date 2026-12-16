@@ -809,6 +809,9 @@ export const api = {
       maintenance_mode?: boolean;
       allow_guest_browsing?: boolean;
       apkDownloadUrl?: string;
+      supportEmail?: string;
+      supportPhone?: string;
+      businessAddress?: string;
     }> {
       const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
@@ -820,9 +823,18 @@ export const api = {
           maintenance_mode: Boolean(data?.maintenance_mode),
           allow_guest_browsing: data?.allow_guest_browsing !== false,
           apkDownloadUrl: rawUrl && rawUrl !== '/app-release.apk' ? rawUrl : fallbackApkUrl,
+          supportEmail: typeof data?.supportEmail === 'string' && data.supportEmail.trim() ? data.supportEmail.trim() : 'support@flopshow.tv',
+          supportPhone: typeof data?.supportPhone === 'string' && data.supportPhone.trim() ? data.supportPhone.trim() : '+91 98120 00000',
+          businessAddress: typeof data?.businessAddress === 'string' && data.businessAddress.trim() ? data.businessAddress.trim() : 'Rohtak, Haryana, India',
         };
       } catch {
-        return { plansEnabled: true, apkDownloadUrl: fallbackApkUrl };
+        return {
+          plansEnabled: true,
+          apkDownloadUrl: fallbackApkUrl,
+          supportEmail: 'support@flopshow.tv',
+          supportPhone: '+91 98120 00000',
+          businessAddress: 'Rohtak, Haryana, India',
+        };
       }
     },
 

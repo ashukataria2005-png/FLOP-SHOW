@@ -254,6 +254,9 @@ contentRouter.get('/settings', async (req, res, next) => {
         defaultMoviePrice: isNaN(defaultMoviePrice) ? 30 : defaultMoviePrice,
         defaultSeriesPrice: isNaN(defaultSeriesPrice) ? 35 : defaultSeriesPrice,
         currencySymbol: settings.currency_symbol || '₹',
+        supportEmail: (settings.support_email || 'support@flopshow.tv').trim(),
+        supportPhone: (settings.support_phone || '+91 98120 00000').trim(),
+        businessAddress: (settings.business_address || 'Rohtak, Haryana, India').trim(),
       };
     });
   } catch (err) {

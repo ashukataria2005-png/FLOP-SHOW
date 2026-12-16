@@ -21,12 +21,14 @@ export interface PublicPaymentConfig {
   upiEnabled: boolean;
   merchantName: string;
   approvalMode: 'MANUAL' | 'AUTOMATIC';
+  cashfreeEnabled: boolean;
+  cashfreeEnvironment: 'production' | 'sandbox';
 }
 
 export const paymentRequestService = {
   /**
-   * Public configuration for the frontend recharge modal.
-   * Safe to call by any user; exposes only the public UPI ID and enabled status.
+   * Public configuration for the frontend recharge & checkout modals.
+   * Safe to call by any user; exposes only public flags and never secrets.
    */
   async getPublicPaymentConfig(): Promise<PublicPaymentConfig> {
     const settings = await adminService.getSettings();
@@ -34,12 +36,16 @@ export const paymentRequestService = {
     const upiEnabled = settings.payment_upi_enabled !== 'false';
     const merchantName = settings.payment_upi_merchant_name || 'FLOPSHOW';
     const approvalMode = settings.payment_approval_mode === 'AUTOMATIC' ? 'AUTOMATIC' : 'MANUAL';
+    const cashfreeEnabled = settings.cashfree_enabled === 'true';
+    const cashfreeEnvironment = settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production';
 
     return {
       upiId,
       upiEnabled,
       merchantName,
       approvalMode,
+      cashfreeEnabled,
+      cashfreeEnvironment,
     };
   },
 

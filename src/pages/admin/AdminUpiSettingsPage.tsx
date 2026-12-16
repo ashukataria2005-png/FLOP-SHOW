@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../../services/api';
+import { api, API_BASE_URL } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import {
   QrCode,
@@ -7,7 +7,12 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Smartphone
+  Smartphone,
+  CreditCard,
+  Copy,
+  Eye,
+  EyeOff,
+  Webhook
 } from 'lucide-react';
 import { generateUpiQrDataUrl } from '../../utils/upiQr';
 
@@ -24,6 +29,21 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
   const [upiEnabled, setUpiEnabled] = useState(true);
   const [merchantName, setMerchantName] = useState('FLOPSHOW');
   const [qrPreviewUrl, setQrPreviewUrl] = useState<string>('');
+
+  // Automatic Gateway -> Cashfree state
+  const [cashfreeEnabled, setCashfreeEnabled] = useState(false);
+  const [cashfreeEnvironment, setCashfreeEnvironment] = useState<'production' | 'sandbox'>('production');
+  const [cashfreeAppId, setCashfreeAppId] = useState('');
+  const [cashfreeSecretKey, setCashfreeSecretKey] = useState('');
+  const [cashfreeHasSecret, setCashfreeHasSecret] = useState(false);
+  const [cashfreeSecretPreview, setCashfreeSecretPreview] = useState('');
+  const [showSecretKey, setShowSecretKey] = useState(false);
+  const [savingCashfree, setSavingCashfree] = useState(false);
+
+  const normalizedApiBase = API_BASE_URL.replace(/\/+$/, '');
+  const webhookUrl = normalizedApiBase.startsWith('http')
+    ? `${normalizedApiBase}/payments/cashfree/webhook`
+    : `${typeof window !== 'undefined' ? window.location.origin : ''}${normalizedApiBase.startsWith('/') ? '' : '/'}${normalizedApiBase}/payments/cashfree/webhook`;
 
   useEffect(() => {
     fetchSettings();
@@ -53,7 +73,10 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
   const fetchSettings = async () => {
     try {
       setLoading(true);
-      const data = await api.admin.getSettings();
+      const [data, cfRes] = await Promise.all([
+        api.admin.getSettings(),
+        api.payments.getAdminCashfreeConfig().catch(() => null),
+      ]);
       if (data && data.settings) {
         if (data.settings.payment_upi_id !== undefined) setUpiId(data.settings.payment_upi_id);
         if (data.settings.payment_upi_enabled !== undefined) {
@@ -63,10 +86,48 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
           setMerchantName(data.settings.payment_upi_merchant_name);
         }
       }
+      if (cfRes?.config) {
+        setCashfreeEnabled(Boolean(cfRes.config.enabled));
+        setCashfreeEnvironment(cfRes.config.environment === 'sandbox' ? 'sandbox' : 'production');
+        setCashfreeAppId(cfRes.config.appId || '');
+        setCashfreeHasSecret(Boolean(cfRes.config.hasSecretKey));
+        setCashfreeSecretPreview(cfRes.config.secretKeyPreview || '');
+      }
     } catch (err: any) {
-      showToast(err.message || 'Failed to load UPI settings.', 'error');
+      showToast(err.message || 'Failed to load payment gateway settings.', 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveCashfree = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (cashfreeEnabled && !cashfreeAppId.trim()) {
+      showToast('Please enter your Cashfree App ID (Client ID) before enabling Cashfree.', 'error');
+      return;
+    }
+    if (cashfreeEnabled && !cashfreeHasSecret && !cashfreeSecretKey.trim()) {
+      showToast('Please enter your Cashfree Secret Key before enabling Cashfree.', 'error');
+      return;
+    }
+    try {
+      setSavingCashfree(true);
+      const res = await api.payments.updateAdminCashfreeConfig({
+        enabled: cashfreeEnabled,
+        environment: cashfreeEnvironment,
+        appId: cashfreeAppId.trim(),
+        ...(cashfreeSecretKey.trim() ? { secretKey: cashfreeSecretKey.trim() } : {}),
+      });
+      if (res?.config) {
+        setCashfreeHasSecret(Boolean(res.config.hasSecretKey));
+        setCashfreeSecretPreview(res.config.secretKeyPreview || '');
+        setCashfreeSecretKey('');
+      }
+      showToast('Cashfree Automatic Gateway settings saved successfully!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save Cashfree settings.', 'error');
+    } finally {
+      setSavingCashfree(false);
     }
   };
 
@@ -125,10 +186,10 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
             </span>
           </div>
           <h1 style={{ fontSize: '26px', fontWeight: 900, color: '#FFFFFF', margin: 0, letterSpacing: '-0.02em' }}>
-            UPI Payment Configuration
+            Payment Gateways (Manual UPI &amp; Cashfree)
           </h1>
           <p style={{ fontSize: '13px', color: '#9CA3AF', margin: '4px 0 0' }}>
-            Manage the direct receiver UPI ID, merchant display name, and availability for user wallet recharges.
+            Configure your Manual UPI / Dynamic QR gateway and Automatic Cashfree Payment Gateway (PG v2023-08-01).
           </p>
         </div>
 
@@ -376,7 +437,7 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
         </div>
 
         {/* Action Footer */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '36px' }}>
           <button
             type="submit"
             disabled={saving}
@@ -398,7 +459,279 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
             }}
           >
             {saving ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}
-            <span>{saving ? 'Saving Settings...' : 'Save UPI Settings'}</span>
+            <span>{saving ? 'Saving Settings...' : 'Save Manual UPI Settings'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* ==================================================================== */}
+      {/* AUTOMATIC PAYMENT GATEWAYS -> CASHFREE PG (v2023-08-01)              */}
+      {/* ==================================================================== */}
+      <form onSubmit={handleSaveCashfree}>
+        <div
+          style={{
+            backgroundColor: 'var(--bg-surface, #12121A)',
+            border: '1.5px solid rgba(52, 211, 153, 0.28)',
+            borderRadius: '16px',
+            padding: '28px',
+            marginBottom: '24px',
+            boxShadow: '0 8px 30px rgba(0, 0, 0, 0.5)'
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: '24px',
+              paddingBottom: '20px',
+              borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+              flexWrap: 'wrap',
+              gap: '16px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '12px',
+                  backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <CreditCard size={24} color="#34D399" />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
+                    Automatic Payment Gateways &mdash; Cashfree
+                  </h2>
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 800,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                      color: '#34D399',
+                      border: '1px solid rgba(16, 185, 129, 0.35)'
+                    }}
+                  >
+                    PG v2023-08-01
+                  </span>
+                </div>
+                <span style={{ fontSize: '12px', color: '#9CA3AF' }}>
+                  Instant automated UPI, Cards, NetBanking &amp; Wallets verification with real-time webhook activation.
+                </span>
+              </div>
+            </div>
+
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '10px',
+                padding: '9px 16px',
+                borderRadius: '9999px',
+                backgroundColor: cashfreeEnabled ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                border: `1px solid ${cashfreeEnabled ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+                cursor: 'pointer',
+                userSelect: 'none'
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={cashfreeEnabled}
+                onChange={e => setCashfreeEnabled(e.target.checked)}
+                style={{ accentColor: '#10B981', cursor: 'pointer', width: '16px', height: '16px' }}
+              />
+              <span style={{ fontSize: '13px', fontWeight: 800, color: cashfreeEnabled ? '#10B981' : '#EF4444' }}>
+                {cashfreeEnabled ? 'Cashfree Gateway Enabled' : 'Cashfree Gateway Disabled'}
+              </span>
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '18px', marginBottom: '20px' }}>
+            {/* Environment */}
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 700, color: '#E0E0E0', display: 'block', marginBottom: '6px' }}>
+                Environment
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                {[
+                  { id: 'production' as const, label: 'Production (Live)' },
+                  { id: 'sandbox' as const, label: 'Sandbox / Test' },
+                ].map(envOpt => (
+                  <button
+                    key={envOpt.id}
+                    type="button"
+                    onClick={() => setCashfreeEnvironment(envOpt.id)}
+                    style={{
+                      padding: '11px 12px',
+                      borderRadius: '9px',
+                      border: cashfreeEnvironment === envOpt.id ? '1.5px solid #34D399' : '1px solid rgba(255,255,255,0.14)',
+                      backgroundColor: cashfreeEnvironment === envOpt.id ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.04)',
+                      color: cashfreeEnvironment === envOpt.id ? '#34D399' : '#D1D5DB',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {envOpt.label}
+                  </button>
+                ))}
+              </div>
+              <span style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginTop: '6px' }}>
+                Endpoint: <code>{cashfreeEnvironment === 'sandbox' ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg'}</code>
+              </span>
+            </div>
+
+            {/* App ID */}
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 700, color: '#E0E0E0', display: 'block', marginBottom: '6px' }}>
+                Cashfree App ID (Client ID)
+              </label>
+              <input
+                type="text"
+                value={cashfreeAppId}
+                onChange={e => setCashfreeAppId(e.target.value)}
+                placeholder="e.g. TEST1029384756abcdef or live App ID"
+                style={{
+                  width: '100%',
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  color: '#FFFFFF',
+                  fontSize: '14px',
+                  fontFamily: 'monospace',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+
+            {/* Secret Key */}
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 700, color: '#E0E0E0', display: 'block', marginBottom: '6px' }}>
+                Cashfree Secret Key (Client Secret)
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showSecretKey ? 'text' : 'password'}
+                  value={cashfreeSecretKey}
+                  onChange={e => setCashfreeSecretKey(e.target.value)}
+                  placeholder={cashfreeHasSecret ? `Saved (${cashfreeSecretPreview || '••••••••'}) — enter to rotate` : 'Enter Cashfree Secret Key'}
+                  style={{
+                    width: '100%',
+                    padding: '12px 42px 12px 14px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
+                    color: '#FFFFFF',
+                    fontSize: '14px',
+                    fontFamily: 'monospace',
+                    boxSizing: 'border-box'
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSecretKey(prev => !prev)}
+                  aria-label="Toggle Secret Key visibility"
+                  style={{
+                    position: 'absolute',
+                    right: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    color: '#9CA3AF',
+                    cursor: 'pointer',
+                    padding: '4px'
+                  }}
+                >
+                  {showSecretKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              <span style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginTop: '6px' }}>
+                Stored privately in PostgreSQL &amp; never exposed in public responses.
+              </span>
+            </div>
+          </div>
+
+          {/* Read-Only Webhook URL Display */}
+          <div
+            style={{
+              padding: '14px 16px',
+              borderRadius: '12px',
+              backgroundColor: 'rgba(59, 130, 246, 0.08)',
+              border: '1px solid rgba(59, 130, 246, 0.28)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px'
+            }}
+          >
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#93C5FD', marginBottom: '4px' }}>
+                <Webhook size={14} />
+                <span>Webhook URL (Paste in Cashfree Dashboard &rarr; Developers &rarr; Webhooks)</span>
+              </div>
+              <code style={{ fontSize: '12.5px', color: '#FFFFFF', wordBreak: 'break-all' }}>{webhookUrl}</code>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (navigator.clipboard) {
+                  navigator.clipboard.writeText(webhookUrl);
+                  showToast('Cashfree Webhook URL copied!', 'success');
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 14px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(59, 130, 246, 0.2)',
+                border: '1px solid rgba(59, 130, 246, 0.45)',
+                color: '#BFDBFE',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Copy size={13} />
+              <span>Copy URL</span>
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="submit"
+            disabled={savingCashfree}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 28px',
+              borderRadius: '10px',
+              backgroundColor: '#10B981',
+              border: 'none',
+              color: '#052E16',
+              fontSize: '14px',
+              fontWeight: 900,
+              cursor: savingCashfree ? 'not-allowed' : 'pointer',
+              boxShadow: '0 4px 16px rgba(16, 185, 129, 0.35)',
+              opacity: savingCashfree ? 0.7 : 1
+            }}
+          >
+            {savingCashfree ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}
+            <span>{savingCashfree ? 'Saving Cashfree...' : 'Save Cashfree Settings'}</span>
           </button>
         </div>
       </form>

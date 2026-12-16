@@ -2,7 +2,7 @@ import { getAdapter } from '../db/adapter.js';
 
 export type WatchPassPlan = 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D' | 'PASS_30D';
 export type WatchPassStatus = 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'REJECTED';
-export type WatchPassPaymentMethod = 'MANUAL_UPI' | 'ADMIN_GRANT' | 'GATEWAY';
+export type WatchPassPaymentMethod = 'MANUAL_UPI' | 'ADMIN_GRANT' | 'GATEWAY' | 'CASHFREE';
 
 export interface WatchPassRecord {
   id: string;

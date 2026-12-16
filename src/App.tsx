@@ -54,6 +54,7 @@ import { ContactPage } from './pages/legal/ContactPage';
 import { PrivacyPolicyPage } from './pages/legal/PrivacyPolicyPage';
 import { TermsPage } from './pages/legal/TermsPage';
 import { RefundPolicyPage } from './pages/legal/RefundPolicyPage';
+import { CashfreeCallbackPage } from './pages/CashfreeCallbackPage';
 import { ContentItem } from './types/content';
 import { CheckCircle2, AlertCircle, Info, Crown, RefreshCw, X } from 'lucide-react';
 
@@ -209,6 +210,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/refund-policy') {
     return { tab: 'refund-policy' };
   }
+  if (cleanPath === '/payment/cashfree/callback') {
+    return { tab: 'cashfree-callback' };
+  }
   if (cleanPath === '/library' || cleanPath === '/watchlist') {
     return { tab: 'library' };
   }
@@ -343,6 +347,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/terms';
     case 'refund-policy':
       return '/refund-policy';
+    case 'cashfree-callback':
+      return '/payment/cashfree/callback';
     case 'library':
       return '/library';
     case 'wallet':
@@ -750,6 +756,15 @@ const AppContent: React.FC = () => {
     );
   }
 
+  if (!isAuthenticated && currentTab === 'cashfree-callback') {
+    return (
+      <>
+        <CashfreeCallbackPage onNavigate={handleNavigate} />
+        <AuthModal />
+      </>
+    );
+  }
+
   // Public Compliance & Pricing Pages (accessible without login)
   const isPublicComplianceTab =
     !selectedItem &&
@@ -847,6 +862,7 @@ const AppContent: React.FC = () => {
             {currentTab === 'privacy-policy' && <PrivacyPolicyPage onNavigate={handleNavigate} />}
             {currentTab === 'terms' && <TermsPage onNavigate={handleNavigate} />}
             {currentTab === 'refund-policy' && <RefundPolicyPage onNavigate={handleNavigate} />}
+            {currentTab === 'cashfree-callback' && <CashfreeCallbackPage onNavigate={handleNavigate} />}
             {currentTab === 'bonus' && (
               <BonusHubPage onNavigate={handleNavigate} onPlayContent={handleSelectItem} />
             )}

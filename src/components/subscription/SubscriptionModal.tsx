@@ -13,6 +13,7 @@ import {
   Loader2
 } from 'lucide-react';
 import { generateUpiQrDataUrl } from '../../utils/upiQr';
+import { CashfreePayBox } from '../common/CashfreePayBox';
 
 export const SubscriptionModal: React.FC = () => {
   const {
@@ -37,8 +38,13 @@ export const SubscriptionModal: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // UPI payment config
-  const [upiConfig, setUpiConfig] = useState<{ upiId: string; merchantName: string; upiEnabled: boolean }>({
+  // UPI & Cashfree payment config
+  const [upiConfig, setUpiConfig] = useState<{
+    upiId: string;
+    merchantName: string;
+    upiEnabled: boolean;
+    cashfreeEnabled?: boolean;
+  }>({
     upiId: 'flopshow@upi',
     merchantName: 'FLOPSHOW',
     upiEnabled: true,
@@ -497,6 +503,38 @@ export const SubscriptionModal: React.FC = () => {
                 </div>
               </div>
 
+              {/* Cashfree Automatic Gateway (when enabled by Admin) */}
+              {(() => {
+                let cfPrice = Number(selectedPlan.priceRupees) || 149;
+                let cfPromo: string | null = null;
+                try {
+                  const stored = sessionStorage.getItem('flops_applied_promo');
+                  if (stored) {
+                    const parsed = JSON.parse(stored);
+                    if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) cfPrice = parsed.finalPrice;
+                    if (parsed?.code) cfPromo = parsed.code;
+                  }
+                } catch {}
+                return (
+                  <CashfreePayBox
+                    purpose="vip_plan"
+                    planId={selectedPlan.id}
+                    amountRupees={cfPrice}
+                    promoCode={cfPromo}
+                    enabledOverride={upiConfig.cashfreeEnabled}
+                    showManualDivider={upiConfig.upiEnabled}
+                    onRequireAuth={closeSubscriptionModal}
+                    onSuccess={() => {
+                      sessionStorage.removeItem('flops_applied_promo');
+                      closeSubscriptionModal();
+                    }}
+                    onError={(msg) => setErrorMessage(msg)}
+                  />
+                );
+              })()}
+
+              {upiConfig.upiEnabled && (
+              <>
               {/* Dynamic QR Display */}
               <div
                 style={{
@@ -719,6 +757,8 @@ export const SubscriptionModal: React.FC = () => {
                   )}
                 </button>
               </div>
+              </>
+              )}
             </form>
           )}
         </div>

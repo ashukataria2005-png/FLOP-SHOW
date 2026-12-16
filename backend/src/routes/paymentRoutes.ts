@@ -1,5 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { paymentRequestService } from '../services/paymentRequestService.js';
+import { cashfreeService } from '../services/cashfreeService.js';
+import { bumpConfigRevision } from '../services/configRevisionService.js';
 import { telegramService } from '../services/telegramService.js';
 import { recordAdminAuditLog } from '../services/auditLogService.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
@@ -49,6 +51,102 @@ paymentRouter.post('/submit-request', requireAuth, async (req: AuthenticatedRequ
         : 'Payment request submitted successfully. Awaiting administrator verification.',
       payment: request,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// 4. CASHFREE PAYMENT GATEWAY ROUTES (PG v2023-08-01)
+// ============================================================================
+
+// Admin: Get masked Cashfree configuration
+paymentRouter.get('/admin/cashfree', requireAuth, requireAnyPermission(['settings', 'payments', 'monetization']), async (_req, res, next) => {
+  try {
+    const config = await cashfreeService.getAdminMaskedConfig();
+    res.json({ success: true, config });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin: Save Cashfree configuration
+paymentRouter.post('/admin/cashfree', requireAuth, requireAnyPermission(['settings', 'payments', 'monetization']), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { enabled, environment, appId, secretKey } = req.body || {};
+    const updated = await cashfreeService.updateAdminConfig({
+      enabled: typeof enabled === 'boolean' ? enabled : undefined,
+      environment: environment === 'sandbox' ? 'sandbox' : environment === 'production' ? 'production' : undefined,
+      appId: typeof appId === 'string' ? appId : undefined,
+      secretKey: typeof secretKey === 'string' ? secretKey : undefined,
+    });
+    await bumpConfigRevision().catch(() => {});
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'UPDATE_CASHFREE_SETTINGS',
+      targetType: 'payment_settings',
+      targetId: 'cashfree',
+      details: { enabled: updated.enabled, environment: updated.environment },
+      req,
+    });
+    res.json({
+      success: true,
+      message: 'Cashfree gateway settings updated successfully.',
+      config: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// User: Create Cashfree Order (validates prices strictly server-side)
+paymentRouter.post('/cashfree/create-order', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const backendOrigin = `${req.protocol}://${req.get('host')}`;
+    const result = await cashfreeService.createOrder(
+      {
+        id: req.user!.id,
+        name: (req.user as any)?.name,
+        email: req.user!.email,
+        phone: (req.user as any)?.phone,
+      },
+      {
+        purpose: req.body?.purpose,
+        planId: req.body?.planId,
+        contentId: req.body?.contentId,
+        amount: req.body?.amount !== undefined ? Number(req.body.amount) : undefined,
+        promoCode: req.body?.promoCode,
+        frontendOrigin: originHeader,
+        backendOrigin,
+      }
+    );
+    res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// User: Verify Cashfree Order & Atomically Fulfill Purchase
+paymentRouter.post('/cashfree/verify', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const orderId = String(req.body?.orderId || req.body?.order_id || '').trim();
+    if (!orderId) {
+      return res.status(400).json({ error: { code: 'MISSING_ORDER_ID', message: 'orderId is required.' } });
+    }
+    const result = await cashfreeService.verifyOrder(orderId, req.user!.id);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Public: Cashfree Webhook Handler (HMAC-SHA256 verified)
+paymentRouter.post('/cashfree/webhook', async (req: Request, res: Response, next) => {
+  try {
+    const rawBody = (req as any).rawBody || JSON.stringify(req.body || {});
+    const outcome = await cashfreeService.handleWebhook(req.headers, rawBody, req.body);
+    res.json({ success: true, ...outcome });
   } catch (err) {
     next(err);
   }

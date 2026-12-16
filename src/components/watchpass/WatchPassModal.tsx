@@ -11,6 +11,7 @@ import {
   Zap
 } from 'lucide-react';
 import { generateUpiQrDataUrl } from '../../utils/upiQr';
+import { CashfreePayBox } from '../common/CashfreePayBox';
 import { WatchPassPlanTemplate } from '../../pages/PlansPage';
 
 const DEFAULT_PLANS: WatchPassPlanTemplate[] = [
@@ -125,8 +126,13 @@ export const WatchPassModal: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // UPI payment config
-  const [upiConfig, setUpiConfig] = useState<{ upiId: string; merchantName: string; upiEnabled: boolean }>({
+  // UPI & Cashfree payment config
+  const [upiConfig, setUpiConfig] = useState<{
+    upiId: string;
+    merchantName: string;
+    upiEnabled: boolean;
+    cashfreeEnabled?: boolean;
+  }>({
     upiId: 'flopshow@upi',
     merchantName: 'FLOPSHOW',
     upiEnabled: true,
@@ -524,6 +530,39 @@ export const WatchPassModal: React.FC = () => {
               </div>
             </div>
 
+            {/* Cashfree Instant Online Payment */}
+            {(() => {
+              let wpPrice = Number(selectedPlan.priceRupees) || 44;
+              let wpPromo: string | null = null;
+              try {
+                const stored = sessionStorage.getItem('flops_applied_promo');
+                if (stored) {
+                  const parsed = JSON.parse(stored);
+                  if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) wpPrice = parsed.finalPrice;
+                  if (parsed?.code) wpPromo = parsed.code;
+                }
+              } catch {}
+              return (
+                <CashfreePayBox
+                  purpose="watch_pass"
+                  planId={selectedPlan.plan}
+                  contentId={watchPassTarget?.id || null}
+                  amountRupees={wpPrice}
+                  promoCode={wpPromo}
+                  enabledOverride={upiConfig.cashfreeEnabled}
+                  showManualDivider={upiConfig.upiEnabled}
+                  onRequireAuth={closeWatchPassModal}
+                  onSuccess={() => {
+                    sessionStorage.removeItem('flops_applied_promo');
+                    closeWatchPassModal();
+                  }}
+                  onError={(msg) => setErrorMessage(msg)}
+                />
+              );
+            })()}
+
+            {upiConfig.upiEnabled && (
+            <>
             {/* Dynamic QR Code */}
             <div
               style={{
@@ -667,6 +706,8 @@ export const WatchPassModal: React.FC = () => {
                 )}
               </button>
             </form>
+            </>
+            )}
           </div>
         )}
       </div>

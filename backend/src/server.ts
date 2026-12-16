@@ -110,7 +110,12 @@ export function createServer(): Express {
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform', 'X-Refresh-Token', 'Cache-Control', 'Pragma'],
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type']
   }));
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({
+    limit: '512kb',
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf.toString('utf8');
+    },
+  }));
   app.use(express.urlencoded({ extended: true, limit: '512kb' }));
   app.use(malformedPayloadErrorHandler);
   app.use(sanitizeRequestMiddleware);

@@ -807,7 +807,11 @@ adminRouter.delete('/episodes/:id', requirePermission('catalog'), async (req, re
 // ----------------------------------------------------------------------------
 adminRouter.get('/settings', requireAnyPermission(['settings', 'payments', 'monetization']), async (_req, res, next) => {
   try {
-    const settings = await adminService.getSettings();
+    const rawSettings = await adminService.getSettings();
+    const settings = { ...rawSettings };
+    if (settings.cashfree_secret_key) {
+      settings.cashfree_secret_key = '••••••••';
+    }
     res.json({ success: true, settings });
   } catch (err) {
     next(err);

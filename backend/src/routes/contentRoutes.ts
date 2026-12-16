@@ -257,6 +257,8 @@ contentRouter.get('/settings', async (req, res, next) => {
         supportEmail: (settings.support_email || 'support@flopshow.tv').trim(),
         supportPhone: (settings.support_phone || '+91 98120 00000').trim(),
         businessAddress: (settings.business_address || 'Rohtak, Haryana, India').trim(),
+        cashfreeEnabled: settings.cashfree_enabled === 'true',
+        cashfreeEnvironment: settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production',
       };
     });
   } catch (err) {

@@ -208,6 +208,8 @@ function isCacheBustedEndpoint(endpoint: string): boolean {
     clean.startsWith('/subscriptions') ||
     clean.startsWith('/watch-passes') ||
     clean.startsWith('/monetization') ||
+    clean.startsWith('/payments') ||
+    clean.startsWith('/api/payments') ||
     clean.startsWith('/app/version') ||
     clean.startsWith('/api/app/version')
   );
@@ -812,6 +814,8 @@ export const api = {
       supportEmail?: string;
       supportPhone?: string;
       businessAddress?: string;
+      cashfreeEnabled?: boolean;
+      cashfreeEnvironment?: 'production' | 'sandbox';
     }> {
       const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
@@ -826,6 +830,8 @@ export const api = {
           supportEmail: typeof data?.supportEmail === 'string' && data.supportEmail.trim() ? data.supportEmail.trim() : 'support@flopshow.tv',
           supportPhone: typeof data?.supportPhone === 'string' && data.supportPhone.trim() ? data.supportPhone.trim() : '+91 98120 00000',
           businessAddress: typeof data?.businessAddress === 'string' && data.businessAddress.trim() ? data.businessAddress.trim() : 'Rohtak, Haryana, India',
+          cashfreeEnabled: Boolean(data?.cashfreeEnabled),
+          cashfreeEnvironment: data?.cashfreeEnvironment === 'sandbox' ? 'sandbox' : 'production',
         };
       } catch {
         return {
@@ -834,6 +840,8 @@ export const api = {
           supportEmail: 'support@flopshow.tv',
           supportPhone: '+91 98120 00000',
           businessAddress: 'Rohtak, Haryana, India',
+          cashfreeEnabled: false,
+          cashfreeEnvironment: 'production',
         };
       }
     },
@@ -974,7 +982,81 @@ export const api = {
     },
 
     async getConfig() {
-      return request<{ upiId: string; upiEnabled: boolean; merchantName: string; approvalMode?: 'MANUAL' | 'AUTOMATIC' }>('/payments/config');
+      return request<{
+        upiId: string;
+        upiEnabled: boolean;
+        merchantName: string;
+        approvalMode?: 'MANUAL' | 'AUTOMATIC';
+        cashfreeEnabled?: boolean;
+        cashfreeEnvironment?: 'production' | 'sandbox';
+      }>('/payments/config');
+    },
+
+    async getAdminCashfreeConfig() {
+      return request<{
+        success: boolean;
+        config: {
+          enabled: boolean;
+          environment: 'production' | 'sandbox';
+          appId: string;
+          hasSecretKey: boolean;
+          secretKeyPreview: string;
+        };
+      }>('/payments/admin/cashfree');
+    },
+
+    async updateAdminCashfreeConfig(payload: {
+      enabled: boolean;
+      environment: 'production' | 'sandbox';
+      appId: string;
+      secretKey?: string;
+    }) {
+      return request<{
+        success: boolean;
+        message: string;
+        config: {
+          enabled: boolean;
+          environment: 'production' | 'sandbox';
+          appId: string;
+          hasSecretKey: boolean;
+          secretKeyPreview: string;
+        };
+      }>('/payments/admin/cashfree', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async createCashfreeOrder(payload: {
+      purpose: 'vip_plan' | 'watch_pass' | 'single_title' | 'wallet_topup';
+      planId?: string | null;
+      contentId?: string | null;
+      amount?: number;
+      promoCode?: string | null;
+    }) {
+      return request<{
+        success: boolean;
+        orderId: string;
+        paymentSessionId: string;
+        environment: 'production' | 'sandbox';
+        amountRupees: number;
+      }>('/payments/cashfree/create-order', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async verifyCashfreeOrder(orderId: string) {
+      return request<{
+        success: boolean;
+        status: 'PAID' | 'PENDING' | 'FAILED';
+        alreadyFulfilled?: boolean;
+        message: string;
+        order?: any;
+      }>('/payments/cashfree/verify', {
+        method: 'POST',
+        body: JSON.stringify({ orderId }),
+      });
     },
 
     async submitRequest(

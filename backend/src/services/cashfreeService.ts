@@ -1,0 +1,738 @@
+import crypto from 'crypto';
+import { getAdapter, DbAdapter } from '../db/adapter.js';
+import { adminService } from './adminService.js';
+import { subscriptionService } from './subscriptionService.js';
+import { watchPassService } from './watchPassService.js';
+import { promoService } from './promoService.js';
+import { contentRepository } from '../repositories/contentRepository.js';
+import { subscriptionRepository, SubscriptionPlan } from '../repositories/subscriptionRepository.js';
+import { watchPassRepository, WatchPassPlan } from '../repositories/watchPassRepository.js';
+import { purchaseRepository } from '../repositories/purchaseRepository.js';
+import { walletRepository } from '../repositories/walletRepository.js';
+
+export type CashfreeEnvironment = 'production' | 'sandbox';
+export type CashfreePurpose = 'vip_plan' | 'watch_pass' | 'single_title' | 'wallet_topup';
+
+export interface CashfreeConfig {
+  enabled: boolean;
+  environment: CashfreeEnvironment;
+  appId: string;
+  secretKey: string;
+}
+
+export interface CashfreeOrderRecord {
+  order_id: string;
+  user_id: string;
+  purpose: CashfreePurpose;
+  item_id: string | null;
+  plan_name: string | null;
+  content_id: string | null;
+  amount_rupees: number;
+  amount_paise: number;
+  promo_code: string | null;
+  original_amount_rupees: number | null;
+  discount_percent: number | null;
+  gateway: string;
+  environment: CashfreeEnvironment;
+  status: 'PENDING' | 'PAID' | 'FAILED';
+  payment_session_id: string | null;
+  cf_order_id: string | null;
+  cf_payment_id: string | null;
+  failure_reason: string | null;
+  fulfilled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const CASHFREE_API_VERSION = '2023-08-01';
+
+let tableInitialized = false;
+
+async function ensureCashfreeOrdersTable(): Promise<void> {
+  if (tableInitialized) return;
+  const db = getAdapter();
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS cashfree_orders (
+      order_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      item_id TEXT DEFAULT NULL,
+      plan_name TEXT DEFAULT NULL,
+      content_id TEXT DEFAULT NULL,
+      amount_rupees INTEGER NOT NULL,
+      amount_paise INTEGER NOT NULL,
+      promo_code TEXT DEFAULT NULL,
+      original_amount_rupees INTEGER DEFAULT NULL,
+      discount_percent INTEGER DEFAULT NULL,
+      gateway TEXT NOT NULL DEFAULT 'cashfree',
+      environment TEXT NOT NULL DEFAULT 'production',
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      payment_session_id TEXT DEFAULT NULL,
+      cf_order_id TEXT DEFAULT NULL,
+      cf_payment_id TEXT DEFAULT NULL,
+      failure_reason TEXT DEFAULT NULL,
+      fulfilled_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  tableInitialized = true;
+}
+
+function getCashfreeBaseUrl(env: CashfreeEnvironment): string {
+  return env === 'sandbox' ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg';
+}
+
+function normalizePurpose(raw?: string | null): CashfreePurpose {
+  const s = (raw || '').trim().toLowerCase();
+  if (s === 'subscription' || s === 'vip_plan' || s === 'vip') return 'vip_plan';
+  if (s === 'watch_pass' || s === 'watchpass') return 'watch_pass';
+  if (s === 'wallet_topup' || s === 'wallet' || s === 'recharge') return 'wallet_topup';
+  return 'single_title';
+}
+
+function sanitizePhone(phone?: string | null): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  return '9999999999';
+}
+
+export const cashfreeService = {
+  async getConfig(options: { includeSecrets?: boolean } = {}): Promise<CashfreeConfig> {
+    const settings = await adminService.getSettings();
+    const enabled = settings.cashfree_enabled === 'true';
+    const environment: CashfreeEnvironment =
+      settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production';
+    const appId = (settings.cashfree_app_id || process.env.CASHFREE_APP_ID || '').trim();
+    const secretKey = (settings.cashfree_secret_key || process.env.CASHFREE_SECRET_KEY || '').trim();
+
+    return {
+      enabled,
+      environment,
+      appId: options.includeSecrets ? appId : '',
+      secretKey: options.includeSecrets ? secretKey : '',
+    };
+  },
+
+  async getAdminMaskedConfig(): Promise<{
+    enabled: boolean;
+    environment: CashfreeEnvironment;
+    appId: string;
+    hasSecretKey: boolean;
+    secretKeyPreview: string;
+  }> {
+    const cfg = await this.getConfig({ includeSecrets: true });
+    const masked =
+      cfg.secretKey.length > 8
+        ? `${cfg.secretKey.slice(0, 4)}••••••••${cfg.secretKey.slice(-4)}`
+        : cfg.secretKey
+          ? '••••••••'
+          : '';
+    return {
+      enabled: cfg.enabled,
+      environment: cfg.environment,
+      appId: cfg.appId,
+      hasSecretKey: Boolean(cfg.secretKey),
+      secretKeyPreview: masked,
+    };
+  },
+
+  async updateAdminConfig(input: {
+    enabled?: boolean;
+    environment?: CashfreeEnvironment;
+    appId?: string;
+    secretKey?: string;
+  }) {
+    const updates: Record<string, string> = {};
+    if (typeof input.enabled === 'boolean') {
+      updates.cashfree_enabled = input.enabled ? 'true' : 'false';
+    }
+    if (input.environment === 'sandbox' || input.environment === 'production') {
+      updates.cashfree_environment = input.environment;
+    }
+    if (typeof input.appId === 'string') {
+      updates.cashfree_app_id = input.appId.trim();
+    }
+    if (typeof input.secretKey === 'string' && input.secretKey.trim() && !input.secretKey.includes('••••')) {
+      updates.cashfree_secret_key = input.secretKey.trim();
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await adminService.updateSettings(updates);
+    }
+    return this.getAdminMaskedConfig();
+  },
+
+  async createOrder(
+    user: { id: string; name?: string; email?: string; phone?: string },
+    input: {
+      purpose?: string;
+      planId?: string | null;
+      contentId?: string | null;
+      amount?: number;
+      promoCode?: string | null;
+      frontendOrigin?: string;
+      backendOrigin?: string;
+    }
+  ): Promise<{
+    orderId: string;
+    paymentSessionId: string;
+    environment: CashfreeEnvironment;
+    amountRupees: number;
+  }> {
+    await ensureCashfreeOrdersTable();
+
+    const cfg = await this.getConfig({ includeSecrets: true });
+    if (!cfg.enabled) {
+      const err = new Error('Cashfree payment gateway is currently disabled by administrator.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+    if (!cfg.appId || !cfg.secretKey) {
+      const err = new Error('Cashfree credentials (App ID / Secret Key) are not configured.');
+      (err as any).statusCode = 500;
+      throw err;
+    }
+
+    const purpose = normalizePurpose(input.purpose);
+    let itemId: string | null = null;
+    let planName: string | null = null;
+    let finalContentId: string | null = null;
+    let amountRupees = 0;
+
+    if (purpose === 'vip_plan') {
+      const subPlan = ((input.planId || 'MONTHLY').trim() || 'MONTHLY') as SubscriptionPlan;
+      const planCfg = await subscriptionService.getPlanConfig(subPlan);
+      itemId = subPlan;
+      planName = planCfg.name;
+      amountRupees = planCfg.priceRupees;
+    } else if (purpose === 'watch_pass') {
+      const passPlan = ((input.planId || 'PASS_7D').trim() || 'PASS_7D') as WatchPassPlan;
+      const planCfg = await watchPassService.getPlanConfig(passPlan);
+      itemId = passPlan;
+      planName = planCfg.name;
+      amountRupees = planCfg.priceRupees;
+      if (input.contentId && input.contentId.trim()) {
+        const c = await contentRepository.findByIdOrSlug(input.contentId.trim());
+        if (c) finalContentId = c.id;
+      }
+    } else if (purpose === 'wallet_topup') {
+      const parsed = Math.round(Number(input.amount || 0));
+      if (!Number.isFinite(parsed) || parsed < 10 || parsed > 10000) {
+        const err = new Error('Wallet top-up amount must be between ₹10 and ₹10,000.');
+        (err as any).statusCode = 400;
+        throw err;
+      }
+      itemId = 'wallet_topup';
+      planName = `Wallet Recharge (₹${parsed})`;
+      amountRupees = parsed;
+    } else {
+      // single_title
+      const cid = (input.contentId || input.planId || '').trim();
+      if (!cid) {
+        const err = new Error('Content ID is required for single-title purchase.');
+        (err as any).statusCode = 400;
+        throw err;
+      }
+      const targetContent = await contentRepository.findByIdOrSlug(cid);
+      if (!targetContent) {
+        const err = new Error('Content not found for purchase.');
+        (err as any).statusCode = 404;
+        throw err;
+      }
+      finalContentId = targetContent.id;
+      itemId = targetContent.id;
+      planName = targetContent.title;
+      const settings = await adminService.getSettings();
+      const defaultMovie = parseInt(settings.per_movie_price || '30', 10) || 30;
+      const defaultSeries = parseInt(settings.per_series_price || '35', 10) || 35;
+      amountRupees =
+        targetContent.priceRupees ??
+        (targetContent.price > 0
+          ? Math.round(targetContent.price / 100)
+          : targetContent.type === 'SERIES'
+            ? defaultSeries
+            : defaultMovie);
+    }
+
+    const originalAmountRupees = amountRupees;
+    let appliedPromoCode: string | null = null;
+    let discountPercentApplied: number | null = null;
+
+    if (purpose !== 'wallet_topup' && input.promoCode && input.promoCode.trim()) {
+      const promoRes = await promoService.validatePromoForCheckout(user.id, input.promoCode.trim(), originalAmountRupees);
+      if (promoRes.valid && promoRes.discountAmountRupees > 0) {
+        amountRupees = promoRes.finalAmountRupees;
+        appliedPromoCode = promoRes.code;
+        discountPercentApplied = promoRes.discountPercent;
+      }
+    }
+
+    if (!Number.isFinite(amountRupees) || amountRupees < 1) {
+      const err = new Error('Final payable amount must be at least ₹1 for Cashfree checkout.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    const orderId = `FS_${Date.now()}_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const now = new Date().toISOString();
+    const amountPaise = Math.round(amountRupees * 100);
+
+    const db = getAdapter();
+    await db.run(
+      `INSERT INTO cashfree_orders (
+         order_id, user_id, purpose, item_id, plan_name, content_id,
+         amount_rupees, amount_paise, promo_code, original_amount_rupees, discount_percent,
+         gateway, environment, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cashfree', ?, 'PENDING', ?, ?);`,
+      [
+        orderId,
+        user.id,
+        purpose,
+        itemId,
+        planName,
+        finalContentId,
+        amountRupees,
+        amountPaise,
+        appliedPromoCode,
+        originalAmountRupees,
+        discountPercentApplied,
+        cfg.environment,
+        now,
+        now,
+      ]
+    );
+
+    const frontendUrl = (
+      input.frontendOrigin ||
+      process.env.FRONTEND_URL ||
+      'https://flop-show-4a14.onrender.com'
+    ).replace(/\/+$/, '');
+    const backendUrl = (
+      input.backendOrigin ||
+      process.env.BACKEND_URL ||
+      'https://flop-show-1.onrender.com'
+    ).replace(/\/+$/, '');
+
+    const cfEndpoint = `${getCashfreeBaseUrl(cfg.environment)}/orders`;
+    const cfPayload = {
+      order_id: orderId,
+      order_amount: amountRupees,
+      order_currency: 'INR',
+      customer_details: {
+        customer_id: String(user.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'user_1',
+        customer_name: (user.name || 'Flopshow User').trim().slice(0, 80),
+        customer_email:
+          user.email && user.email.includes('@') ? user.email.trim() : 'support@flopshow.tv',
+        customer_phone: sanitizePhone(user.phone),
+      },
+      order_meta: {
+        return_url: `${frontendUrl}/payment/cashfree/callback?order_id={order_id}`,
+        notify_url: `${backendUrl}/api/payments/cashfree/webhook`,
+      },
+      order_note: `${purpose}:${planName || itemId || orderId}`.slice(0, 180),
+    };
+
+    const cfRes = await fetch(cfEndpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-version': CASHFREE_API_VERSION,
+        'x-client-id': cfg.appId,
+        'x-client-secret': cfg.secretKey,
+      },
+      body: JSON.stringify(cfPayload),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const cfJson = (await cfRes.json().catch(() => ({}))) as any;
+    if (!cfRes.ok || !cfJson?.payment_session_id) {
+      await db.run(
+        `UPDATE cashfree_orders SET status = 'FAILED', failure_reason = ?, updated_at = ? WHERE order_id = ?;`,
+        [cfJson?.message || `Cashfree HTTP ${cfRes.status}`, new Date().toISOString(), orderId]
+      );
+      const err = new Error(cfJson?.message || 'Failed to create Cashfree payment session.');
+      (err as any).statusCode = cfRes.status >= 400 && cfRes.status < 500 ? cfRes.status : 502;
+      throw err;
+    }
+
+    await db.run(
+      `UPDATE cashfree_orders SET payment_session_id = ?, cf_order_id = ?, updated_at = ? WHERE order_id = ?;`,
+      [String(cfJson.payment_session_id), cfJson.cf_order_id ? String(cfJson.cf_order_id) : null, new Date().toISOString(), orderId]
+    );
+
+    return {
+      orderId,
+      paymentSessionId: String(cfJson.payment_session_id),
+      environment: cfg.environment,
+      amountRupees,
+    };
+  },
+
+  async fulfillPaidOrder(
+    orderId: string,
+    cfDetails: { cfOrderId?: string | null; cfPaymentId?: string | null } = {}
+  ): Promise<{
+    alreadyFulfilled: boolean;
+    order: CashfreeOrderRecord;
+    message: string;
+  }> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const now = new Date().toISOString();
+
+    return db.transaction(async (txAdapter: DbAdapter) => {
+      const { rows } = await txAdapter.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+      const order = rows[0] as CashfreeOrderRecord | undefined;
+      if (!order) {
+        const err = new Error(`Cashfree order "${orderId}" not found.`);
+        (err as any).statusCode = 404;
+        throw err;
+      }
+
+      if (order.status === 'PAID' && order.fulfilled_at) {
+        return {
+          alreadyFulfilled: true,
+          order,
+          message: 'Payment already verified and access activated.',
+        };
+      }
+
+      // Atomic idempotency guard: only fulfill if status was NOT already PAID
+      const updatedCount = await txAdapter.run(
+        `UPDATE cashfree_orders
+         SET status = 'PAID',
+             cf_order_id = COALESCE(?, cf_order_id),
+             cf_payment_id = COALESCE(?, cf_payment_id),
+             fulfilled_at = ?,
+             updated_at = ?
+         WHERE order_id = ? AND status != 'PAID';`,
+        [cfDetails.cfOrderId || null, cfDetails.cfPaymentId || null, now, now, orderId]
+      );
+
+      if (updatedCount === 0) {
+        const { rows: reread } = await txAdapter.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+        return {
+          alreadyFulfilled: true,
+          order: (reread[0] as CashfreeOrderRecord) || order,
+          message: 'Payment already verified and access activated.',
+        };
+      }
+
+      if (order.promo_code) {
+        try {
+          await promoService.applyApprovedPromoRedemption(
+            {
+              paymentRequestId: order.order_id,
+              userId: order.user_id,
+              promoCode: order.promo_code,
+              productType:
+                order.purpose === 'vip_plan'
+                  ? 'SUBSCRIPTION'
+                  : order.purpose === 'watch_pass'
+                    ? 'WATCH_PASS'
+                    : 'MOVIE',
+              planName: order.plan_name,
+              originalPriceRupees: order.original_amount_rupees || order.amount_rupees,
+              discountPercent: order.discount_percent || 0,
+              amountPaidRupees: order.amount_rupees,
+              contentId: order.content_id,
+            },
+            txAdapter
+          );
+        } catch (promoErr) {
+          console.error('[Cashfree] Failed to log promo redemption:', promoErr);
+        }
+      }
+
+      let message = 'Payment Successful — Access Activated!';
+
+      if (order.purpose === 'vip_plan') {
+        const plan = ((order.item_id || 'MONTHLY') as SubscriptionPlan);
+        const durationDays = plan === 'YEARLY' ? 365 : plan === '3_MONTHS' ? 90 : plan === 'WEEKLY' ? 7 : 30;
+        const existingActive = await subscriptionRepository.getUserActiveSubscription(order.user_id, txAdapter);
+        const nowMs = Date.now();
+        const existingEndMs = existingActive?.end_date ? new Date(existingActive.end_date).getTime() : 0;
+        const baseMs = existingEndMs > nowMs ? existingEndMs : nowMs;
+        const startDate = existingActive?.start_date || now;
+        const endDate = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+        await subscriptionRepository.createSubscription(
+          {
+            id: `sub_cf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+            userId: order.user_id,
+            plan,
+            status: 'ACTIVE',
+            amountPaid: order.amount_rupees,
+            paymentMethod: 'CASHFREE',
+            paymentReference: order.order_id,
+            adminId: 'CASHFREE_PG',
+            adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.order_id})`,
+            submittedAt: order.created_at,
+            activatedAt: now,
+            startDate,
+            endDate,
+          },
+          txAdapter
+        );
+        message = `VIP Subscription (${order.plan_name || plan}) activated until ${new Date(endDate).toLocaleDateString('en-IN')}!`;
+      } else if (order.purpose === 'watch_pass') {
+        const plan = ((order.item_id || 'PASS_7D') as WatchPassPlan);
+        const durationMap: Record<string, number> = {
+          PASS_24H: 1,
+          PASS_3D: 3,
+          PASS_7D: 7,
+          PASS_15D: 15,
+          PASS_30D: 30,
+        };
+        const durationDays = durationMap[plan] || 1;
+        const existingPass = await watchPassRepository.getUserActivePass(
+          order.user_id,
+          order.content_id || undefined
+        );
+        const nowMs = Date.now();
+        const existingPassEndMs = existingPass?.expires_at ? new Date(existingPass.expires_at).getTime() : 0;
+        const baseMs = existingPassEndMs > nowMs ? existingPassEndMs : nowMs;
+        const expiresAt = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+        await watchPassRepository.createPass(
+          {
+            id: `wpass_cf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+            userId: order.user_id,
+            contentId: order.content_id || null,
+            plan,
+            durationDays,
+            amountPaid: order.amount_rupees,
+            status: 'ACTIVE',
+            paymentMethod: 'CASHFREE',
+            paymentReference: order.order_id,
+            adminId: 'CASHFREE_PG',
+            adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.order_id})`,
+            submittedAt: order.created_at,
+            activatedAt: now,
+            expiresAt,
+          },
+          txAdapter
+        );
+        message = `Watch Pass (${order.plan_name || plan}) activated!`;
+      } else if (order.purpose === 'wallet_topup') {
+        const alreadyCredited = await walletRepository.isReferenceProcessed(order.order_id, txAdapter);
+        if (!alreadyCredited) {
+          await walletRepository.createWallet(order.user_id, 0, now, txAdapter);
+          const currentBal = await walletRepository.getBalance(order.user_id, txAdapter);
+          const nextBal = currentBal + order.amount_paise;
+          await walletRepository.updateBalance(order.user_id, nextBal, now, txAdapter);
+          await walletRepository.addTransaction(
+            {
+              id: `tx_cf_${crypto.randomUUID()}`,
+              userId: order.user_id,
+              type: 'RECHARGE',
+              amount: order.amount_paise,
+              balanceAfter: nextBal,
+              description: `Cashfree Wallet Top-up (₹${order.amount_rupees})`,
+              referenceId: order.order_id,
+              createdAt: now,
+            },
+            txAdapter
+          );
+        }
+        message = `₹${order.amount_rupees} added to your Wallet via Cashfree!`;
+      } else {
+        // single_title
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        const contentId = order.content_id || order.item_id || '';
+        await purchaseRepository.createPurchase(
+          {
+            id: `pur_cf_${crypto.randomUUID()}`,
+            userId: order.user_id,
+            contentId,
+            amountPaid: order.amount_paise,
+            status: 'COMPLETED',
+            purchasedAt: now,
+            expiresAt,
+          },
+          txAdapter
+        );
+        message = `Unlocked "${order.plan_name || 'Title'}" for 30 days!`;
+      }
+
+      const { rows: updatedRows } = await txAdapter.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+      return {
+        alreadyFulfilled: false,
+        order: (updatedRows[0] as CashfreeOrderRecord) || order,
+        message,
+      };
+    });
+  },
+
+  async verifyOrder(
+    orderId: string,
+    requestingUserId?: string
+  ): Promise<{
+    success: boolean;
+    status: 'PAID' | 'PENDING' | 'FAILED';
+    alreadyFulfilled?: boolean;
+    message: string;
+    order?: CashfreeOrderRecord;
+  }> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const { rows } = await db.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+    const localOrder = rows[0] as CashfreeOrderRecord | undefined;
+
+    if (!localOrder) {
+      const err = new Error('Order not found.');
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    if (requestingUserId && localOrder.user_id !== requestingUserId) {
+      const err = new Error('You are not authorized to verify this order.');
+      (err as any).statusCode = 403;
+      throw err;
+    }
+
+    if (localOrder.status === 'PAID' && localOrder.fulfilled_at) {
+      return {
+        success: true,
+        status: 'PAID',
+        alreadyFulfilled: true,
+        message: 'Payment Successful — Access Activated!',
+        order: localOrder,
+      };
+    }
+
+    const cfg = await this.getConfig({ includeSecrets: true });
+    if (!cfg.appId || !cfg.secretKey) {
+      throw new Error('Cashfree credentials missing on server.');
+    }
+
+    const cfEndpoint = `${getCashfreeBaseUrl(localOrder.environment || cfg.environment)}/orders/${encodeURIComponent(orderId)}`;
+    const cfRes = await fetch(cfEndpoint, {
+      method: 'GET',
+      headers: {
+        'x-api-version': CASHFREE_API_VERSION,
+        'x-client-id': cfg.appId,
+        'x-client-secret': cfg.secretKey,
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const cfData = (await cfRes.json().catch(() => ({}))) as any;
+    if (!cfRes.ok) {
+      const err = new Error(cfData?.message || `Failed to verify order with Cashfree (HTTP ${cfRes.status}).`);
+      (err as any).statusCode = 502;
+      throw err;
+    }
+
+    const orderStatus = String(cfData?.order_status || '').toUpperCase();
+    if (orderStatus === 'PAID') {
+      const fulfilled = await this.fulfillPaidOrder(orderId, {
+        cfOrderId: cfData?.cf_order_id ? String(cfData.cf_order_id) : null,
+        cfPaymentId: cfData?.payment_completion_time ? String(cfData.cf_order_id || orderId) : null,
+      });
+      return {
+        success: true,
+        status: 'PAID',
+        alreadyFulfilled: fulfilled.alreadyFulfilled,
+        message: fulfilled.message,
+        order: fulfilled.order,
+      };
+    }
+
+    if (orderStatus === 'EXPIRED' || orderStatus === 'TERMINATED' || orderStatus === 'CANCELLED') {
+      await db.run(
+        `UPDATE cashfree_orders SET status = 'FAILED', failure_reason = ?, updated_at = ? WHERE order_id = ? AND status = 'PENDING';`,
+        [orderStatus, new Date().toISOString(), orderId]
+      );
+      return {
+        success: false,
+        status: 'FAILED',
+        message: `Payment ${orderStatus.toLowerCase()}.`,
+        order: localOrder,
+      };
+    }
+
+    return {
+      success: false,
+      status: 'PENDING',
+      message: `Payment status is ${orderStatus || 'ACTIVE'}. If you completed payment, please wait a moment and retry.`,
+      order: localOrder,
+    };
+  },
+
+  verifyWebhookSignature(timestamp: string, rawBody: string, signature: string, secretKey: string): boolean {
+    if (!timestamp || !rawBody || !signature || !secretKey) return false;
+    const expected = crypto
+      .createHmac('sha256', secretKey)
+      .update(`${timestamp}${rawBody}`)
+      .digest('base64');
+
+    const sigBuf = Buffer.from(signature.trim());
+    const expBuf = Buffer.from(expected.trim());
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
+  },
+
+  async handleWebhook(headers: Record<string, string | string[] | undefined>, rawBody: string, parsedBody: any): Promise<{ ok: boolean; handled: string }> {
+    await ensureCashfreeOrdersTable();
+    const cfg = await this.getConfig({ includeSecrets: true });
+    if (!cfg.secretKey) {
+      const err = new Error('Cashfree secret key not configured.');
+      (err as any).statusCode = 500;
+      throw err;
+    }
+
+    const sigHeader = headers['x-webhook-signature'];
+    const tsHeader = headers['x-webhook-timestamp'];
+    const signature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader || '';
+    const timestamp = Array.isArray(tsHeader) ? tsHeader[0] : tsHeader || '';
+
+    const payloadString = rawBody || JSON.stringify(parsedBody || {});
+    const isValid = this.verifyWebhookSignature(timestamp, payloadString, signature, cfg.secretKey);
+    if (!isValid) {
+      const err = new Error('Invalid Cashfree webhook signature.');
+      (err as any).statusCode = 401;
+      throw err;
+    }
+
+    const eventType = String(parsedBody?.type || '').toUpperCase();
+    const orderData = parsedBody?.data?.order || {};
+    const paymentData = parsedBody?.data?.payment || {};
+    const orderId = String(orderData?.order_id || '').trim();
+
+    if (!orderId) {
+      return { ok: true, handled: 'ignored_no_order_id' };
+    }
+
+    const paymentStatus = String(paymentData?.payment_status || '').toUpperCase();
+    const orderStatus = String(orderData?.order_status || '').toUpperCase();
+
+    if (eventType === 'PAYMENT_SUCCESS_WEBHOOK' || orderStatus === 'PAID' || paymentStatus === 'SUCCESS') {
+      await this.fulfillPaidOrder(orderId, {
+        cfOrderId: orderData?.cf_order_id ? String(orderData.cf_order_id) : null,
+        cfPaymentId: paymentData?.cf_payment_id ? String(paymentData.cf_payment_id) : null,
+      });
+      return { ok: true, handled: `paid:${orderId}` };
+    }
+
+    if (
+      eventType === 'PAYMENT_FAILED_WEBHOOK' ||
+      eventType === 'PAYMENT_USER_DROPPED_WEBHOOK' ||
+      paymentStatus === 'FAILED' ||
+      paymentStatus === 'USER_DROPPED'
+    ) {
+      const db = getAdapter();
+      const reason = String(
+        paymentData?.payment_message || parsedBody?.data?.error_details?.error_description || eventType || 'FAILED'
+      );
+      await db.run(
+        `UPDATE cashfree_orders SET status = 'FAILED', failure_reason = ?, updated_at = ? WHERE order_id = ? AND status = 'PENDING';`,
+        [reason, new Date().toISOString(), orderId]
+      );
+      return { ok: true, handled: `failed:${orderId}` };
+    }
+
+    return { ok: true, handled: `ignored:${eventType}` };
+  },
+};

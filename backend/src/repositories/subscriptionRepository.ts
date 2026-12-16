@@ -2,7 +2,7 @@ import { getAdapter, DbAdapter } from '../db/adapter.js';
 
 export type SubscriptionPlan = 'WEEKLY' | 'MONTHLY' | '3_MONTHS' | 'YEARLY';
 export type SubscriptionStatus = 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'CANCELLED' | 'REJECTED';
-export type PaymentMethod = 'MANUAL_UPI' | 'GATEWAY' | 'ADMIN_GRANT';
+export type PaymentMethod = 'MANUAL_UPI' | 'GATEWAY' | 'CASHFREE' | 'ADMIN_GRANT';
 
 export interface SubscriptionRecord {
   id: string;

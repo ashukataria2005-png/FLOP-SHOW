@@ -18,6 +18,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { generateUpiQrDataUrl } from '../../utils/upiQr';
+import { CashfreePayBox } from '../common/CashfreePayBox';
 
 export const PurchaseModal: React.FC = () => {
   const {
@@ -54,8 +55,14 @@ export const PurchaseModal: React.FC = () => {
   } | null>(null);
   const [promoMessage, setPromoMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  // UPI payment config
-  const [upiConfig, setUpiConfig] = useState<{ upiId: string; merchantName: string; upiEnabled: boolean; approvalMode?: string }>({
+  // UPI & Cashfree payment config
+  const [upiConfig, setUpiConfig] = useState<{
+    upiId: string;
+    merchantName: string;
+    upiEnabled: boolean;
+    approvalMode?: string;
+    cashfreeEnabled?: boolean;
+  }>({
     upiId: 'flopshow@upi',
     merchantName: 'FLOPSHOW',
     upiEnabled: true,
@@ -563,8 +570,25 @@ export const PurchaseModal: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                /* UPI QR CODE & UTR SUBMISSION */
-                <form onSubmit={handleSubmitUpiUtr}>
+                <div>
+                  <CashfreePayBox
+                    purpose="single_title"
+                    contentId={purchaseTarget.id}
+                    amountRupees={finalPrice}
+                    promoCode={appliedPromo?.code || null}
+                    enabledOverride={upiConfig.cashfreeEnabled}
+                    showManualDivider={upiConfig.upiEnabled}
+                    onRequireAuth={handleClose}
+                    onSuccess={() => {
+                      sessionStorage.removeItem('flops_applied_promo');
+                      setPurchasedSuccess(true);
+                    }}
+                    onError={(msg) => setErrorMessage(msg)}
+                  />
+
+                  {upiConfig.upiEnabled && (
+                  /* UPI QR CODE & UTR SUBMISSION */
+                  <form onSubmit={handleSubmitUpiUtr}>
                   <div
                     style={{
                       backgroundColor: 'rgba(0, 0, 0, 0.35)',
@@ -678,6 +702,8 @@ export const PurchaseModal: React.FC = () => {
                     </button>
                   </div>
                 </form>
+                  )}
+                </div>
               )}
             </div>
           )}

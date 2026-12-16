@@ -38,6 +38,11 @@ import {
   resetEnrichmentChecklist,
   runSingleEnrichmentTick,
 } from '../services/metadataEnricherWorker.js';
+import {
+  bulkImporterService,
+  BulkJobKind,
+  SUPPORTED_BATCH_GENRES,
+} from '../services/bulkImporterService.js';
 
 export const adminRouter = Router();
 
@@ -1940,6 +1945,122 @@ adminRouter.post('/enrichment-tick', requirePermission('catalog'), async (_req, 
     const result = await runSingleEnrichmentTick();
     const status = await getEnrichmentStatus();
     res.json({ success: true, result, status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// BULK IMPORTER & SMART BATCH ENRICHER SUITE (Year Range, Multi-Genre, IMDb Top)
+// ============================================================================
+
+adminRouter.get('/bulk-importer/meta', requirePermission('catalog'), (_req, res) => {
+  res.json({
+    success: true,
+    supportedGenres: SUPPORTED_BATCH_GENRES.map((g) => g.label),
+    jobs: bulkImporterService.getAllJobStatuses(),
+  });
+});
+
+adminRouter.get('/bulk-importer/jobs', requirePermission('catalog'), (_req, res) => {
+  res.json({
+    success: true,
+    jobs: bulkImporterService.getAllJobStatuses(),
+  });
+});
+
+adminRouter.post('/bulk-importer/jobs/:kind/stop', requirePermission('catalog'), (req, res) => {
+  const kind = param(req.params.kind) as BulkJobKind;
+  if (kind !== 'year_import' && kind !== 'smart_enrich' && kind !== 'imdb_top') {
+    return res.status(400).json({ error: { code: 'INVALID_JOB_KIND', message: 'Invalid job kind.' } });
+  }
+  const status = bulkImporterService.stopJob(kind);
+  res.json({ success: true, status });
+});
+
+// Task 2: 1-Click Year / Time-Range Importer
+adminRouter.post('/bulk-importer/year-preview', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const data = await bulkImporterService.previewByYearRange({
+      type: req.body?.type,
+      years: Array.isArray(req.body?.years) ? req.body.years : undefined,
+      timeRangePreset: req.body?.timeRangePreset,
+      language: req.body?.language,
+      minRating: req.body?.minRating,
+      minVotes: req.body?.minVotes,
+      excludeSerials: req.body?.excludeSerials !== false,
+      maxPagesPerType: req.body?.maxPagesPerType,
+    });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/bulk-importer/year-import', requirePermission('catalog'), (req, res, next) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) {
+      return res.status(400).json({ error: { code: 'EMPTY_SELECTION', message: 'Select at least one new title to import.' } });
+    }
+    const status = bulkImporterService.startYearImportJob(items);
+    res.status(202).json({ success: true, jobId: status.jobId, status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Task 3: Smart Batch Enricher (Multi-Category / Genre Background Importer)
+adminRouter.post('/enrich-batch/start', requirePermission('catalog'), (req, res, next) => {
+  try {
+    const status = bulkImporterService.startSmartBatchEnricher({
+      type: req.body?.type,
+      targetCount: Number(req.body?.targetCount) || 25,
+      genres: Array.isArray(req.body?.genres) ? req.body.genres : [],
+      excludeSerials: req.body?.excludeSerials !== false,
+    });
+    res.status(202).json({ success: true, jobId: status.jobId, status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get('/enrich-batch/status', requirePermission('catalog'), (_req, res) => {
+  res.json({
+    success: true,
+    status: bulkImporterService.getJobStatus('smart_enrich'),
+  });
+});
+
+adminRouter.post('/enrich-batch/stop', requirePermission('catalog'), (_req, res) => {
+  const status = bulkImporterService.stopJob('smart_enrich');
+  res.json({ success: true, status });
+});
+
+// Task 4: IMDb Top 100 / 200 / 500 Importer
+adminRouter.post('/bulk-importer/imdb-top/preview', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const rawTier = Number(req.body?.tier);
+    const tier = rawTier === 500 ? 500 : rawTier === 200 ? 200 : 100;
+    const data = await bulkImporterService.previewImdbTop({
+      type: req.body?.type,
+      tier,
+    });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/bulk-importer/imdb-top/start', requirePermission('catalog'), async (req, res, next) => {
+  try {
+    const rawTier = Number(req.body?.tier);
+    const tier = rawTier === 500 ? 500 : rawTier === 200 ? 200 : 100;
+    const status = await bulkImporterService.startImdbTopImport({
+      type: req.body?.type,
+      tier,
+    });
+    res.status(202).json({ success: true, jobId: status.jobId, status });
   } catch (err) {
     next(err);
   }

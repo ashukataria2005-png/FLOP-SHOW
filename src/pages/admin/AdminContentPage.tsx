@@ -493,7 +493,7 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
           </button>
 
           <button
-            onClick={() => setImportModalOpen(true)}
+            onClick={() => onNavigateTab('admin-bulk-importer', 'year')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -509,7 +509,27 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
             }}
           >
             <Plus size={16} />
-            <span>Import Catalog</span>
+            <span>Year / IMDb / Batch Importer</span>
+          </button>
+
+          <button
+            onClick={() => setImportModalOpen(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 18px',
+              backgroundColor: 'rgba(255, 255, 255, 0.08)',
+              color: '#FFFFFF',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              fontWeight: 700,
+              fontSize: '14px',
+              borderRadius: '10px',
+              cursor: 'pointer'
+            }}
+          >
+            <Plus size={16} />
+            <span>Quick Batch Modal</span>
           </button>
 
           <button
@@ -818,7 +838,39 @@ export const AdminContentPage: React.FC<AdminContentPageProps> = ({
               </span>
             )}
           </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('admin-bulk-importer', 'enricher')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(245, 197, 24, 0.2)',
+                border: '1px solid rgba(245, 197, 24, 0.45)',
+                color: '#F5C518',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Smart Batch Enricher (Multi-Genre)
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('admin-bulk-importer', 'imdb')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(59, 130, 246, 0.2)',
+                border: '1px solid rgba(59, 130, 246, 0.45)',
+                color: '#93C5FD',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              IMDb Top 100/200/500
+            </button>
             <button
               type="button"
               onClick={handleEnrichOneNow}

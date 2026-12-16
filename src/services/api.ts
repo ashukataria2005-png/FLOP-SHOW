@@ -1999,6 +1999,126 @@ export const api = {
       });
     },
 
+    // Bulk Importer & Smart Batch Enricher Suite
+    async getBulkImporterMeta() {
+      return request<{
+        success: boolean;
+        supportedGenres: string[];
+        jobs: Record<'year_import' | 'smart_enrich' | 'imdb_top', any>;
+      }>('/admin/bulk-importer/meta');
+    },
+
+    async getBulkImporterJobs() {
+      return request<{
+        success: boolean;
+        jobs: Record<'year_import' | 'smart_enrich' | 'imdb_top', any>;
+      }>('/admin/bulk-importer/jobs');
+    },
+
+    async stopBulkImporterJob(kind: 'year_import' | 'smart_enrich' | 'imdb_top') {
+      return request<{ success: boolean; status: any }>(`/admin/bulk-importer/jobs/${kind}/stop`, {
+        method: 'POST',
+      });
+    },
+
+    async previewYearRange(payload: {
+      type: 'MOVIE' | 'SERIES' | 'BOTH';
+      years?: number[];
+      timeRangePreset?: '1Y' | '3Y' | '5Y' | 'CUSTOM';
+      language?: string;
+      minRating?: number;
+      minVotes?: number;
+      excludeSerials?: boolean;
+      maxPagesPerType?: number;
+    }) {
+      return request<{
+        success: boolean;
+        items: Array<{
+          tmdbId: string;
+          type: 'MOVIE' | 'SERIES';
+          title: string;
+          year: number;
+          posterUrl: string;
+          backdropUrl: string;
+          rating: number;
+          voteCount: number;
+          language: string;
+          originalLanguage: string;
+          genres: string[];
+          alreadyInDb: boolean;
+          existingContentId?: string;
+        }>;
+        totalMatched: number;
+        newCount: number;
+        existingCount: number;
+        yearWindow: { minYear: number; maxYear: number; explicitYears: number[] };
+      }>('/admin/bulk-importer/year-preview', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async startYearImport(items: Array<{ tmdbId: string; type: 'MOVIE' | 'SERIES' }>) {
+      return request<{ success: boolean; jobId: string; status: any }>('/admin/bulk-importer/year-import', {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      });
+    },
+
+    async startSmartBatchEnricher(payload: {
+      type: 'MOVIE' | 'SERIES' | 'BOTH';
+      targetCount: number;
+      genres: string[];
+      excludeSerials?: boolean;
+    }) {
+      return request<{ success: boolean; jobId: string; status: any }>('/admin/enrich-batch/start', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async getSmartBatchEnricherStatus() {
+      return request<{ success: boolean; status: any }>('/admin/enrich-batch/status');
+    },
+
+    async stopSmartBatchEnricher() {
+      return request<{ success: boolean; status: any }>('/admin/enrich-batch/stop', {
+        method: 'POST',
+      });
+    },
+
+    async previewImdbTop(payload: { type: 'MOVIE' | 'SERIES' | 'BOTH'; tier: 100 | 200 | 500 }) {
+      return request<{
+        success: boolean;
+        items: Array<{
+          tmdbId: string;
+          type: 'MOVIE' | 'SERIES';
+          title: string;
+          year: number;
+          posterUrl: string;
+          rating: number;
+          voteCount: number;
+          language: string;
+          genres: string[];
+          alreadyInDb: boolean;
+        }>;
+        totalMatched: number;
+        newCount: number;
+        existingCount: number;
+        tier: number;
+      }>('/admin/bulk-importer/imdb-top/preview', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async startImdbTopImport(payload: { type: 'MOVIE' | 'SERIES' | 'BOTH'; tier: 100 | 200 | 500 }) {
+      return request<{ success: boolean; jobId: string; status: any }>('/admin/bulk-importer/imdb-top/start', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
     async getSettings() {
       return request<{ success: boolean; settings: Record<string, string> }>('/admin/settings');
     },

@@ -36,6 +36,7 @@ import { AdminPlansPricingPage } from './pages/admin/AdminPlansPricingPage';
 import { AdminAdministratorsPage } from './pages/admin/AdminAdministratorsPage';
 import { AdminSecurityPage } from './pages/admin/AdminSecurityPage';
 import { AdminIngestionPage } from './pages/admin/AdminIngestionPage';
+import { AdminBulkImporterPage } from './pages/admin/AdminBulkImporterPage';
 import { AdminTelegramBotPage } from './pages/admin/AdminTelegramBotPage';
 import { AdminHomeCurationPage } from './pages/admin/AdminHomeCurationPage';
 import { AdminTrendingTop3Page } from './pages/admin/AdminTrendingTop3Page';
@@ -97,6 +98,15 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   }
   if (cleanPath === '/admin/ingestion' || cleanPath === '/admin/auto-ingestion' || cleanPath === '/admin/ingest') {
     return { tab: 'admin-ingestion' };
+  }
+  if (cleanPath === '/admin/bulk-importer' || cleanPath === '/admin/year-importer') {
+    return { tab: 'admin-bulk-importer', param: 'year' };
+  }
+  if (cleanPath === '/admin/smart-enricher' || cleanPath === '/admin/enricher') {
+    return { tab: 'admin-bulk-importer', param: 'enricher' };
+  }
+  if (cleanPath === '/admin/imdb-top') {
+    return { tab: 'admin-bulk-importer', param: 'imdb' };
   }
   if (cleanPath === '/admin/trending') {
     return { tab: 'admin-trending' };
@@ -265,6 +275,12 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/quick-add';
     case 'admin-ingestion':
       return '/admin/ingestion';
+    case 'admin-bulk-importer':
+      return param === 'enricher'
+        ? '/admin/smart-enricher'
+        : param === 'imdb'
+        ? '/admin/imdb-top'
+        : '/admin/bulk-importer';
     case 'admin-trending':
       return '/admin/trending';
     case 'admin-editor':
@@ -656,10 +672,22 @@ const AppContent: React.FC = () => {
           )}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
+          {currentTab === 'admin-bulk-importer' && (
+            <AdminBulkImporterPage
+              initialSection={
+                adminParam === 'enricher'
+                  ? 'enricher'
+                  : adminParam === 'imdb'
+                  ? 'imdb'
+                  : 'year'
+              }
+              onNavigateTab={handleNavigate}
+            />
+          )}
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
         </AdminLayout>

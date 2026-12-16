@@ -27,6 +27,7 @@ export const SubscriptionModal: React.FC = () => {
     showToast,
     subscriptionTargetPlan,
     subscriptionTargetStep,
+    cashfreeEnabled,
     user
   } = useApp();
 
@@ -88,10 +89,12 @@ export const SubscriptionModal: React.FC = () => {
     }
   }, [activeModal, subscriptionTargetPlan, subscriptionTargetStep]);
 
-  // Dynamically generate UPI QR code when reaching 'pay' step with selected plan amount
+  const isAutoGatewayActive = Boolean(upiConfig.cashfreeEnabled ?? cashfreeEnabled);
+
+  // Dynamically generate UPI QR code ONLY when using Manual UPI mode
   useEffect(() => {
     let isCancelled = false;
-    if (step === 'pay' && selectedPlan) {
+    if (step === 'pay' && selectedPlan && !isAutoGatewayActive) {
       const upi = upiConfig?.upiId || 'flopshow@upi';
       const merchant = upiConfig?.merchantName || 'FLOPSHOW';
       let price = Number(selectedPlan.priceRupees) || 149;
@@ -503,39 +506,73 @@ export const SubscriptionModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Cashfree Automatic Gateway (when enabled by Admin) */}
-              {(() => {
-                let cfPrice = Number(selectedPlan.priceRupees) || 149;
-                let cfPromo: string | null = null;
-                try {
-                  const stored = sessionStorage.getItem('flops_applied_promo');
-                  if (stored) {
-                    const parsed = JSON.parse(stored);
-                    if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) cfPrice = parsed.finalPrice;
-                    if (parsed?.code) cfPromo = parsed.code;
-                  }
-                } catch {}
-                return (
-                  <CashfreePayBox
-                    purpose="vip_plan"
-                    planId={selectedPlan.id}
-                    amountRupees={cfPrice}
-                    promoCode={cfPromo}
-                    enabledOverride={upiConfig.cashfreeEnabled}
-                    showManualDivider={upiConfig.upiEnabled}
-                    onRequireAuth={closeSubscriptionModal}
-                    onSuccess={() => {
-                      sessionStorage.removeItem('flops_applied_promo');
-                      closeSubscriptionModal();
-                    }}
-                    onError={(msg) => setErrorMessage(msg)}
-                  />
-                );
-              })()}
+              {/* Exclusive Instant Online Gateway (hides Manual UPI/UTR completely when active) */}
+              {isAutoGatewayActive ? (
+                <>
+                  {errorMessage && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(248, 113, 113, 0.15)',
+                        border: '1px solid rgba(248, 113, 113, 0.3)',
+                        color: '#F87171',
+                        fontSize: '12px',
+                        marginBottom: '14px'
+                      }}
+                    >
+                      <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
 
-              {upiConfig.upiEnabled && (
+                  {(() => {
+                    let cfPrice = Number(selectedPlan.priceRupees) || 149;
+                    let cfPromo: string | null = null;
+                    try {
+                      const stored = sessionStorage.getItem('flops_applied_promo');
+                      if (stored) {
+                        const parsed = JSON.parse(stored);
+                        if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) cfPrice = parsed.finalPrice;
+                        if (parsed?.code) cfPromo = parsed.code;
+                      }
+                    } catch {}
+                    return (
+                      <CashfreePayBox
+                        purpose="vip_plan"
+                        planId={selectedPlan.id}
+                        amountRupees={cfPrice}
+                        promoCode={cfPromo}
+                        enabledOverride={isAutoGatewayActive}
+                        showManualDivider={false}
+                        autoOpen={true}
+                        onRequireAuth={closeSubscriptionModal}
+                        onSuccess={() => {
+                          sessionStorage.removeItem('flops_applied_promo');
+                          closeSubscriptionModal();
+                        }}
+                        onError={(msg) => setErrorMessage(msg)}
+                      />
+                    );
+                  })()}
+
+                  <div style={{ display: 'flex', marginTop: '14px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setStep('choose')}
+                      className="btn btn-secondary"
+                      style={{ flex: 1, padding: '10px', fontSize: '13px', borderRadius: '8px', cursor: 'pointer' }}
+                    >
+                      Back to Plans
+                    </button>
+                  </div>
+                </>
+              ) : (
               <>
-              {/* Dynamic QR Display */}
+              {/* Dynamic QR Display (Manual Gateway) */}
               <div
                 style={{
                   backgroundColor: '#0A0A0F',

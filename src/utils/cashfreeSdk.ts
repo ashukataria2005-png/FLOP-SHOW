@@ -19,7 +19,7 @@ let sdkLoadPromise: Promise<void> | null = null;
 
 export function loadCashfreeSdk(): Promise<void> {
   if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Cashfree SDK requires a browser environment.'));
+    return Promise.reject(new Error('Instant checkout requires a browser environment.'));
   }
   if (typeof window.Cashfree === 'function') {
     return Promise.resolve();
@@ -34,7 +34,7 @@ export function loadCashfreeSdk(): Promise<void> {
       existing.addEventListener('load', () => resolve());
       existing.addEventListener('error', () => {
         sdkLoadPromise = null;
-        reject(new Error('Failed to load Cashfree Checkout SDK.'));
+        reject(new Error('Failed to load secure UPI checkout.'));
       });
       return;
     }
@@ -46,7 +46,7 @@ export function loadCashfreeSdk(): Promise<void> {
     script.onload = () => resolve();
     script.onerror = () => {
       sdkLoadPromise = null;
-      reject(new Error('Unable to load Cashfree SDK. Please check your internet connection.'));
+      reject(new Error('Unable to load secure UPI checkout. Please check your internet connection.'));
     };
     document.head.appendChild(script);
   });
@@ -79,7 +79,7 @@ export async function runCashfreeCheckout(options: RunCashfreeCheckoutOptions): 
 
   await loadCashfreeSdk();
   if (typeof window.Cashfree !== 'function') {
-    throw new Error('Cashfree Checkout SDK failed to initialize.');
+    throw new Error('Instant UPI checkout failed to initialize.');
   }
 
   const cashfree = window.Cashfree({
@@ -109,7 +109,7 @@ export async function runCashfreeCheckout(options: RunCashfreeCheckoutOptions): 
       success: false,
       status: 'CANCELLED',
       orderId: order.orderId,
-      message: checkoutRes.error.message || 'Cashfree checkout was cancelled or failed.',
+      message: checkoutRes.error.message || 'UPI checkout was cancelled or failed.',
     };
   }
 

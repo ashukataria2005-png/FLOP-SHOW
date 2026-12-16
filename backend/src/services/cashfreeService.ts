@@ -97,14 +97,77 @@ function sanitizePhone(phone?: string | null): string {
   return '9999999999';
 }
 
+export function sanitizeCashfreeCredential(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/^[\s'"]+|[\s'"]+$/g, '').trim();
+}
+
+export function detectEnvironmentMismatch(
+  appId: string,
+  environment: CashfreeEnvironment
+): string | null {
+  const cleanId = sanitizeCashfreeCredential(appId);
+  if (!cleanId) return null;
+  const isTestKey = /^TEST/i.test(cleanId);
+  if (isTestKey && environment === 'production') {
+    return 'Environment mismatch: Your App ID starts with "TEST" (Sandbox key), while Environment is set to Production. Switch to Sandbox / Test or use Live Production keys.';
+  }
+  if (!isTestKey && environment === 'sandbox') {
+    return 'Environment mismatch: Your App ID does not start with "TEST" (Live Production key), while Environment is set to Sandbox / Test. Switch to Production or use TEST... Sandbox keys.';
+  }
+  return null;
+}
+
+function buildCashfreeUpstreamError(
+  cfStatus: number,
+  cfJson: any,
+  appId: string,
+  environment: CashfreeEnvironment,
+  fallbackMsg: string
+): Error {
+  const cfCode = cfJson?.code ? String(cfJson.code) : '';
+  const cfType = cfJson?.type ? String(cfJson.type) : '';
+  const cfMsg = cfJson?.message ? String(cfJson.message) : fallbackMsg;
+
+  console.error('[Cashfree] Upstream API error:', {
+    status: cfStatus,
+    environment,
+    appIdPrefix: appId ? appId.slice(0, 6) : '',
+    code: cfCode || undefined,
+    type: cfType || undefined,
+    message: cfMsg,
+  });
+
+  const mismatch = detectEnvironmentMismatch(appId, environment);
+  const isAuthError =
+    cfStatus === 401 ||
+    cfStatus === 403 ||
+    cfCode === 'authentication_failed' ||
+    cfType === 'authentication_error';
+
+  if (isAuthError) {
+    const actionable =
+      mismatch ||
+      `Gateway authentication failed (${cfCode || `HTTP ${cfStatus}`}: ${cfMsg}). Please check App ID, Secret Key, Sandbox/Production environment match, and Cashfree Dashboard -> Developers -> IP Whitelist.`;
+    const err = new Error(actionable);
+    // Never forward upstream 401 to client (401 is reserved for user session auth)
+    (err as any).statusCode = 502;
+    return err;
+  }
+
+  const err = new Error(cfMsg || fallbackMsg);
+  (err as any).statusCode = cfStatus >= 400 && cfStatus < 500 ? 400 : 502;
+  return err;
+}
+
 export const cashfreeService = {
   async getConfig(options: { includeSecrets?: boolean } = {}): Promise<CashfreeConfig> {
     const settings = await adminService.getSettings();
     const enabled = settings.cashfree_enabled === 'true';
     const environment: CashfreeEnvironment =
       settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production';
-    const appId = (settings.cashfree_app_id || process.env.CASHFREE_APP_ID || '').trim();
-    const secretKey = (settings.cashfree_secret_key || process.env.CASHFREE_SECRET_KEY || '').trim();
+    const appId = sanitizeCashfreeCredential(settings.cashfree_app_id || process.env.CASHFREE_APP_ID || '');
+    const secretKey = sanitizeCashfreeCredential(settings.cashfree_secret_key || process.env.CASHFREE_SECRET_KEY || '');
 
     return {
       enabled,
@@ -151,16 +214,140 @@ export const cashfreeService = {
       updates.cashfree_environment = input.environment;
     }
     if (typeof input.appId === 'string') {
-      updates.cashfree_app_id = input.appId.trim();
+      updates.cashfree_app_id = sanitizeCashfreeCredential(input.appId);
     }
-    if (typeof input.secretKey === 'string' && input.secretKey.trim() && !input.secretKey.includes('••••')) {
-      updates.cashfree_secret_key = input.secretKey.trim();
+    if (typeof input.secretKey === 'string') {
+      const cleanedSecret = sanitizeCashfreeCredential(input.secretKey);
+      if (cleanedSecret && !cleanedSecret.includes('••••')) {
+        updates.cashfree_secret_key = cleanedSecret;
+      }
     }
 
     if (Object.keys(updates).length > 0) {
       await adminService.updateSettings(updates);
     }
     return this.getAdminMaskedConfig();
+  },
+
+  async testConnection(override?: {
+    environment?: CashfreeEnvironment;
+    appId?: string;
+    secretKey?: string;
+  }): Promise<{
+    connected: boolean;
+    environment: CashfreeEnvironment;
+    httpStatus: number;
+    mismatchWarning: string | null;
+    code?: string;
+    type?: string;
+    message: string;
+  }> {
+    const saved = await this.getConfig({ includeSecrets: true });
+    const environment: CashfreeEnvironment =
+      override?.environment === 'sandbox'
+        ? 'sandbox'
+        : override?.environment === 'production'
+          ? 'production'
+          : saved.environment;
+    const appId =
+      typeof override?.appId === 'string' && sanitizeCashfreeCredential(override.appId)
+        ? sanitizeCashfreeCredential(override.appId)
+        : saved.appId;
+    const rawOverrideSecret =
+      typeof override?.secretKey === 'string' ? sanitizeCashfreeCredential(override.secretKey) : '';
+    const secretKey =
+      rawOverrideSecret && !rawOverrideSecret.includes('••••') ? rawOverrideSecret : saved.secretKey;
+
+    if (!appId || !secretKey) {
+      return {
+        connected: false,
+        environment,
+        httpStatus: 400,
+        mismatchWarning: null,
+        message: 'Cashfree App ID and Secret Key are required before testing the connection.',
+      };
+    }
+
+    const mismatchWarning = detectEnvironmentMismatch(appId, environment);
+    const endpoint = `${getCashfreeBaseUrl(environment)}/orders?limit=1`;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-version': CASHFREE_API_VERSION,
+          'x-client-id': appId,
+          'x-client-secret': secretKey,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as any;
+      const cfCode = body?.code ? String(body.code) : undefined;
+      const cfType = body?.type ? String(body.type) : undefined;
+      const cfMsg = body?.message ? String(body.message) : '';
+
+      const isAuthFailure =
+        res.status === 401 ||
+        res.status === 403 ||
+        cfCode === 'authentication_failed' ||
+        cfType === 'authentication_error';
+
+      if (isAuthFailure) {
+        console.error('[Cashfree TestConnection] Auth rejected:', {
+          status: res.status,
+          environment,
+          appIdPrefix: appId.slice(0, 6),
+          code: cfCode,
+          type: cfType,
+          message: cfMsg,
+        });
+        return {
+          connected: false,
+          environment,
+          httpStatus: res.status,
+          mismatchWarning,
+          code: cfCode,
+          type: cfType,
+          message:
+            mismatchWarning ||
+            (res.status === 403
+              ? `Cashfree rejected access (HTTP 403: ${cfMsg || 'Forbidden'}). Check Cashfree Dashboard -> Developers -> IP Whitelist and verify your Secret Key.`
+              : `Cashfree authentication failed (${cfCode || `HTTP ${res.status}`}: ${cfMsg || 'Invalid Client ID / Secret Key'}). Check keys and Sandbox vs Production mode.`),
+        };
+      }
+
+      if (mismatchWarning) {
+        return {
+          connected: false,
+          environment,
+          httpStatus: res.status,
+          mismatchWarning,
+          code: cfCode,
+          type: cfType,
+          message: mismatchWarning,
+        };
+      }
+
+      return {
+        connected: true,
+        environment,
+        httpStatus: res.status,
+        mismatchWarning: null,
+        code: cfCode,
+        type: cfType,
+        message: `Connected to Cashfree ${environment.toUpperCase()} PG (${CASHFREE_API_VERSION}) cleanly! Credentials verified.`,
+      };
+    } catch (err: any) {
+      return {
+        connected: false,
+        environment,
+        httpStatus: 504,
+        mismatchWarning,
+        message: `Network error reaching Cashfree ${environment}: ${err?.message || 'Timeout'}`,
+      };
+    }
   },
 
   async createOrder(
@@ -329,6 +516,7 @@ export const cashfreeService = {
       order_meta: {
         return_url: `${frontendUrl}/payment/cashfree/callback?order_id={order_id}`,
         notify_url: `${backendUrl}/api/payments/cashfree/webhook`,
+        payment_methods: 'upi',
       },
       order_note: `${purpose}:${planName || itemId || orderId}`.slice(0, 180),
     };
@@ -351,9 +539,13 @@ export const cashfreeService = {
         `UPDATE cashfree_orders SET status = 'FAILED', failure_reason = ?, updated_at = ? WHERE order_id = ?;`,
         [cfJson?.message || `Cashfree HTTP ${cfRes.status}`, new Date().toISOString(), orderId]
       );
-      const err = new Error(cfJson?.message || 'Failed to create Cashfree payment session.');
-      (err as any).statusCode = cfRes.status >= 400 && cfRes.status < 500 ? cfRes.status : 502;
-      throw err;
+      throw buildCashfreeUpstreamError(
+        cfRes.status,
+        cfJson,
+        cfg.appId,
+        cfg.environment,
+        'Failed to create payment session. Please retry or contact support.'
+      );
     }
 
     await db.run(
@@ -620,9 +812,13 @@ export const cashfreeService = {
 
     const cfData = (await cfRes.json().catch(() => ({}))) as any;
     if (!cfRes.ok) {
-      const err = new Error(cfData?.message || `Failed to verify order with Cashfree (HTTP ${cfRes.status}).`);
-      (err as any).statusCode = 502;
-      throw err;
+      throw buildCashfreeUpstreamError(
+        cfRes.status,
+        cfData,
+        cfg.appId,
+        localOrder.environment || cfg.environment,
+        `Failed to verify payment (HTTP ${cfRes.status}).`
+      );
     }
 
     const orderStatus = String(cfData?.order_status || '').toUpperCase();

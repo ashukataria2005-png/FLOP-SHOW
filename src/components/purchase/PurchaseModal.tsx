@@ -31,6 +31,7 @@ export const PurchaseModal: React.FC = () => {
     isAuthenticated,
     showToast,
     user,
+    cashfreeEnabled,
     defaultMoviePrice,
     defaultSeriesPrice
   } = useApp();
@@ -125,10 +126,12 @@ export const PurchaseModal: React.FC = () => {
 
   const finalPrice = appliedPromo ? appliedPromo.finalAmount : price;
 
-  // Generate dynamic QR code for title price
+  const isAutoGatewayActive = Boolean(upiConfig.cashfreeEnabled ?? cashfreeEnabled);
+
+  // Generate dynamic QR code ONLY in Manual UPI mode
   useEffect(() => {
     let isCancelled = false;
-    if (activeModal === 'purchase' && purchaseTarget && finalPrice > 0) {
+    if (activeModal === 'purchase' && purchaseTarget && finalPrice > 0 && !isAutoGatewayActive) {
       const upi = upiConfig?.upiId || 'flopshow@upi';
       const merchant = upiConfig?.merchantName || 'FLOPSHOW';
 
@@ -571,23 +574,30 @@ export const PurchaseModal: React.FC = () => {
                 </div>
               ) : (
                 <div>
-                  <CashfreePayBox
-                    purpose="single_title"
-                    contentId={purchaseTarget.id}
-                    amountRupees={finalPrice}
-                    promoCode={appliedPromo?.code || null}
-                    enabledOverride={upiConfig.cashfreeEnabled}
-                    showManualDivider={upiConfig.upiEnabled}
-                    onRequireAuth={handleClose}
-                    onSuccess={() => {
-                      sessionStorage.removeItem('flops_applied_promo');
-                      setPurchasedSuccess(true);
-                    }}
-                    onError={(msg) => setErrorMessage(msg)}
-                  />
-
-                  {upiConfig.upiEnabled && (
-                  /* UPI QR CODE & UTR SUBMISSION */
+                  {isAutoGatewayActive ? (
+                    <>
+                      <CashfreePayBox
+                        purpose="single_title"
+                        contentId={purchaseTarget.id}
+                        amountRupees={finalPrice}
+                        promoCode={appliedPromo?.code || null}
+                        enabledOverride={isAutoGatewayActive}
+                        showManualDivider={false}
+                        onRequireAuth={handleClose}
+                        onSuccess={() => {
+                          sessionStorage.removeItem('flops_applied_promo');
+                          setPurchasedSuccess(true);
+                        }}
+                        onError={(msg) => setErrorMessage(msg)}
+                      />
+                      <div style={{ display: 'flex', marginTop: '14px' }}>
+                        <button type="button" onClick={handleClose} className="btn btn-secondary" style={{ flex: 1 }}>
+                          Cancel
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                  /* MANUAL UPI QR CODE & UTR SUBMISSION */
                   <form onSubmit={handleSubmitUpiUtr}>
                   <div
                     style={{

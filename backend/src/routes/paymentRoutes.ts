@@ -99,6 +99,20 @@ paymentRouter.post('/admin/cashfree', requireAuth, requireAnyPermission(['settin
   }
 });
 
+// Admin: Test Cashfree credentials & environment match
+paymentRouter.post('/admin/cashfree/test', requireAuth, requireAnyPermission(['settings', 'payments', 'monetization']), async (req, res, next) => {
+  try {
+    const result = await cashfreeService.testConnection({
+      environment: req.body?.environment === 'sandbox' ? 'sandbox' : req.body?.environment === 'production' ? 'production' : undefined,
+      appId: typeof req.body?.appId === 'string' ? req.body.appId : undefined,
+      secretKey: typeof req.body?.secretKey === 'string' ? req.body.secretKey : undefined,
+    });
+    res.json({ success: result.connected, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // User: Create Cashfree Order (validates prices strictly server-side)
 paymentRouter.post('/cashfree/create-order', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {

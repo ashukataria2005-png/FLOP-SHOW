@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { runCashfreeCheckout } from '../../utils/cashfreeSdk';
-import { CreditCard, Loader2, ShieldCheck, Zap } from 'lucide-react';
+import { QrCode, Loader2, ShieldCheck, Smartphone, Zap } from 'lucide-react';
 
 interface CashfreePayBoxProps {
   purpose: 'vip_plan' | 'watch_pass' | 'single_title' | 'wallet_topup';
@@ -11,6 +11,7 @@ interface CashfreePayBoxProps {
   promoCode?: string | null;
   enabledOverride?: boolean;
   showManualDivider?: boolean;
+  autoOpen?: boolean;
   onSuccess: (message: string) => void;
   onError?: (message: string) => void;
   onRequireAuth?: () => void;
@@ -23,7 +24,8 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
   amountRupees,
   promoCode,
   enabledOverride,
-  showManualDivider = true,
+  showManualDivider = false,
+  autoOpen = false,
   onSuccess,
   onError,
   onRequireAuth,
@@ -40,11 +42,11 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
   } = useApp();
 
   const [paying, setPaying] = useState(false);
+  const autoOpenedRef = useRef(false);
 
   const isEnabled = typeof enabledOverride === 'boolean' ? enabledOverride : cashfreeEnabled;
-  if (!isEnabled || amountRupees < 1) return null;
 
-  const handlePayCashfree = async () => {
+  const handlePayNow = async () => {
     if (paying) return;
     if (!isAuthenticated) {
       if (onRequireAuth) onRequireAuth();
@@ -79,7 +81,7 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
         else showToast(msg, 'info');
       }
     } catch (err: any) {
-      const msg = err?.message || 'Cashfree checkout could not be started.';
+      const msg = err?.message || 'Instant UPI checkout could not be started.';
       if (onError) onError(msg);
       else showToast(msg, 'error');
     } finally {
@@ -87,28 +89,37 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (autoOpen && isEnabled && isAuthenticated && amountRupees >= 1 && !autoOpenedRef.current) {
+      autoOpenedRef.current = true;
+      void handlePayNow();
+    }
+  }, [autoOpen, isEnabled, isAuthenticated, amountRupees]);
+
+  if (!isEnabled || amountRupees < 1) return null;
+
   return (
     <div style={{ marginBottom: showManualDivider ? '16px' : '0' }}>
       <div
         style={{
-          padding: '16px',
+          padding: '18px',
           borderRadius: '14px',
           background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(59, 130, 246, 0.1))',
-          border: '1.5px solid rgba(52, 211, 153, 0.4)',
+          border: '1.5px solid rgba(52, 211, 153, 0.42)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-            <Zap size={16} color="#34D399" />
-            <span style={{ fontSize: '13px', fontWeight: 800, color: '#FFFFFF' }}>
-              Instant Online Payment (Cashfree)
+            <Zap size={17} color="#34D399" />
+            <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>
+              Instant UPI &amp; Online Pay
             </span>
           </div>
           <span
             style={{
               fontSize: '10px',
               fontWeight: 800,
-              padding: '2px 7px',
+              padding: '2px 8px',
               borderRadius: '999px',
               backgroundColor: 'rgba(16, 185, 129, 0.2)',
               color: '#34D399',
@@ -119,13 +130,37 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
           </span>
         </div>
 
-        <p style={{ fontSize: '12px', color: '#D1D5DB', margin: '0 0 12px', lineHeight: 1.45 }}>
-          Pay securely via <strong>UPI Apps, Debit/Credit Cards, NetBanking, or Wallets</strong> with zero waiting for manual approval.
+        <p style={{ fontSize: '12.5px', color: '#D1D5DB', margin: '0 0 12px', lineHeight: 1.5 }}>
+          Scan <strong>UPI QR</strong> or pay directly via <strong>GPay, PhonePe, Paytm, BHIM</strong>, or NetBanking with instant automatic unlock.
         </p>
+
+        {/* Supported UPI & Payment App Badges */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' }}>
+          {['UPI QR', 'GPay', 'PhonePe', 'Paytm', 'NetBanking'].map((badge) => (
+            <span
+              key={badge}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '4px 9px',
+                borderRadius: '999px',
+                backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                color: '#E5E7EB',
+                fontSize: '11px',
+                fontWeight: 700,
+              }}
+            >
+              {badge === 'UPI QR' ? <QrCode size={11} color="#34D399" /> : <Smartphone size={11} color="#34D399" />}
+              <span>{badge}</span>
+            </span>
+          ))}
+        </div>
 
         <button
           type="button"
-          onClick={handlePayCashfree}
+          onClick={handlePayNow}
           disabled={paying}
           style={{
             width: '100%',
@@ -147,19 +182,19 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
           {paying ? (
             <>
               <Loader2 size={16} className="animate-spin" />
-              <span>Opening Cashfree Checkout...</span>
+              <span>Opening UPI &amp; QR Checkout...</span>
             </>
           ) : (
             <>
-              <CreditCard size={17} />
-              <span>Pay ₹{amountRupees} with Cashfree</span>
+              <QrCode size={17} />
+              <span>Pay Instantly via UPI / QR (₹{amountRupees})</span>
             </>
           )}
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '8px', fontSize: '11px', color: '#A7F3D0' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '9px', fontSize: '11px', color: '#A7F3D0' }}>
           <ShieldCheck size={13} />
-          <span>256-bit Encrypted PCI-DSS Checkout</span>
+          <span>256-bit Encrypted Instant UPI &amp; QR Checkout</span>
         </div>
       </div>
 

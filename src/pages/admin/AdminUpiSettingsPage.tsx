@@ -39,6 +39,21 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
   const [cashfreeSecretPreview, setCashfreeSecretPreview] = useState('');
   const [showSecretKey, setShowSecretKey] = useState(false);
   const [savingCashfree, setSavingCashfree] = useState(false);
+  const [testingCashfree, setTestingCashfree] = useState(false);
+  const [cashfreeTestResult, setCashfreeTestResult] = useState<{
+    connected: boolean;
+    message: string;
+    code?: string;
+  } | null>(null);
+
+  const sanitizeCred = (v: string) => v.replace(/^[\s'"]+|[\s'"]+$/g, '').trim();
+  const cleanAppId = sanitizeCred(cashfreeAppId);
+  const envMismatchNotice =
+    cleanAppId && /^TEST/i.test(cleanAppId) && cashfreeEnvironment === 'production'
+      ? 'Warning: This App ID starts with "TEST" (Sandbox key), while Environment is Production.'
+      : cleanAppId && !/^TEST/i.test(cleanAppId) && cashfreeEnvironment === 'sandbox'
+        ? 'Warning: This App ID does not start with "TEST" (Live Production key), while Environment is Sandbox.'
+        : null;
 
   const normalizedApiBase = API_BASE_URL.replace(/\/+$/, '');
   const webhookUrl = normalizedApiBase.startsWith('http')
@@ -102,11 +117,14 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
 
   const handleSaveCashfree = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (cashfreeEnabled && !cashfreeAppId.trim()) {
+    const trimmedAppId = sanitizeCred(cashfreeAppId);
+    const trimmedSecret = sanitizeCred(cashfreeSecretKey);
+
+    if (cashfreeEnabled && !trimmedAppId) {
       showToast('Please enter your Cashfree App ID (Client ID) before enabling Cashfree.', 'error');
       return;
     }
-    if (cashfreeEnabled && !cashfreeHasSecret && !cashfreeSecretKey.trim()) {
+    if (cashfreeEnabled && !cashfreeHasSecret && !trimmedSecret) {
       showToast('Please enter your Cashfree Secret Key before enabling Cashfree.', 'error');
       return;
     }
@@ -115,19 +133,51 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
       const res = await api.payments.updateAdminCashfreeConfig({
         enabled: cashfreeEnabled,
         environment: cashfreeEnvironment,
-        appId: cashfreeAppId.trim(),
-        ...(cashfreeSecretKey.trim() ? { secretKey: cashfreeSecretKey.trim() } : {}),
+        appId: trimmedAppId,
+        ...(trimmedSecret ? { secretKey: trimmedSecret } : {}),
       });
+      setCashfreeAppId(trimmedAppId);
       if (res?.config) {
         setCashfreeHasSecret(Boolean(res.config.hasSecretKey));
         setCashfreeSecretPreview(res.config.secretKeyPreview || '');
         setCashfreeSecretKey('');
       }
+      setCashfreeTestResult(null);
       showToast('Cashfree Automatic Gateway settings saved successfully!', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Failed to save Cashfree settings.', 'error');
     } finally {
       setSavingCashfree(false);
+    }
+  };
+
+  const handleTestCashfreeConnection = async () => {
+    if (testingCashfree) return;
+    const trimmedAppId = sanitizeCred(cashfreeAppId);
+    const trimmedSecret = sanitizeCred(cashfreeSecretKey);
+    try {
+      setTestingCashfree(true);
+      setCashfreeTestResult(null);
+      const res = await api.payments.testAdminCashfreeConnection({
+        environment: cashfreeEnvironment,
+        appId: trimmedAppId || undefined,
+        secretKey: trimmedSecret || undefined,
+      });
+      setCashfreeTestResult({
+        connected: Boolean(res?.connected),
+        message: res?.message || (res?.connected ? 'Connected cleanly!' : 'Connection test failed.'),
+        code: res?.code,
+      });
+      showToast(
+        res?.connected ? 'Cashfree connection verified!' : res?.message || 'Cashfree test failed.',
+        res?.connected ? 'success' : 'error'
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to test Cashfree connection.';
+      setCashfreeTestResult({ connected: false, message: msg });
+      showToast(msg, 'error');
+    } finally {
+      setTestingCashfree(false);
     }
   };
 
@@ -661,6 +711,42 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
             </div>
           </div>
 
+          {/* Mismatch Warning & Test Connection Result */}
+          {envMismatchNotice && (
+            <div
+              style={{
+                padding: '11px 14px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                color: '#FDE68A',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                marginBottom: '14px',
+              }}
+            >
+              {envMismatchNotice}
+            </div>
+          )}
+
+          {cashfreeTestResult && (
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: '10px',
+                backgroundColor: cashfreeTestResult.connected ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+                border: `1px solid ${cashfreeTestResult.connected ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)'}`,
+                color: cashfreeTestResult.connected ? '#A7F3D0' : '#FCA5A5',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                marginBottom: '14px',
+              }}
+            >
+              {cashfreeTestResult.message}
+              {cashfreeTestResult.code ? ` [${cashfreeTestResult.code}]` : ''}
+            </div>
+          )}
+
           {/* Read-Only Webhook URL Display */}
           <div
             style={{
@@ -710,7 +796,29 @@ export const AdminUpiSettingsPage: React.FC<AdminUpiSettingsPageProps> = ({ onNa
           </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleTestCashfreeConnection}
+            disabled={testingCashfree}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 22px',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(59, 130, 246, 0.18)',
+              border: '1px solid rgba(59, 130, 246, 0.45)',
+              color: '#93C5FD',
+              fontSize: '13.5px',
+              fontWeight: 800,
+              cursor: testingCashfree ? 'wait' : 'pointer',
+            }}
+          >
+            {testingCashfree ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+            <span>{testingCashfree ? 'Testing Connection...' : 'Test Connection'}</span>
+          </button>
+
           <button
             type="submit"
             disabled={savingCashfree}

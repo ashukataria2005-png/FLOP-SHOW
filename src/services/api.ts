@@ -1027,6 +1027,26 @@ export const api = {
       });
     },
 
+    async testAdminCashfreeConnection(payload?: {
+      environment?: 'production' | 'sandbox';
+      appId?: string;
+      secretKey?: string;
+    }) {
+      return request<{
+        success: boolean;
+        connected: boolean;
+        environment: 'production' | 'sandbox';
+        httpStatus: number;
+        mismatchWarning: string | null;
+        code?: string;
+        type?: string;
+        message: string;
+      }>('/admin/payments/cashfree/test', {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      });
+    },
+
     async createCashfreeOrder(payload: {
       purpose: 'vip_plan' | 'watch_pass' | 'single_title' | 'wallet_topup';
       planId?: string | null;

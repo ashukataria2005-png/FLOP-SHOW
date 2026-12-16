@@ -116,6 +116,7 @@ export const WatchPassModal: React.FC = () => {
     openAuthModal,
     showToast,
     user,
+    cashfreeEnabled,
     refreshSubscriptionStatus
   } = useApp();
 
@@ -169,10 +170,12 @@ export const WatchPassModal: React.FC = () => {
     }
   }, [activeModal, watchPassInitialPlan, watchPassInitialStep]);
 
-  // Dynamically generate UPI QR code when reaching 'pay' step with selected pass amount
+  const isAutoGatewayActive = Boolean(upiConfig.cashfreeEnabled ?? cashfreeEnabled);
+
+  // Dynamically generate UPI QR code ONLY in Manual UPI mode
   useEffect(() => {
     let isCancelled = false;
-    if (step === 'pay' && selectedPlan) {
+    if (step === 'pay' && selectedPlan && !isAutoGatewayActive) {
       const upi = upiConfig?.upiId || 'flopshow@upi';
       const merchant = upiConfig?.merchantName || 'FLOPSHOW';
       let price = Number(selectedPlan.priceRupees) || 44;
@@ -487,7 +490,7 @@ export const WatchPassModal: React.FC = () => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <h2 style={{ fontSize: '18px', fontWeight: 800, margin: 0, color: '#FFFFFF' }}>
-                Scan QR or Pay via UPI
+                {isAutoGatewayActive ? 'Instant UPI & QR Payment' : 'Scan QR or Pay via UPI'}
               </h2>
               <button
                 onClick={() => setStep('choose')}
@@ -530,40 +533,49 @@ export const WatchPassModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Cashfree Instant Online Payment */}
-            {(() => {
-              let wpPrice = Number(selectedPlan.priceRupees) || 44;
-              let wpPromo: string | null = null;
-              try {
-                const stored = sessionStorage.getItem('flops_applied_promo');
-                if (stored) {
-                  const parsed = JSON.parse(stored);
-                  if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) wpPrice = parsed.finalPrice;
-                  if (parsed?.code) wpPromo = parsed.code;
-                }
-              } catch {}
-              return (
-                <CashfreePayBox
-                  purpose="watch_pass"
-                  planId={selectedPlan.plan}
-                  contentId={watchPassTarget?.id || null}
-                  amountRupees={wpPrice}
-                  promoCode={wpPromo}
-                  enabledOverride={upiConfig.cashfreeEnabled}
-                  showManualDivider={upiConfig.upiEnabled}
-                  onRequireAuth={closeWatchPassModal}
-                  onSuccess={() => {
-                    sessionStorage.removeItem('flops_applied_promo');
-                    closeWatchPassModal();
-                  }}
-                  onError={(msg) => setErrorMessage(msg)}
-                />
-              );
-            })()}
+            {/* Exclusive Instant Online Gateway vs Manual UPI/UTR */}
+            {isAutoGatewayActive ? (
+              <div>
+                {errorMessage && (
+                  <div style={{ padding: '10px 14px', borderRadius: '10px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#F87171', fontSize: '12px', marginBottom: '14px' }}>
+                    {errorMessage}
+                  </div>
+                )}
 
-            {upiConfig.upiEnabled && (
+                {(() => {
+                  let wpPrice = Number(selectedPlan.priceRupees) || 44;
+                  let wpPromo: string | null = null;
+                  try {
+                    const stored = sessionStorage.getItem('flops_applied_promo');
+                    if (stored) {
+                      const parsed = JSON.parse(stored);
+                      if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) wpPrice = parsed.finalPrice;
+                      if (parsed?.code) wpPromo = parsed.code;
+                    }
+                  } catch {}
+                  return (
+                    <CashfreePayBox
+                      purpose="watch_pass"
+                      planId={selectedPlan.plan}
+                      contentId={watchPassTarget?.id || null}
+                      amountRupees={wpPrice}
+                      promoCode={wpPromo}
+                      enabledOverride={isAutoGatewayActive}
+                      showManualDivider={false}
+                      autoOpen={true}
+                      onRequireAuth={closeWatchPassModal}
+                      onSuccess={() => {
+                        sessionStorage.removeItem('flops_applied_promo');
+                        closeWatchPassModal();
+                      }}
+                      onError={(msg) => setErrorMessage(msg)}
+                    />
+                  );
+                })()}
+              </div>
+            ) : (
             <>
-            {/* Dynamic QR Code */}
+            {/* Dynamic QR Code (Manual Gateway) */}
             <div
               style={{
                 backgroundColor: '#FFFFFF',

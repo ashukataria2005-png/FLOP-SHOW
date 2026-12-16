@@ -43,6 +43,7 @@ import {
   BulkJobKind,
   SUPPORTED_BATCH_GENRES,
 } from '../services/bulkImporterService.js';
+import { cashfreeService, sanitizeCashfreeCredential } from '../services/cashfreeService.js';
 
 export const adminRouter = Router();
 
@@ -825,9 +826,37 @@ adminRouter.put('/settings', requireAnyPermission(['settings', 'payments', 'mone
       res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Settings object is required.' } });
       return;
     }
-    await adminService.updateSettings(settings);
-    const updated = await adminService.getSettings();
+    const sanitizedSettings: Record<string, string> = { ...settings };
+    if (typeof sanitizedSettings.cashfree_app_id === 'string') {
+      sanitizedSettings.cashfree_app_id = sanitizeCashfreeCredential(sanitizedSettings.cashfree_app_id);
+    }
+    if (typeof sanitizedSettings.cashfree_secret_key === 'string') {
+      const cleaned = sanitizeCashfreeCredential(sanitizedSettings.cashfree_secret_key);
+      if (!cleaned || cleaned.includes('••••')) {
+        delete sanitizedSettings.cashfree_secret_key;
+      } else {
+        sanitizedSettings.cashfree_secret_key = cleaned;
+      }
+    }
+    await adminService.updateSettings(sanitizedSettings);
+    const updatedRaw = await adminService.getSettings();
+    const updated = { ...updatedRaw };
+    if (updated.cashfree_secret_key) updated.cashfree_secret_key = '••••••••';
     res.json({ success: true, message: 'Settings saved successfully.', settings: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin Cashfree Connection Diagnostic Endpoint
+adminRouter.post('/payments/cashfree/test', requireAnyPermission(['settings', 'payments', 'monetization']), async (req, res, next) => {
+  try {
+    const result = await cashfreeService.testConnection({
+      environment: req.body?.environment === 'sandbox' ? 'sandbox' : req.body?.environment === 'production' ? 'production' : undefined,
+      appId: typeof req.body?.appId === 'string' ? req.body.appId : undefined,
+      secretKey: typeof req.body?.secretKey === 'string' ? req.body.secretKey : undefined,
+    });
+    res.json({ success: result.connected, ...result });
   } catch (err) {
     next(err);
   }

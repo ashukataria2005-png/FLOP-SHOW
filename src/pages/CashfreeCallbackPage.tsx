@@ -28,16 +28,16 @@ export const CashfreeCallbackPage: React.FC<CashfreeCallbackPageProps> = ({ onNa
   });
 
   const [state, setState] = useState<'verifying' | 'paid' | 'pending' | 'failed'>('verifying');
-  const [message, setMessage] = useState<string>('Verifying your Cashfree payment...');
+  const [message, setMessage] = useState<string>('Verifying your payment...');
 
   const verifyNow = async () => {
     if (!orderId) {
       setState('failed');
-      setMessage('Missing order_id in Cashfree return URL.');
+      setMessage('Missing order reference in payment return URL.');
       return;
     }
     setState('verifying');
-    setMessage('Confirming transaction status with Cashfree...');
+    setMessage('Confirming instant payment status...');
     try {
       const res = await api.payments.verifyCashfreeOrder(orderId);
       if (res.success && res.status === 'PAID') {
@@ -101,8 +101,8 @@ export const CashfreeCallbackPage: React.FC<CashfreeCallbackPageProps> = ({ onNa
               Sign In to Complete Verification
             </h1>
             <p style={{ fontSize: '13.5px', color: '#9CA3AF', margin: '0 0 20px', lineHeight: 1.5 }}>
-              Order <code style={{ color: '#F5C518' }}>{orderId}</code> returned from Cashfree. Sign in to verify and
-              activate your access.
+              Order <code style={{ color: '#F5C518' }}>{orderId}</code> returned from payment checkout. Sign in to
+              verify and activate your access.
             </p>
             <button
               type="button"

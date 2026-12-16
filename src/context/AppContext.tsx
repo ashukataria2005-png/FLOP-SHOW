@@ -3,12 +3,7 @@ import { User, WatchProgress } from '../types/user';
 import { WalletTransaction, PurchaseRecord } from '../types/transaction';
 import { ContentItem, Episode } from '../types/content';
 import { FooterConfig, DEFAULT_FOOTER_CONFIG, normalizeFooterConfig } from '../types/footer';
-import {
-  INITIAL_PURCHASES,
-  INITIAL_MY_LIST,
-  INITIAL_WATCH_PROGRESS,
-  GUEST_USER
-} from '../data/initialData';
+import { GUEST_USER } from '../data/initialData';
 import { loadFromStorage, saveToStorage } from '../utils/storage';
 import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
@@ -120,12 +115,54 @@ function withStartupTimeout<T>(promise: Promise<T>, ms = 4000): Promise<T> {
   ]);
 }
 
-const CONTINUE_WATCHING_CACHE_KEY = 'flopshow_continue_watching_v1';
+const CONTINUE_WATCHING_PREFIX = 'flopshow_continue_watching_';
+const WATCHLIST_PREFIX = 'flopshow_watchlist_';
+const WATCH_PROGRESS_PREFIX = 'flopshow_watch_progress_';
+const PURCHASES_PREFIX = 'flopshow_purchases_';
 
-function readContinueWatchingCache(): WatchProgress[] {
-  if (typeof window === 'undefined') return [];
+const LEGACY_UNSCOPED_USER_KEYS = [
+  'flopshow_continue_watching_v1',
+  'flopshow_continue_watching',
+  'continueWatching',
+  'watch_progress',
+  'my_list',
+  'purchases',
+  'flops_search_history',
+  'flopshow_watch_progress',
+];
+
+function purgeUserStorage(userId?: string | null, removeAllScoped = false): void {
+  if (typeof window === 'undefined') return;
   try {
-    const raw = localStorage.getItem(CONTINUE_WATCHING_CACHE_KEY);
+    for (const k of LEGACY_UNSCOPED_USER_KEYS) {
+      localStorage.removeItem(k);
+    }
+    if (userId && userId !== 'guest-user') {
+      localStorage.removeItem(`${CONTINUE_WATCHING_PREFIX}${userId}`);
+      localStorage.removeItem(`${WATCHLIST_PREFIX}${userId}`);
+      localStorage.removeItem(`${WATCH_PROGRESS_PREFIX}${userId}`);
+      localStorage.removeItem(`${PURCHASES_PREFIX}${userId}`);
+    }
+    if (removeAllScoped) {
+      const prefixes = [CONTINUE_WATCHING_PREFIX, WATCHLIST_PREFIX, WATCH_PROGRESS_PREFIX, PURCHASES_PREFIX];
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && prefixes.some(p => key.startsWith(p))) {
+          localStorage.removeItem(key);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readContinueWatchingCache(userId?: string | null): WatchProgress[] {
+  if (typeof window === 'undefined' || !userId || userId === 'guest-user') return [];
+  try {
+    const raw =
+      localStorage.getItem(`${CONTINUE_WATCHING_PREFIX}${userId}`) ||
+      localStorage.getItem(`${WATCH_PROGRESS_PREFIX}${userId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -134,10 +171,12 @@ function readContinueWatchingCache(): WatchProgress[] {
   }
 }
 
-function writeContinueWatchingCache(items: WatchProgress[]): void {
-  if (typeof window === 'undefined') return;
+function writeContinueWatchingCache(userId: string | null | undefined, items: WatchProgress[]): void {
+  if (typeof window === 'undefined' || !userId || userId === 'guest-user') return;
   try {
-    localStorage.setItem(CONTINUE_WATCHING_CACHE_KEY, JSON.stringify(items));
+    const serialized = JSON.stringify(items);
+    localStorage.setItem(`${CONTINUE_WATCHING_PREFIX}${userId}`, serialized);
+    localStorage.setItem(`${WATCH_PROGRESS_PREFIX}${userId}`, serialized);
   } catch {
     // Ignore storage quota errors
   }
@@ -184,7 +223,7 @@ interface AppContextType {
   signup: (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null) => void;
   logout: () => void;
   logoutAllDevices: () => Promise<void>;
-  updateProfile: (name: string, email: string) => void;
+  updateProfile: (name: string, email: string, phone?: string | null) => void;
   updateUserPhone: (phone: string) => void;
 
   // Wallet
@@ -392,18 +431,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => {
+    purgeUserStorage(undefined, false);
     const token = getStoredUserToken();
-    return token ? loadFromStorage('purchases', INITIAL_PURCHASES) : [];
+    const cached = getStoredUserProfile();
+    if (!token || !cached?.id || cached.id === 'guest-user') return [];
+    return loadFromStorage(`${PURCHASES_PREFIX}${cached.id}`, []);
   });
   const [myList, setMyList] = useState<string[]>(() => {
     const token = getStoredUserToken();
-    return token ? loadFromStorage('my_list', INITIAL_MY_LIST) : [];
+    const cached = getStoredUserProfile();
+    if (!token || !cached?.id || cached.id === 'guest-user') return [];
+    return loadFromStorage(`${WATCHLIST_PREFIX}${cached.id}`, []);
   });
   const [watchProgress, setWatchProgress] = useState<WatchProgress[]>(() => {
-    const cached = readContinueWatchingCache();
-    if (cached.length > 0) return cached;
     const token = getStoredUserToken();
-    return token ? loadFromStorage('watch_progress', INITIAL_WATCH_PROGRESS) : [];
+    const cached = getStoredUserProfile();
+    if (!token || !cached?.id || cached.id === 'guest-user') return [];
+    return readContinueWatchingCache(cached.id);
   });
   // sessionLoading: only true if token exists but cached user profile is missing and needs fetching
   const [sessionLoading, setSessionLoading] = useState<boolean>(() => {
@@ -1243,7 +1287,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               Promise.allSettled([
                 syncPurchases(),
                 syncTransactions(),
-                syncProgressFromBackend(),
+                syncMyListFromBackend(),
+                syncProgressFromBackend(true),
               ]).catch(() => { });
             }
           })
@@ -1693,13 +1738,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [hasActiveSubscription, hasActiveWatchPass]);
 
-  // Sync user-specific data to localStorage
-  useEffect(() => { if (isAuthenticated) saveToStorage('purchases', purchases); }, [purchases, isAuthenticated]);
-  useEffect(() => { if (isAuthenticated) saveToStorage('my_list', myList); }, [myList, isAuthenticated]);
+  // Sync user-specific data to user-ID scoped localStorage
   useEffect(() => {
-    writeContinueWatchingCache(watchProgress);
-    if (isAuthenticated) saveToStorage('watch_progress', watchProgress);
-  }, [watchProgress, isAuthenticated]);
+    if (isAuthenticated && user.id && user.id !== 'guest-user') {
+      saveToStorage(`${PURCHASES_PREFIX}${user.id}`, purchases);
+    }
+  }, [purchases, isAuthenticated, user.id]);
+  useEffect(() => {
+    if (isAuthenticated && user.id && user.id !== 'guest-user') {
+      saveToStorage(`${WATCHLIST_PREFIX}${user.id}`, myList);
+    }
+  }, [myList, isAuthenticated, user.id]);
+  useEffect(() => {
+    if (isAuthenticated && user.id && user.id !== 'guest-user') {
+      writeContinueWatchingCache(user.id, watchProgress);
+    }
+  }, [watchProgress, isAuthenticated, user.id]);
 
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -1726,6 +1780,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setHasActiveSubscription(false);
     setEntitlementLoading(false);
     clearCachedEntitlement(user?.id);
+    purgeUserStorage(user?.id, true);
     setActiveModal(null);
     setPurchaseTarget(null);
     setWatchPassTarget(null);
@@ -1734,9 +1789,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     saveToStorage('flops_user', GUEST_USER);
     saveToStorage('user', GUEST_USER);
     saveToStorage('wallet_balance', 0);
-    saveToStorage('purchases', []);
-    saveToStorage('my_list', []);
-    saveToStorage('watch_progress', []);
     if (toastMessage) {
       showToast(toastMessage, 'info');
     }
@@ -1833,17 +1885,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } else {
       setEntitlementLoading(true);
     }
-    // Use the authoritative server wallet balance; reset purchases so we re-sync from backend.
+    // Strictly reset user-specific library & history BEFORE fetching the new account's DB data
     setWalletBalance(typeof serverWalletBalance === 'number' ? serverWalletBalance : 0);
     setPurchases([]);
+    setMyList([]);
+    setWatchProgress([]);
+    setTransactions([]);
     closeAuthModal();
     showToast(`Signed in as ${name}`, 'success');
-    // Fetch authoritative purchases from backend for the newly logged-in user
+    // Fetch authoritative purchases, watchlist, transactions & watch progress from Neon Postgres
     syncPurchases();
-    // Sync wallet transactions
     syncTransactions();
-    // Sync watch progress from backend
-    syncProgressFromBackend();
+    syncMyListFromBackend();
+    syncProgressFromBackend(true);
   };
 
   const signup = (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null) => {
@@ -1878,18 +1932,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setHasActiveSubscription(false);
     setEntitlementLoading(false);
     clearCachedEntitlement(user?.id);
+    purgeUserStorage(user?.id, true);
     saveToStorage('flops_user', GUEST_USER);
     saveToStorage('user', GUEST_USER);
     saveToStorage('wallet_balance', 0);
-    saveToStorage('purchases', []);
-    saveToStorage('my_list', []);
-    saveToStorage('watch_progress', []);
     showToast('Signed out from all devices', 'info');
   };
 
-  const updateProfile = (name: string, email: string) => {
+  const updateProfile = (name: string, email: string, phone?: string | null) => {
     const initials = name.trim().split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || user.avatarInitials;
-    const updated = { ...user, name, email, avatarInitials: initials };
+    const updated = {
+      ...user,
+      name,
+      email,
+      ...(phone !== undefined ? { phone } : {}),
+      avatarInitials: initials,
+    };
     setUser(updated);
     saveToStorage('flops_user', updated);
     saveToStorage('user', updated);
@@ -1930,8 +1988,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Sync watch progress from backend database and merge with local state
-  const syncProgressFromBackend = async () => {
+  const syncMyListFromBackend = async () => {
+    try {
+      const items = await api.library.getMyList();
+      if (Array.isArray(items)) {
+        setMyList(items.map(i => i.id));
+      }
+    } catch {
+      // Keep current list if offline
+    }
+  };
+
+  // Sync watch progress from backend database
+  const syncProgressFromBackend = async (replaceWithServer = false) => {
     try {
       const records = await api.library.getAllProgress();
       if (records && Array.isArray(records)) {
@@ -1947,6 +2016,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           completed: Boolean(r.completed === 1 || r.completed === true || r.progress_percent >= 90),
           updatedAt: r.updated_at || formatCurrentDate()
         }));
+
+        if (replaceWithServer) {
+          setWatchProgress(
+            serverProgress
+              .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())
+              .slice(0, 20)
+          );
+          return;
+        }
 
         setWatchProgress(prev => {
           const map = new Map<string, WatchProgress>();
@@ -2145,6 +2223,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setMyList(prev => [...prev, contentId]);
       showToast(`Added ${title} to My List`, 'success');
     }
+    if (isAuthenticated) {
+      api.library.toggleMyList(contentId).catch(() => {});
+    }
   };
 
   // Watch Progress (Null-Safe Movie vs Episode Specific)
@@ -2180,8 +2261,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return !(p.contentId === progressData.contentId && !p.episodeId);
       });
       const updated = [entry, ...filtered].slice(0, 20);
-      writeContinueWatchingCache(updated);
-      saveToStorage('watch_progress', updated);
+      if (isAuthenticated && user.id && user.id !== 'guest-user') {
+        writeContinueWatchingCache(user.id, updated);
+      }
       return updated;
     });
   };

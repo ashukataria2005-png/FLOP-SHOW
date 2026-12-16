@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     private var otaDownloading = false
     private var hasPausedOnce = false
     private var isWebPlayerActive = false
+    private var isWebMenuOpen = false
 
     private fun withFreshCacheBuster(rawUrl: String): String {
         return try {
@@ -159,12 +160,12 @@ class MainActivity : Activity() {
         )
         setContentView(rootContainer)
 
-        // Enable pull-to-refresh strictly when WebView is scrolled to top & no fullscreen/active player is running
+        // Enable pull-to-refresh strictly when WebView is scrolled to top & no fullscreen/active player/menu is open
         swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
-            customView != null || isWebPlayerActive || webView.scrollY > 0
+            customView != null || isWebPlayerActive || isWebMenuOpen || webView.scrollY > 0
         }
         webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-            swipeRefreshLayout.isEnabled = (customView == null && !isWebPlayerActive && scrollY == 0)
+            swipeRefreshLayout.isEnabled = (customView == null && !isWebPlayerActive && !isWebMenuOpen && scrollY == 0)
         }
         swipeRefreshLayout.setOnRefreshListener {
             refreshFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -189,9 +190,13 @@ class MainActivity : Activity() {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         }
+        @Suppress("DEPRECATION")
+        settings.saveFormData = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -534,7 +539,15 @@ class MainActivity : Activity() {
         fun setPlaybackActive(active: Boolean) {
             mainHandler.post {
                 isWebPlayerActive = active
-                swipeRefreshLayout.isEnabled = (customView == null && !active && webView.scrollY == 0)
+                swipeRefreshLayout.isEnabled = (customView == null && !active && !isWebMenuOpen && webView.scrollY == 0)
+            }
+        }
+
+        @JavascriptInterface
+        fun setPullToRefreshEnabled(enabled: Boolean) {
+            mainHandler.post {
+                isWebMenuOpen = !enabled
+                swipeRefreshLayout.isEnabled = (enabled && customView == null && !isWebPlayerActive && webView.scrollY == 0)
             }
         }
 
@@ -583,15 +596,13 @@ class MainActivity : Activity() {
         }
         if (hasPausedOnce && ::webView.isInitialized) {
             hasPausedOnce = false
-            if (customView == null && !isWebPlayerActive && !otaDownloading) {
-                webView.clearCache(true)
-                val currentUrl = webView.url
-                if (!currentUrl.isNullOrBlank() && isTopLevelHostAllowed(Uri.parse(currentUrl).host)) {
-                    webView.loadUrl(withFreshCacheBuster(currentUrl))
-                } else {
-                    webView.loadUrl(withFreshCacheBuster(LIVE_APP_URL))
-                }
-            }
+            // Never reload WebView on resume (preserves Android Autofill / Password Manager & modal state)
+            try {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('flopshow:app-resumed'));",
+                    null
+                )
+            } catch (_: Exception) {}
         }
     }
 
@@ -613,7 +624,7 @@ class MainActivity : Activity() {
             customViewCallback?.onCustomViewHidden()
             customViewCallback = null
         }
-        swipeRefreshLayout.isEnabled = (webView.scrollY == 0)
+        swipeRefreshLayout.isEnabled = (!isWebMenuOpen && !isWebPlayerActive && webView.scrollY == 0)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         try {

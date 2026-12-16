@@ -442,7 +442,7 @@ export const authService = {
     await sessionService.revokeAllUserSessions(userId, 'password_changed');
   },
 
-  async updateProfile(userId: string, name: string, email?: string): Promise<SafeUser> {
+  async updateProfile(userId: string, name: string, email?: string, phone?: string): Promise<SafeUser> {
     const cleanName = (name || '').trim();
     if (!cleanName) {
       const err = new Error('Name cannot be empty.');
@@ -472,7 +472,141 @@ export const authService = {
       await userRepository.updateProfile(userId, cleanName, now);
     }
 
+    if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+      const rawDigits = String(phone).replace(/\D/g, '');
+      const cleanPhone =
+        rawDigits.length === 12 && rawDigits.startsWith('91')
+          ? rawDigits.slice(2)
+          : rawDigits.length === 11 && rawDigits.startsWith('0')
+            ? rawDigits.slice(1)
+            : rawDigits;
+      if (!/^[6-9]\d{9}$/.test(cleanPhone) || /^(\d)\1{9}$/.test(cleanPhone)) {
+        const err = new Error('Please enter a valid 10-digit Indian mobile number.');
+        (err as any).statusCode = 400;
+        throw err;
+      }
+      const existingPhone = await userRepository.findByPhone(cleanPhone);
+      if (existingPhone && existingPhone.id !== userId) {
+        const err = new Error('An account with this mobile number already exists.');
+        (err as any).statusCode = 409;
+        throw err;
+      }
+      await userRepository.updatePhone(userId, cleanPhone, now);
+    }
+
     const updated = await userRepository.findById(userId);
     return toSafeUser(updated!);
+  },
+
+  async requestPasswordReset(identifier: string): Promise<{
+    challengeType: 'confirm_phone' | 'confirm_email' | 'confirm_name';
+    maskedHint: string;
+    message: string;
+  }> {
+    const raw = (identifier || '').trim();
+    if (!raw) {
+      const err = new Error('Please enter your registered Email or 10-digit Mobile Number.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    const userRecord = await userRepository.findByEmailOrPhone(raw);
+    if (!userRecord || userRecord.role === 'ADMIN') {
+      const err = new Error('No user account found with that Email or Mobile Number.');
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    const hasRealEmail = Boolean(userRecord.email && !userRecord.email.endsWith('@flopshow.user'));
+    const hasPhone = Boolean(userRecord.phone && /^[6-9]\d{9}$/.test(userRecord.phone));
+    const enteredEmail = raw.includes('@');
+
+    if (enteredEmail && hasPhone) {
+      const p = userRecord.phone!;
+      return {
+        challengeType: 'confirm_phone',
+        maskedHint: `${'*'.repeat(6)}${p.slice(-4)}`,
+        message: 'Confirm your registered 10-digit mobile number to set a new password.',
+      };
+    }
+
+    if (!enteredEmail && hasRealEmail) {
+      const [localPart, domain] = userRecord.email.split('@');
+      const maskedLocal =
+        localPart.length <= 2
+          ? `${localPart[0] || '*'}***`
+          : `${localPart[0]}${'*'.repeat(Math.min(4, localPart.length - 1))}`;
+      return {
+        challengeType: 'confirm_email',
+        maskedHint: `${maskedLocal}@${domain}`,
+        message: 'Confirm your registered Email / Gmail address to set a new password.',
+      };
+    }
+
+    return {
+      challengeType: 'confirm_name',
+      maskedHint: `${(userRecord.name || 'U').slice(0, 2)}***`,
+      message: 'Confirm your registered full name to set a new password.',
+    };
+  },
+
+  async completePasswordReset(params: {
+    identifier: string;
+    verificationContact?: string;
+    newPassword: string;
+  }): Promise<void> {
+    const raw = (params.identifier || '').trim();
+    const verifyVal = (params.verificationContact || '').trim();
+    const newPassword = params.newPassword || '';
+
+    if (!raw) {
+      const err = new Error('Email or Mobile Number is required.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+    if (!newPassword || newPassword.length < 6) {
+      const err = new Error('New password must be at least 6 characters long.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    const userRecord = await userRepository.findByEmailOrPhone(raw);
+    if (!userRecord || userRecord.role === 'ADMIN') {
+      const err = new Error('No user account found with that Email or Mobile Number.');
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    const hasRealEmail = Boolean(userRecord.email && !userRecord.email.endsWith('@flopshow.user'));
+    const hasPhone = Boolean(userRecord.phone && /^[6-9]\d{9}$/.test(userRecord.phone));
+    const enteredEmail = raw.includes('@');
+
+    if (enteredEmail && hasPhone) {
+      const digits = verifyVal.replace(/\D/g, '').slice(-10);
+      if (digits !== userRecord.phone) {
+        const err = new Error('Registered mobile number does not match.');
+        (err as any).statusCode = 400;
+        throw err;
+      }
+    } else if (!enteredEmail && hasRealEmail) {
+      if (verifyVal.toLowerCase() !== userRecord.email.toLowerCase()) {
+        const err = new Error('Registered email address does not match.');
+        (err as any).statusCode = 400;
+        throw err;
+      }
+    } else {
+      if (verifyVal.toLowerCase() !== (userRecord.name || '').trim().toLowerCase()) {
+        const err = new Error('Account verification details do not match.');
+        (err as any).statusCode = 400;
+        throw err;
+      }
+    }
+
+    const salt = await bcrypt.genSalt(12);
+    const passwordHash = await bcrypt.hash(newPassword, salt);
+    const now = new Date().toISOString();
+
+    await userRepository.updatePassword(userRecord.id, passwordHash, now);
+    await sessionService.revokeAllUserSessions(userRecord.id, 'password_reset');
   },
 };

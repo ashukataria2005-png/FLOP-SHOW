@@ -135,16 +135,34 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     };
   }, []);
 
-  // Lock background html/body scroll & disable pull-to-refresh chaining when hamburger drawer is open;
-  // always clear cleanly on close/unmount without restoring a potentially stale 'hidden' value.
+  // Lock background html/body scroll (preserving scrollY) & disable pull-to-refresh while hamburger drawer is open;
+  // always clear cleanly on close/unmount and restore exact scrollY.
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
+    const savedScrollY = window.scrollY || window.pageYOffset || 0;
+
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${savedScrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+    document.body.style.width = '100%';
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overscrollBehaviorY = 'none';
     document.documentElement.style.overscrollBehaviorY = 'none';
 
+    try {
+      (window as any).AndroidBridge?.setPullToRefreshEnabled?.(false);
+    } catch {
+      // Ignore outside Android WebView
+    }
+
     return () => {
+      document.body.style.position = '';
+      document.body.style.top = '';
+      document.body.style.left = '';
+      document.body.style.right = '';
+      document.body.style.width = '';
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
       document.body.style.overscrollBehaviorY = '';
@@ -152,6 +170,12 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
       document.body.style.touchAction = '';
       document.body.style.pointerEvents = '';
       document.documentElement.style.pointerEvents = '';
+      window.scrollTo(0, savedScrollY);
+      try {
+        (window as any).AndroidBridge?.setPullToRefreshEnabled?.(true);
+      } catch {
+        // Ignore outside Android WebView
+      }
     };
   }, [isOpen]);
 

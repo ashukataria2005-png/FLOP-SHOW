@@ -204,8 +204,34 @@ authRouter.post('/verify-otp', authRateLimiter, (_req, res) => {
   res.status(400).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
 });
 
-authRouter.post('/reset-password', authRateLimiter, (_req, res) => {
-  res.status(400).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
+// Password Reset via Email OR Mobile Number
+authRouter.post('/forgot-password', authRateLimiter, async (req, res, next) => {
+  try {
+    const { email, phone, identifier } = req.body || {};
+    const target = String(identifier || email || phone || '').trim();
+    const challenge = await authService.requestPasswordReset(target);
+    res.json({ success: true, ...challenge });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/reset-password', authRateLimiter, async (req, res, next) => {
+  try {
+    const { identifier, email, phone, verificationContact, newPassword } = req.body || {};
+    const target = String(identifier || email || phone || '').trim();
+    await authService.completePasswordReset({
+      identifier: target,
+      verificationContact: typeof verificationContact === 'string' ? verificationContact : '',
+      newPassword: typeof newPassword === 'string' ? newPassword : '',
+    });
+    res.json({
+      success: true,
+      message: 'Password reset successfully! Please sign in with your new password.',
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // GET /api/auth/me (validates session, refreshes short-lived access JWT, and returns active entitlements)
@@ -387,8 +413,8 @@ authRouter.post('/change-password', requireAuth, async (req: AuthenticatedReques
 // PUT /api/auth/profile
 authRouter.put('/profile', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
-    const { name, email } = req.body || {};
-    const user = await authService.updateProfile(req.user!.id, name, email);
+    const { name, email, phone } = req.body || {};
+    const user = await authService.updateProfile(req.user!.id, name, email, phone);
     res.json({ success: true, user });
   } catch (err) {
     next(err);

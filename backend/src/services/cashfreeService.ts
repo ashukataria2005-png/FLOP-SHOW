@@ -658,7 +658,7 @@ export const cashfreeService = {
 
   async ensureOrderEntitlement(
     order: CashfreeOrderRecord,
-    cfDetails: { cfOrderId?: string | null; cfPaymentId?: string | null },
+    cfDetails: { cfOrderId?: string | null; cfPaymentId?: string | null; adminId?: string | null; adminNote?: string | null },
     txAdapter: DbAdapter
   ): Promise<{ granted: boolean; message: string }> {
     const now = new Date().toISOString();
@@ -691,10 +691,10 @@ export const cashfreeService = {
           plan,
           status: 'ACTIVE',
           amountPaid: order.amount_rupees,
-          paymentMethod: 'CASHFREE',
+          paymentMethod: cfDetails.adminId ? 'ADMIN_GRANT' : 'GATEWAY',
           paymentReference: order.order_id,
-          adminId: 'CASHFREE_PG',
-          adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.cf_payment_id || order.order_id})`,
+          adminId: cfDetails.adminId || 'CASHFREE_PG',
+          adminNote: cfDetails.adminNote || `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.cf_payment_id || order.order_id})`,
           submittedAt: order.created_at,
           activatedAt: now,
           startDate,
@@ -747,10 +747,10 @@ export const cashfreeService = {
           durationDays,
           amountPaid: order.amount_rupees,
           status: 'ACTIVE',
-          paymentMethod: 'CASHFREE',
+          paymentMethod: cfDetails.adminId ? 'ADMIN_GRANT' : 'GATEWAY',
           paymentReference: order.order_id,
-          adminId: 'CASHFREE_PG',
-          adminNote: `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.cf_payment_id || order.order_id})`,
+          adminId: cfDetails.adminId || 'CASHFREE_PG',
+          adminNote: cfDetails.adminNote || `Verified via Cashfree PG (${cfDetails.cfPaymentId || order.cf_payment_id || order.order_id})`,
           submittedAt: order.created_at,
           activatedAt: now,
           expiresAt,

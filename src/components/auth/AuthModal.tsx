@@ -43,12 +43,20 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSuccess }) => {
   const { activeModal, closeAuthModal, login, signup } = useApp();
 
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [showPassword, setShowPassword] = useState(false);
   const [signupPhone, setSignupPhone] = useState('');
   const [showSignupPw, setShowSignupPw] = useState(false);
   const [signupStep, setSignupStep] = useState<SignupStep>('details');
   const [otpValue, setOtpValue] = useState('');
+  const [forgotStep, setForgotStep] = useState<'lookup' | 'verify'>('lookup');
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotChallengeType, setForgotChallengeType] = useState<'confirm_phone' | 'confirm_email' | 'confirm_name'>('confirm_phone');
+  const [forgotHint, setForgotHint] = useState('');
+  const [forgotVerifyValue, setForgotVerifyValue] = useState('');
+  const [forgotNewPw, setForgotNewPw] = useState('');
+  const [forgotConfirmPw, setForgotConfirmPw] = useState('');
+  const [forgotSuccessMsg, setForgotSuccessMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingUserId, setPendingUserId] = useState('');
@@ -77,6 +85,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     setSignupPhone('');
     setOtpValue('');
     setSignupStep('details');
+    setForgotStep('lookup');
+    setForgotIdentifier('');
+    setForgotHint('');
+    setForgotVerifyValue('');
+    setForgotNewPw('');
+    setForgotConfirmPw('');
+    setForgotSuccessMsg(null);
     setPendingUserId('');
     setPendingName('');
     setPendingEmail('');
@@ -85,7 +100,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     setError(null);
   };
 
-  const handleModeSwitch = (m: 'signin' | 'signup') => {
+  const handleModeSwitch = (m: 'signin' | 'signup' | 'forgot') => {
     if (isSubmittingRef.current) return;
     setMode(m);
     resetForm();
@@ -229,6 +244,68 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     afterAuth();
   };
 
+  // ── Forgot Password Step 1: Lookup by Email or Mobile ──────────────────────
+  const handleForgotLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingRef.current) return;
+    const cleanId = forgotIdentifier.trim();
+    if (!cleanId) {
+      setError('Please enter your registered Email or 10-digit Mobile Number.');
+      return;
+    }
+    setError(null);
+    setForgotSuccessMsg(null);
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const res = await api.auth.forgotPassword(cleanId);
+      setForgotChallengeType(res.challengeType);
+      setForgotHint(res.maskedHint);
+      setForgotStep('verify');
+    } catch (err: any) {
+      setError(err?.message || 'Account not found.');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  // ── Forgot Password Step 2: Verify Contact & Reset Password ────────────────
+  const handleForgotReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingRef.current) return;
+    setError(null);
+    if (!forgotVerifyValue.trim()) {
+      setError('Please enter the verification detail shown above.');
+      return;
+    }
+    if (!forgotNewPw || forgotNewPw.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (forgotNewPw !== forgotConfirmPw) {
+      setError('New passwords do not match.');
+      return;
+    }
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const res = await api.auth.resetPassword({
+        identifier: forgotIdentifier.trim(),
+        verificationContact: forgotVerifyValue.trim(),
+        newPassword: forgotNewPw,
+      });
+      setMode('signin');
+      resetForm();
+      setForgotSuccessMsg(res.message || 'Password updated! Sign in with your new password.');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to reset password.');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   const PasswordToggle = ({ show, onToggle }: { show: boolean; onToggle: () => void }) => (
     <button
       type="button"
@@ -315,7 +392,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       </div>
 
       {/* ── Tab toggle ── */}
-      {!(mode === 'signup' && signupStep === 'otp') && (
+      {!(mode === 'signup' && signupStep === 'otp') && mode !== 'forgot' && (
         <div
           style={{
             display: 'flex',
@@ -351,6 +428,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
 
       {/* ── Form body (Render strictly ONLY the active tab form) ── */}
       <div style={{ padding: '24px 32px 32px' }}>
+        {forgotSuccessMsg && (
+          <div
+            style={{
+              padding: '11px 14px',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+              border: '1px solid rgba(16, 185, 129, 0.35)',
+              color: '#6EE7B7',
+              fontSize: '13px',
+              marginBottom: '18px',
+              lineHeight: 1.5,
+            }}
+          >
+            {forgotSuccessMsg}
+          </div>
+        )}
         {error && (
           <div
             style={{
@@ -392,11 +485,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 placeholder="email@gmail.com or 9876543210"
                 className="flopshow-auth-input"
                 style={inputBase}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 required
               />
             </div>
 
-            <div style={{ marginBottom: '24px' }}>
+            <div style={{ marginBottom: '14px' }}>
               <label htmlFor="signin-password" style={labelBase}>
                 Password
               </label>
@@ -410,10 +509,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                   placeholder="••••••••"
                   className="flopshow-auth-input"
                   style={{ ...inputBase, paddingRight: '46px' }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
                   required
                 />
                 <PasswordToggle show={showPassword} onToggle={() => setShowPassword(p => !p)} />
               </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '18px' }}>
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('forgot')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: GOLD,
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Forgot Password?
+              </button>
             </div>
 
             <button
@@ -668,8 +791,153 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
           </form>
         )}
 
+        {/* ── FORGOT PASSWORD (Email OR Mobile) ── */}
+        {mode === 'forgot' && (
+          <div>
+            <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#FFFFFF', margin: '0 0 6px' }}>
+              Reset Password
+            </h3>
+            <p style={{ fontSize: '12.5px', color: 'rgba(255,255,255,0.55)', margin: '0 0 18px', lineHeight: 1.5 }}>
+              {forgotStep === 'lookup'
+                ? 'Enter your registered Gmail / Email or 10-digit Mobile Number.'
+                : `Verify ${forgotChallengeType === 'confirm_phone' ? `Mobile (${forgotHint})` : forgotChallengeType === 'confirm_email' ? `Email (${forgotHint})` : `Name (${forgotHint})`} and choose a new password.`}
+            </p>
+
+            {forgotStep === 'lookup' ? (
+              <form onSubmit={handleForgotLookup} noValidate>
+                <div style={{ marginBottom: '18px' }}>
+                  <label htmlFor="forgot-identifier" style={labelBase}>
+                    Email or Mobile Number
+                  </label>
+                  <input
+                    id="forgot-identifier"
+                    type="text"
+                    value={forgotIdentifier}
+                    onChange={e => setForgotIdentifier(e.target.value)}
+                    placeholder="name@gmail.com or 9876543210"
+                    className="flopshow-auth-input"
+                    style={inputBase}
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  style={{
+                    width: '100%',
+                    padding: '13px',
+                    borderRadius: '12px',
+                    background: `linear-gradient(135deg, ${GOLD} 0%, #E8940A 100%)`,
+                    color: '#0E0E12',
+                    fontSize: '14.5px',
+                    fontWeight: 800,
+                    border: 'none',
+                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                    marginBottom: '10px',
+                  }}
+                >
+                  {isSubmitting ? 'Finding Account…' : 'Continue'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleForgotReset} noValidate>
+                <div style={{ marginBottom: '14px' }}>
+                  <label htmlFor="forgot-verify" style={labelBase}>
+                    {forgotChallengeType === 'confirm_phone'
+                      ? `Registered Mobile (${forgotHint})`
+                      : forgotChallengeType === 'confirm_email'
+                        ? `Registered Email (${forgotHint})`
+                        : `Registered Full Name (${forgotHint})`}
+                  </label>
+                  <input
+                    id="forgot-verify"
+                    type={forgotChallengeType === 'confirm_phone' ? 'tel' : 'text'}
+                    value={forgotVerifyValue}
+                    onChange={e => setForgotVerifyValue(e.target.value)}
+                    placeholder={
+                      forgotChallengeType === 'confirm_phone'
+                        ? 'Enter full 10-digit mobile number'
+                        : forgotChallengeType === 'confirm_email'
+                          ? 'Enter your full registered email'
+                          : 'Enter your registered full name'
+                    }
+                    className="flopshow-auth-input"
+                    style={inputBase}
+                    required
+                  />
+                </div>
+                <div style={{ marginBottom: '14px' }}>
+                  <label htmlFor="forgot-new-pw" style={labelBase}>
+                    New Password
+                  </label>
+                  <input
+                    id="forgot-new-pw"
+                    type="password"
+                    value={forgotNewPw}
+                    onChange={e => setForgotNewPw(e.target.value)}
+                    placeholder="At least 6 characters"
+                    className="flopshow-auth-input"
+                    style={inputBase}
+                    required
+                  />
+                </div>
+                <div style={{ marginBottom: '18px' }}>
+                  <label htmlFor="forgot-confirm-pw" style={labelBase}>
+                    Confirm New Password
+                  </label>
+                  <input
+                    id="forgot-confirm-pw"
+                    type="password"
+                    value={forgotConfirmPw}
+                    onChange={e => setForgotConfirmPw(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="flopshow-auth-input"
+                    style={inputBase}
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  style={{
+                    width: '100%',
+                    padding: '13px',
+                    borderRadius: '12px',
+                    background: `linear-gradient(135deg, ${GOLD} 0%, #E8940A 100%)`,
+                    color: '#0E0E12',
+                    fontSize: '14.5px',
+                    fontWeight: 800,
+                    border: 'none',
+                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                    marginBottom: '10px',
+                  }}
+                >
+                  {isSubmitting ? 'Resetting Password…' : 'Set New Password'}
+                </button>
+              </form>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleModeSwitch('signin')}
+              style={{
+                width: '100%',
+                padding: '10px',
+                borderRadius: '10px',
+                backgroundColor: 'transparent',
+                border: '1px solid rgba(255,255,255,0.1)',
+                color: 'rgba(255,255,255,0.6)',
+                fontSize: '13px',
+                cursor: 'pointer',
+              }}
+            >
+              ← Back to Sign In
+            </button>
+          </div>
+        )}
+
         {/* ── Feature badges (only on initial forms) ── */}
-        {!(mode === 'signup' && signupStep === 'otp') && (
+        {!(mode === 'signup' && signupStep === 'otp') && mode !== 'forgot' && (
           <div
             style={{
               display: 'flex',

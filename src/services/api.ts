@@ -705,10 +705,29 @@ export const api = {
       return res;
     },
 
-    async updateProfile(name: string, email?: string) {
+    async updateProfile(name: string, email?: string, phone?: string) {
       return request<{ success: boolean; user: any }>('/auth/profile', {
         method: 'PUT',
-        body: JSON.stringify({ name, email })
+        body: JSON.stringify({ name, email, phone })
+      });
+    },
+
+    async forgotPassword(identifier: string) {
+      return request<{
+        success: boolean;
+        challengeType: 'confirm_phone' | 'confirm_email' | 'confirm_name';
+        maskedHint: string;
+        message: string;
+      }>('/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ identifier })
+      });
+    },
+
+    async resetPassword(payload: { identifier: string; verificationContact: string; newPassword: string }) {
+      return request<{ success: boolean; message: string }>('/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify(payload)
       });
     },
 

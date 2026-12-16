@@ -66,7 +66,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
     catalog,
     clearSearchHistory,
     myList,
-    toggleMyList
+    toggleMyList,
+    showToast
   } = useApp();
 
   const [activeSection, setActiveSection] = useState<'profile' | 'watchlist' | 'subscription' | 'settings' | 'watchpasses'>(() => {
@@ -103,6 +104,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(user.name);
   const [editEmail, setEditEmail] = useState(user.email);
+  const [editPhone, setEditPhone] = useState(user.phone || '');
+
+  useEffect(() => {
+    setEditName(user.name);
+    setEditEmail(user.email);
+    setEditPhone(user.phone || '');
+  }, [user.name, user.email, user.phone]);
 
   // Settings tab states
   const [qualityPref, setQualityPref] = useState(() => {
@@ -172,16 +180,39 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editName.trim() && editEmail.trim()) {
-      try {
-        if (isAuthenticated) {
-          await api.auth.updateProfile(editName.trim(), editEmail.trim());
-        }
-      } catch {
-        // Fallback gracefully
+    if (!editName.trim() || !editEmail.trim()) {
+      showToast('Name and Email are required.', 'error');
+      return;
+    }
+    const rawDigits = editPhone.replace(/\D/g, '');
+    const normalizedPhone =
+      rawDigits.length === 12 && rawDigits.startsWith('91')
+        ? rawDigits.slice(2)
+        : rawDigits.length === 11 && rawDigits.startsWith('0')
+          ? rawDigits.slice(1)
+          : rawDigits;
+    if (normalizedPhone && (!/^[6-9]\d{9}$/.test(normalizedPhone) || /^(\d)\1{9}$/.test(normalizedPhone))) {
+      showToast('Please enter a valid 10-digit Indian mobile number.', 'error');
+      return;
+    }
+    try {
+      if (isAuthenticated) {
+        const res = await api.auth.updateProfile(
+          editName.trim(),
+          editEmail.trim(),
+          normalizedPhone || undefined
+        );
+        updateProfile(
+          res?.user?.name || editName.trim(),
+          res?.user?.email || editEmail.trim(),
+          res?.user?.phone ?? (normalizedPhone || null)
+        );
+      } else {
+        updateProfile(editName.trim(), editEmail.trim(), normalizedPhone || null);
       }
-      updateProfile(editName.trim(), editEmail.trim());
       setIsEditing(false);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update profile.', 'error');
     }
   };
 
@@ -406,7 +437,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                     </span>
                   )}
                 </div>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginTop: '2px', marginBottom: 0 }}>{user.email}</p>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginTop: '2px', marginBottom: 0 }}>
+                  {user.email}
+                  {user.phone ? ` · +91 ${user.phone}` : ' · No mobile linked'}
+                </p>
                 {plansEnabled && (
                 <div style={{ marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Plan:</span>
@@ -473,6 +507,28 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                     type="email"
                     value={editEmail}
                     onChange={e => setEditEmail(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      fontSize: '14px',
+                      color: '#FFFFFF'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
+                    Mobile Number (10-digit)
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="9876543210"
+                    value={editPhone}
+                    onChange={e => setEditPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                     style={{
                       width: '100%',
                       padding: '8px 12px',
@@ -1626,6 +1682,28 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                     }}
                   />
                 </div>
+                <div>
+                  <label style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
+                    Mobile Number (10-digit)
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="9876543210"
+                    value={editPhone}
+                    onChange={e => setEditPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      fontSize: '14px',
+                      color: '#FFFFFF'
+                    }}
+                  />
+                </div>
                 <div style={{ display: 'flex', gap: '10px' }}>
                   <button type="submit" className="btn btn-primary btn-sm">
                     <Check size={14} />
@@ -1652,6 +1730,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                   </span>
                   <div style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF', marginTop: '2px' }}>
                     {user.email}
+                  </div>
+                </div>
+                <div style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', padding: '12px 16px', borderRadius: '12px' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
+                    Mobile Number
+                  </span>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: user.phone ? '#FFFFFF' : 'var(--text-secondary)', marginTop: '2px', fontFamily: user.phone ? 'monospace' : 'inherit' }}>
+                    {user.phone ? `+91 ${user.phone}` : 'Not added (click Edit Info)'}
                   </div>
                 </div>
                 <div style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', padding: '12px 16px', borderRadius: '12px' }}>

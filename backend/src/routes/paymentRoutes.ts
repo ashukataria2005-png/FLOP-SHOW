@@ -449,8 +449,23 @@ paymentRouter.post('/admin/requests/:id/approve', requireAuth, requirePermission
       success: true,
       ...result,
     });
-  } catch (err) {
-    next(err);
+  } catch (err: any) {
+    const statusCode =
+      typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : 500;
+    const msg = typeof err?.message === 'string' && err.message.trim()
+      ? err.message.trim()
+      : 'Failed to approve payment order.';
+    console.error(`[Payments Admin Approve] ${req.params.id}:`, err);
+    res.status(statusCode).json({
+      success: false,
+      message: msg,
+      error: {
+        code: err?.code || 'APPROVE_FAILED',
+        message: msg,
+      },
+    });
   }
 });
 
@@ -478,8 +493,23 @@ paymentRouter.post('/admin/requests/:id/reject', requireAuth, requirePermission(
         : 'Payment request rejected. Wallet balance unchanged.',
       payment,
     });
-  } catch (err) {
-    next(err);
+  } catch (err: any) {
+    const statusCode =
+      typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : 500;
+    const msg = typeof err?.message === 'string' && err.message.trim()
+      ? err.message.trim()
+      : 'Failed to reject payment order.';
+    console.error(`[Payments Admin Reject] ${req.params.id}:`, err);
+    res.status(statusCode).json({
+      success: false,
+      message: msg,
+      error: {
+        code: err?.code || 'REJECT_FAILED',
+        message: msg,
+      },
+    });
   }
 });
 

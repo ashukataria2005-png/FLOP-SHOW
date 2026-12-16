@@ -30,6 +30,9 @@ import { writeInternalErrorLog } from './services/errorLogService.js';
 
 import { config, isSourceEngineConfigured } from './config/env.js';
 import { adminService } from './services/adminService.js';
+import { subscriptionService } from './services/subscriptionService.js';
+import { watchPassService } from './services/watchPassService.js';
+import { getOrLoadCached } from './services/responseCacheService.js';
 import { getConfigRevision, getConfigRevisionSync } from './services/configRevisionService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -120,7 +123,7 @@ export function createServer(): Express {
   app.use(malformedPayloadErrorHandler);
   app.use(sanitizeRequestMiddleware);
   app.use(compression({
-    threshold: 1024,
+    threshold: 512,
     filter: (req, res) => {
       if (req.path.startsWith('/api/proxy')) return false;
       return compression.filter(req, res);
@@ -292,6 +295,34 @@ export function createServer(): Express {
   app.use('/api/media', mediaRouter);
 
   // Direct public aliases for discovery
+  app.get('/api/home', (req, res, next) => {
+    req.url = '/home' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
+    contentRouter(req, res, next);
+  });
+  app.get('/api/plans', async (req, res, next) => {
+    try {
+      const rev = getConfigRevisionSync();
+      const etag = `W/"rev-${rev}-public-plans"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.setHeader('ETag', etag);
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        res.status(304).end();
+        return;
+      }
+      const payload = await getOrLoadCached(`http:rev-${rev}:public:plans`, async () => {
+        const [plans, watchPassPlans] = await Promise.all([
+          subscriptionService.getPlans(),
+          watchPassService.getPlans(),
+        ]);
+        return { plans, vipPlans: plans, watchPassPlans };
+      });
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
   app.get('/api/movies', (req, res, next) => {
     req.url = '/movies' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
     contentRouter(req, res, next);

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { ContentItem, Season, Episode } from '../types/content';
 import { resolveMediaUrl } from '../utils/mediaUrl';
+import { optimizeTmdbImageUrl } from '../utils/tmdbImage';
 import {
   NormalizedSourceItem,
   ProviderConfig,
@@ -497,11 +498,11 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     id: item.id,
     title: item.title,
     type: item.type ? (item.type.toLowerCase() as 'movie' | 'series') : 'movie',
-    backdropUrl: item.backdrop || item.backdropUrl || item.backdrop_url,
-    posterUrl: item.poster || item.posterUrl || item.poster_url,
+    backdropUrl: optimizeTmdbImageUrl(item.backdrop || item.backdropUrl || item.backdrop_url, 'w780'),
+    posterUrl: optimizeTmdbImageUrl(item.poster || item.posterUrl || item.poster_url, 'w342'),
     tagline: item.tagline,
     description: item.description,
-    about: item.about || item.description,
+    about: item.about || item.description || '',
     rating: Number(item.rating || 8.0),
     releaseYear: Number(item.release_year || item.releaseYear || 2025),
     runtime: item.duration || item.runtime || undefined,
@@ -732,11 +733,45 @@ export const api = {
   // CONTENT & CATALOG
   // --------------------------------------------------------------------------
   content: {
-    async list(params?: { type?: 'MOVIE' | 'SERIES'; genre?: string; limit?: number; all?: boolean }) {
+    async getHomeBootstrap(): Promise<{
+      revision?: number;
+      hero: ContentItem | null;
+      mainHeroId: string | null;
+      heroCarouselIds: string[];
+      spotlights: ContentItem[];
+      curation: any;
+      items: ContentItem[];
+    }> {
+      const data = await request<{
+        revision?: number;
+        hero: any | null;
+        mainHeroId?: string | null;
+        heroCarouselIds?: string[];
+        spotlights?: any[];
+        curation?: any;
+        items: any[];
+      }>('/content/home');
+      const hero = data.hero ? adaptDbContentToFrontend(data.hero) : null;
+      if (hero && hero.backdropUrl) {
+        hero.backdropUrl = optimizeTmdbImageUrl(hero.backdropUrl, 'w1280');
+      }
+      return {
+        revision: data.revision,
+        hero,
+        mainHeroId: data.mainHeroId || hero?.id || null,
+        heroCarouselIds: Array.isArray(data.heroCarouselIds) ? data.heroCarouselIds : [],
+        spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
+        curation: data.curation || null,
+        items: (data.items || []).map(adaptDbContentToFrontend),
+      };
+    },
+
+    async list(params?: { type?: 'MOVIE' | 'SERIES'; genre?: string; limit?: number; page?: number; all?: boolean }) {
       const query = new URLSearchParams();
       if (params?.type) query.append('type', params.type);
       if (params?.genre && params.genre !== 'All') query.append('genre', params.genre);
       if (params?.limit) query.append('limit', String(params.limit));
+      if (params?.page) query.append('page', String(params.page));
       if (params?.all) query.append('all', 'true');
 
       const qs = query.toString() ? `?${query.toString()}` : '';
@@ -920,13 +955,49 @@ export const api = {
       return adaptDbContentToFrontend(data.item);
     },
 
-    async search(query: string, options?: { type?: 'MOVIE' | 'SERIES'; genre?: string }) {
+    async searchPaginated(
+      query: string,
+      options?: { type?: 'MOVIE' | 'SERIES'; genre?: string; price?: 'all' | 'free' | 'paid'; page?: number; limit?: number }
+    ): Promise<{
+      query: string;
+      page: number;
+      limit: number;
+      total: number;
+      freeCount: number;
+      hasMore: boolean;
+      items: ContentItem[];
+    }> {
       const params = new URLSearchParams({ q: query });
       if (options?.type) params.append('type', options.type);
       if (options?.genre && options.genre !== 'All') params.append('genre', options.genre);
+      if (options?.price && options.price !== 'all') params.append('price', options.price);
+      if (options?.page) params.append('page', String(options.page));
+      if (options?.limit) params.append('limit', String(options.limit));
 
-      const data = await request<{ items: any[] }>(`/content/search?${params.toString()}`);
-      return data.items.map(adaptDbContentToFrontend);
+      const data = await request<{
+        query: string;
+        page: number;
+        limit: number;
+        total: number;
+        freeCount?: number;
+        hasMore: boolean;
+        items: any[];
+      }>(`/content/search?${params.toString()}`);
+
+      return {
+        query: data.query ?? query,
+        page: Number(data.page || 1),
+        limit: Number(data.limit || 30),
+        total: Number(data.total ?? data.items?.length ?? 0),
+        freeCount: Number(data.freeCount ?? 0),
+        hasMore: Boolean(data.hasMore),
+        items: (data.items || []).map(adaptDbContentToFrontend),
+      };
+    },
+
+    async search(query: string, options?: { type?: 'MOVIE' | 'SERIES'; genre?: string; limit?: number }) {
+      const res = await this.searchPaginated(query, options);
+      return res.items;
     },
 
     async getGenres(): Promise<{ id: string; name: string; slug: string }[]> {

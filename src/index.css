@@ -1168,3 +1168,21 @@ div:has(> table) {
     margin-right: auto !important;
   }
 }
+
+/* ==========================================================================
+   GPU COMPOSITING & INSTANT UI INTERACTION ACCELERATION
+   ========================================================================== */
+.content-card-wrapper,
+.content-card-rail-item {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.content-card-wrapper:active {
+  transform: scale(0.98) translateZ(0);
+}
+
+.content-row-track {
+  contain: layout style;
+}

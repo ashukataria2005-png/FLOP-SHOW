@@ -708,12 +708,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     };
   }, [activeCatalog, homeCuration]);
 
-  const isRowHidden = (rowKey: string): boolean => Boolean(homeCuration?.rows?.[rowKey]?.hidden);
-  const getRowTitle = (rowKey: string, defaultTitle: string): string => {
-    const custom = homeCuration?.rows?.[rowKey]?.label;
-    return custom && custom.trim() ? custom.trim() : defaultTitle;
-  };
-
   // Build Home category rows strictly top-to-bottom with global cross-row deduplication (1 movie = max 1 row)
   const DEFAULT_HOME_ROW_ORDER = [
     'latest_indian_series',
@@ -811,208 +805,278 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     world_cinema: intlItems,
   };
 
-  const effectiveRowOrder = Array.from(
-    new Set([...(homeCuration?.rowOrder || []), ...DEFAULT_HOME_ROW_ORDER])
-  ).filter(k => k !== 'hero' && k !== 'top10' && !isRowHidden(k));
+  // Memoize final ordered & interleaved Home sections so unrelated state updates never re-run layout loops
+  const interleavedSections = React.useMemo(() => {
+    const isRowHidden = (rowKey: string): boolean => Boolean(homeCuration?.rows?.[rowKey]?.hidden);
+    const getRowTitle = (rowKey: string, defaultTitle: string): string => {
+      const custom = homeCuration?.rows?.[rowKey]?.label;
+      return custom && custom.trim() ? custom.trim() : defaultTitle;
+    };
 
-  const resolvedTop10Pos =
-    typeof homeCuration?.top10PositionIndex === 'number' && homeCuration.top10PositionIndex >= 0
-      ? homeCuration.top10PositionIndex
-      : top10PositionIndex;
+    const effectiveRowOrder = Array.from(
+      new Set([...(homeCuration?.rowOrder || []), ...DEFAULT_HOME_ROW_ORDER])
+    ).filter(k => k !== 'hero' && k !== 'top10' && !isRowHidden(k));
 
-  // Build ordered slot keys in exact top-to-bottom render sequence
-  const orderedSlots: string[] = [...effectiveRowOrder];
-  orderedSlots.splice(Math.min(8, orderedSlots.length), 0, '__only_on_flopshow__');
-  if (!isRowHidden('top10')) {
-    const hasContinue = inProgressItems.length > 0 ? 1 : 0;
-    const rawTarget = Math.max(0, resolvedTop10Pos - hasContinue);
-    const safeTop10Idx = Math.min(rawTarget, orderedSlots.length);
-    orderedSlots.splice(safeTop10Idx, 0, '__top10__');
-    orderedSlots.splice(Math.min(safeTop10Idx + 1, orderedSlots.length), 0, '__telegram__');
-  } else {
-    orderedSlots.splice(Math.min(1, orderedSlots.length), 0, '__telegram__');
-  }
+    const resolvedTop10Pos =
+      typeof homeCuration?.top10PositionIndex === 'number' && homeCuration.top10PositionIndex >= 0
+        ? homeCuration.top10PositionIndex
+        : top10PositionIndex;
 
-  // Pre-reserve up to 20 titles per visible brand/network collection row so massive generic catch-all rails
-  // (e.g. Popular Series, Drama, Top Rated) do not starve niche studio rows like HBO down to 5 items.
-  const reservedBrandIds = new Set<string>();
-  for (const key of effectiveRowOrder) {
-    if (!isBrandOrNetworkRowKey(key)) continue;
-    const pool = candidatesByKey[key] || [];
-    let added = 0;
-    for (const item of pool) {
-      if (!item || !item.id || reservedBrandIds.has(item.id)) continue;
-      reservedBrandIds.add(item.id);
-      added++;
-      if (added >= 20) break;
+    const orderedSlots: string[] = [...effectiveRowOrder];
+    orderedSlots.splice(Math.min(8, orderedSlots.length), 0, '__only_on_flopshow__');
+    if (!isRowHidden('top10')) {
+      const hasContinue = inProgressItems.length > 0 ? 1 : 0;
+      const rawTarget = Math.max(0, resolvedTop10Pos - hasContinue);
+      const safeTop10Idx = Math.min(rawTarget, orderedSlots.length);
+      orderedSlots.splice(safeTop10Idx, 0, '__top10__');
+      orderedSlots.splice(Math.min(safeTop10Idx + 1, orderedSlots.length), 0, '__telegram__');
+    } else {
+      orderedSlots.splice(Math.min(1, orderedSlots.length), 0, '__telegram__');
     }
-  }
 
-  // Strict global cross-row deduplication: every title appears in at most ONE Home row
-  const usedHomeRowIds = new Set<string>();
-  const takeUniqueForRow = (
-    pool: ContentItem[],
-    maxDisplay: number,
-    deferBrandReserved = false
-  ): ContentItem[] => {
-    const picked: ContentItem[] = [];
-    const localSeen = new Set<string>();
-    for (const item of pool) {
-      if (!item || !item.id || localSeen.has(item.id) || usedHomeRowIds.has(item.id)) continue;
-      if (deferBrandReserved && reservedBrandIds.has(item.id)) continue;
-      localSeen.add(item.id);
-      picked.push(item);
-      if (picked.length >= maxDisplay) break;
+    const reservedBrandIds = new Set<string>();
+    for (const key of effectiveRowOrder) {
+      if (!isBrandOrNetworkRowKey(key)) continue;
+      const pool = candidatesByKey[key] || [];
+      let added = 0;
+      for (const item of pool) {
+        if (!item || !item.id || reservedBrandIds.has(item.id)) continue;
+        reservedBrandIds.add(item.id);
+        added++;
+        if (added >= 20) break;
+      }
     }
-    if (deferBrandReserved && picked.length < Math.min(12, maxDisplay)) {
+
+    const usedHomeRowIds = new Set<string>();
+    const takeUniqueForRow = (
+      pool: ContentItem[],
+      maxDisplay: number,
+      deferBrandReserved = false
+    ): ContentItem[] => {
+      const picked: ContentItem[] = [];
+      const localSeen = new Set<string>();
       for (const item of pool) {
         if (!item || !item.id || localSeen.has(item.id) || usedHomeRowIds.has(item.id)) continue;
+        if (deferBrandReserved && reservedBrandIds.has(item.id)) continue;
         localSeen.add(item.id);
         picked.push(item);
         if (picked.length >= maxDisplay) break;
       }
-    }
-    for (const item of picked) {
-      usedHomeRowIds.add(item.id);
-    }
-    return picked;
-  };
+      if (deferBrandReserved && picked.length < Math.min(12, maxDisplay)) {
+        for (const item of pool) {
+          if (!item || !item.id || localSeen.has(item.id) || usedHomeRowIds.has(item.id)) continue;
+          localSeen.add(item.id);
+          picked.push(item);
+          if (picked.length >= maxDisplay) break;
+        }
+      }
+      for (const item of picked) {
+        usedHomeRowIds.add(item.id);
+      }
+      return picked;
+    };
 
-  const contentRows: React.ReactNode[] = [];
+    const contentRows: React.ReactNode[] = [];
 
-  const uniqueContinue = takeUniqueForRow(inProgressItems, 10);
-  if (uniqueContinue.length > 0) {
-    contentRows.push(
-      <ContentSection
-        key="continue-watching"
-        categoryLabel="IN PROGRESS"
-        title="Continue Watching"
-        items={uniqueContinue}
-        onSelect={handleResumeContinueWatching}
-        onSeeAll={() => onNavigate('library')}
-      />
-    );
-  }
-
-  for (const slotKey of orderedSlots) {
-    if (slotKey === '__telegram__') {
-      contentRows.push(<TelegramPromoCard key="telegram-channel-promo-card" />);
-      continue;
-    }
-
-    if (slotKey === '__only_on_flopshow__') {
-      const exclusiveCandidates = modernHomeCatalog.filter(
-        c =>
-          c.isFeatured ||
-          c.isHero ||
-          (c.rating || 0) >= 8.4 ||
-          (c.genres && c.genres.some(g => ['Thriller', 'Crime', 'Drama', 'Action'].includes(g)))
+    const uniqueContinue = takeUniqueForRow(inProgressItems, 10);
+    if (uniqueContinue.length > 0) {
+      contentRows.push(
+        <ContentSection
+          key="continue-watching"
+          categoryLabel="IN PROGRESS"
+          title="Continue Watching"
+          items={uniqueContinue}
+          onSelect={handleResumeContinueWatching}
+          onSeeAll={() => onNavigate('library')}
+        />
       );
-      const uniqueExclusive = takeUniqueForRow(
-        exclusiveCandidates.length > 0 ? exclusiveCandidates : modernHomeCatalog,
-        15
+    }
+
+    for (const slotKey of orderedSlots) {
+      if (slotKey === '__telegram__') {
+        contentRows.push(<TelegramPromoCard key="telegram-channel-promo-card" />);
+        continue;
+      }
+
+      if (slotKey === '__only_on_flopshow__') {
+        const exclusiveCandidates = modernHomeCatalog.filter(
+          c =>
+            c.isFeatured ||
+            c.isHero ||
+            (c.rating || 0) >= 8.4 ||
+            (c.genres && c.genres.some(g => ['Thriller', 'Crime', 'Drama', 'Action'].includes(g)))
+        );
+        const uniqueExclusive = takeUniqueForRow(
+          exclusiveCandidates.length > 0 ? exclusiveCandidates : modernHomeCatalog,
+          15
+        );
+        if (uniqueExclusive.length > 0) {
+          contentRows.push(
+            <OnlyOnFlopshowRow
+              key="only-on-flopshow-tall-posters"
+              catalog={uniqueExclusive}
+              onSelect={onSelectItem}
+            />
+          );
+        }
+        continue;
+      }
+
+      if (slotKey === '__top10__') {
+        const baseTop10Pool = top10CuratedOverride
+          ? top10CuratedOverride
+          : [...getResolvedTop10(modernHomeCatalog).items, ...modernHomeCatalog];
+        const uniqueTop10 = takeUniqueForRow(baseTop10Pool, 10);
+        if (uniqueTop10.length > 0) {
+          contentRows.push(
+            <Top10Row
+              key="top10-daily-row"
+              catalog={modernHomeCatalog}
+              onSelect={onSelectItem}
+              overrideItems={uniqueTop10}
+            />
+          );
+        }
+        continue;
+      }
+
+      const meta = rowMetaByKey[slotKey];
+      if (!meta) continue;
+      const isBrandRow = isBrandOrNetworkRowKey(slotKey);
+      const deferBrandReserved =
+        !isBrandRow &&
+        slotKey !== 'latest_indian_series' &&
+        slotKey !== 'latest_indian_movies' &&
+        slotKey !== 'free' &&
+        slotKey !== 'trending';
+      const rowItems = takeUniqueForRow(
+        candidatesByKey[slotKey] || [],
+        isBrandRow ? 20 : 24,
+        deferBrandReserved
       );
-      if (uniqueExclusive.length > 0) {
-        contentRows.push(
-          <OnlyOnFlopshowRow
-            key="only-on-flopshow-tall-posters"
-            catalog={uniqueExclusive}
-            onSelect={onSelectItem}
+      if (rowItems.length === 0) continue;
+
+      contentRows.push(
+        <ContentSection
+          key={slotKey}
+          categoryLabel={meta.categoryLabel}
+          title={getRowTitle(slotKey, meta.defaultTitle)}
+          items={rowItems}
+          onSelect={onSelectItem}
+          onSeeAll={() => onNavigate(meta.route || 'search', meta.seeAllParam)}
+        />
+      );
+    }
+
+    const out: React.ReactNode[] = [];
+    let spotlightIndex = 0;
+    const visibleSpotlights = spotlights.filter(s => !isIndianTvSerial(s));
+
+    for (let rowIndex = 0; rowIndex < contentRows.length; rowIndex++) {
+      out.push(contentRows[rowIndex]);
+      if (spotlightIndex < visibleSpotlights.length && rowIndex === 2 + spotlightIndex * 2) {
+        const spot = visibleSpotlights[spotlightIndex];
+        out.push(
+          <CinematicSpotlight
+            key={`cinematic-spotlight-${spot.id}-${spotlightIndex}`}
+            item={spot}
+            onViewDetails={onSelectItem}
           />
         );
+        spotlightIndex++;
       }
-      continue;
     }
 
-    if (slotKey === '__top10__') {
-      const baseTop10Pool = top10CuratedOverride
-        ? top10CuratedOverride
-        : [...getResolvedTop10(modernHomeCatalog).items, ...modernHomeCatalog];
-      const uniqueTop10 = takeUniqueForRow(baseTop10Pool, 10);
-      if (uniqueTop10.length > 0) {
-        contentRows.push(
-          <Top10Row
-            key="top10-daily-row"
-            catalog={modernHomeCatalog}
-            onSelect={onSelectItem}
-            overrideItems={uniqueTop10}
-          />
-        );
-      }
-      continue;
-    }
-
-    const meta = rowMetaByKey[slotKey];
-    if (!meta) continue;
-    const isBrandRow = isBrandOrNetworkRowKey(slotKey);
-    const deferBrandReserved =
-      !isBrandRow &&
-      slotKey !== 'latest_indian_series' &&
-      slotKey !== 'latest_indian_movies' &&
-      slotKey !== 'free' &&
-      slotKey !== 'trending';
-    const rowItems = takeUniqueForRow(
-      candidatesByKey[slotKey] || [],
-      isBrandRow ? 20 : 24,
-      deferBrandReserved
-    );
-    if (rowItems.length === 0) continue;
-
-    contentRows.push(
-      <ContentSection
-        key={slotKey}
-        categoryLabel={meta.categoryLabel}
-        title={getRowTitle(slotKey, meta.defaultTitle)}
-        items={rowItems}
-        onSelect={onSelectItem}
-        onSeeAll={() => onNavigate(meta.route || 'search', meta.seeAllParam)}
-      />
-    );
-  }
-
-  // Interleave Spotlights with exact rule:
-  // - Spotlight #1 appears after the 3rd normal row (rowIndex === 2)
-  // - Every subsequent spotlight appears with two normal rows between consecutive spotlights
-  // (Spotlight #1 -> 2 rows -> Spotlight #2 -> 2 rows -> Spotlight #3 -> ...)
-  // - Any remaining spotlights placed naturally after available rows without losing them.
-  const interleavedSections: React.ReactNode[] = [];
-  let spotlightIndex = 0;
-
-  const visibleSpotlights = spotlights.filter(s => !isIndianTvSerial(s));
-
-  for (let rowIndex = 0; rowIndex < contentRows.length; rowIndex++) {
-    interleavedSections.push(contentRows[rowIndex]);
-
-    // Check if a spotlight should be inserted after this row
-    if (
-      spotlightIndex < visibleSpotlights.length &&
-      rowIndex === 2 + spotlightIndex * 2
-    ) {
+    while (spotlightIndex < visibleSpotlights.length) {
       const spot = visibleSpotlights[spotlightIndex];
-      interleavedSections.push(
+      out.push(
         <CinematicSpotlight
-          key={`cinematic-spotlight-${spot.id}-${spotlightIndex}`}
+          key={`cinematic-spotlight-overflow-${spot.id}-${spotlightIndex}`}
           item={spot}
           onViewDetails={onSelectItem}
         />
       );
       spotlightIndex++;
     }
-  }
 
-  // If there are more Spotlights than available row insertion points,
-  // place remaining Spotlights naturally after the available rows without losing them.
-  while (spotlightIndex < visibleSpotlights.length) {
-    const spot = visibleSpotlights[spotlightIndex];
-    interleavedSections.push(
-      <CinematicSpotlight
-        key={`cinematic-spotlight-overflow-${spot.id}-${spotlightIndex}`}
-        item={spot}
-        onViewDetails={onSelectItem}
-      />
-    );
-    spotlightIndex++;
-  }
+    return out;
+  }, [
+    homeCuration,
+    top10PositionIndex,
+    inProgressItems,
+    modernHomeCatalog,
+    top10CuratedOverride,
+    spotlights,
+    latestIndianSeries,
+    latestIndianMovies,
+    freeItems,
+    trendingItems,
+    topRated,
+    newReleases,
+    movieItems,
+    seriesItems,
+    spidermanItems,
+    marvelItems,
+    dcItems,
+    warnerBrosItems,
+    hboItems,
+    universalItems,
+    sonyItems,
+    paramountItems,
+    disneyItems,
+    actionItems,
+    comedyItems,
+    thrillerItems,
+    crimeItems,
+    dramaItems,
+    sciFiItems,
+    romanceItems,
+    horrorItems,
+    fantasyItems,
+    mysteryItems,
+    indianItems,
+    intlItems,
+    onSelectItem,
+    onNavigate,
+  ]);
+
+  // Progressive below-the-fold row hydration: render first 5 rows immediately (<50ms initial paint),
+  // then progressively mount remaining rows as the user scrolls or when the main thread is idle.
+  const [visibleSectionCount, setVisibleSectionCount] = useState<number>(5);
+  const loadMoreSentinelRef = React.useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (visibleSectionCount >= interleavedSections.length) return;
+    const target = loadMoreSentinelRef.current;
+
+    const expandBatch = () => {
+      setVisibleSectionCount(prev => Math.min(interleavedSections.length, prev + 5));
+    };
+
+    let observer: IntersectionObserver | null = null;
+    if (target && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        entries => {
+          if (entries.some(e => e.isIntersecting)) {
+            expandBatch();
+          }
+        },
+        { rootMargin: '500px 0px' }
+      );
+      observer.observe(target);
+    }
+
+    const idleTimer = window.setTimeout(expandBatch, 180);
+    return () => {
+      if (observer) observer.disconnect();
+      window.clearTimeout(idleTimer);
+    };
+  }, [visibleSectionCount, interleavedSections.length]);
+
+  const visibleSections = React.useMemo(
+    () => interleavedSections.slice(0, visibleSectionCount),
+    [interleavedSections, visibleSectionCount]
+  );
 
   // Render clean dark #0a0a0c shimmer placeholder only when initial catalog is empty and still loading
   if (catalogLoading && activeCatalog.length === 0) {
@@ -1106,8 +1170,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         </div>
       )}
 
-      {/* Dynamic Interleaved Rows and Unlimited Spotlights */}
-      {interleavedSections}
+      {/* Dynamic Interleaved Rows and Unlimited Spotlights (Progressively Mounted) */}
+      {visibleSections}
+      {visibleSectionCount < interleavedSections.length && (
+        <div ref={loadMoreSentinelRef} style={{ height: '16px', width: '100%' }} aria-hidden="true" />
+      )}
 
       {/* FLOPSHOW Brand Promo Card */}
       <BrandPromoCard />

@@ -2,13 +2,18 @@ import { Router, Request, Response } from 'express';
 import { contentService } from '../services/contentService.js';
 import { adminService } from '../services/adminService.js';
 import { homeCurationService } from '../services/homeCurationService.js';
-import { sanitizePublicContentList, sanitizePublicContentRecord } from '../utils/contentSanitizer.js';
+import {
+  sanitizePublicContentList,
+  sanitizePublicContentRecord,
+  serializeSlimCardList,
+  serializeSlimCardItem,
+} from '../utils/contentSanitizer.js';
 import { getConfigRevisionSync } from '../services/configRevisionService.js';
 import { getOrLoadCached } from '../services/responseCacheService.js';
 
 export const contentRouter = Router();
 
-const PUBLIC_CACHE_HEADER = 'public, max-age=30, stale-while-revalidate=60';
+const PUBLIC_CACHE_HEADER = 'public, max-age=60, stale-while-revalidate=300';
 
 function matchesIfNoneMatch(headerVal: string | string[] | undefined, etag: string): boolean {
   if (!headerVal) return false;
@@ -45,6 +50,51 @@ async function sendWithEtagAndRamCache<T>(
   res.json(payload);
 }
 
+// GET /api/content/home (Lightweight Home Bootstrap Payload: hero, spotlights, curation & ~220 slim card items)
+contentRouter.get('/home', async (req, res, next) => {
+  try {
+    await sendWithEtagAndRamCache(req, res, 'home', async () => {
+      const [hero, spotlights, curation] = await Promise.all([
+        contentService.getHero(),
+        contentService.getSpotlights(),
+        homeCurationService.getConfig().catch(() => null),
+      ]);
+
+      const explicitIds: string[] = [];
+      if (hero?.id) explicitIds.push(hero.id);
+      if (curation?.mainHeroId) explicitIds.push(curation.mainHeroId);
+      for (const id of curation?.heroCarouselIds ?? []) explicitIds.push(id);
+      for (const id of curation?.top10Ids ?? []) explicitIds.push(id);
+      for (const id of curation?.trendingTop3Ids ?? []) explicitIds.push(id);
+      if (curation?.rows) {
+        for (const row of Object.values(curation.rows)) {
+          if (Array.isArray((row as any)?.pinnedIds)) {
+            for (const pid of (row as any).pinnedIds) explicitIds.push(String(pid));
+          }
+        }
+      }
+
+      const rawPool = await contentService.listHomeBootstrapPool(explicitIds);
+      const slimItems = serializeSlimCardList(rawPool);
+      const slimHero = serializeSlimCardItem(hero, { includeShortTagline: true, heroBackdrop: true });
+      const slimSpotlights = serializeSlimCardList(spotlights, { includeShortTagline: true });
+
+      return {
+        revision: getConfigRevisionSync(),
+        hero: slimHero,
+        mainHeroId: curation?.mainHeroId || hero?.id || null,
+        heroCarouselIds: curation?.heroCarouselIds ?? curation?.rows?.hero?.pinnedIds ?? [],
+        spotlights: slimSpotlights,
+        curation,
+        count: slimItems.length,
+        items: slimItems,
+      };
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/content/featured
 contentRouter.get('/featured', async (req, res, next) => {
   try {
@@ -75,16 +125,30 @@ contentRouter.get('/movies', async (req, res, next) => {
   try {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
-    const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
-    const key = `movies:${genre || 'all'}:${limit}:${isAll ? 1 : 0}`;
+    const page = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limit = isAll ? 6000 : Math.min(200, Math.max(1, parseInt((req.query.limit as string) || '30', 10) || 30));
+    const offset = isAll ? 0 : (page - 1) * limit;
+    const key = `movies:${genre || 'all'}:${page}:${limit}:${isAll ? 1 : 0}`;
     await sendWithEtagAndRamCache(req, res, key, async () => {
-      const items = sanitizePublicContentList(await contentService.listPublished({
-        type: 'MOVIE',
-        genreSlug: genre,
+      const [rawItems, total] = await Promise.all([
+        contentService.listPublished({
+          type: 'MOVIE',
+          genreSlug: genre,
+          limit,
+          offset,
+          all: isAll,
+        }),
+        isAll ? Promise.resolve(0) : contentService.countPublished({ type: 'MOVIE', genreSlug: genre }),
+      ]);
+      const items = serializeSlimCardList(rawItems);
+      return {
+        count: items.length,
+        total: isAll ? items.length : total,
+        page,
         limit,
-        all: isAll,
-      }));
-      return { count: items.length, items };
+        hasMore: isAll ? false : offset + items.length < total,
+        items,
+      };
     });
   } catch (err) {
     next(err);
@@ -96,32 +160,71 @@ contentRouter.get('/series', async (req, res, next) => {
   try {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
-    const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
-    const key = `series:${genre || 'all'}:${limit}:${isAll ? 1 : 0}`;
+    const page = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limit = isAll ? 6000 : Math.min(200, Math.max(1, parseInt((req.query.limit as string) || '30', 10) || 30));
+    const offset = isAll ? 0 : (page - 1) * limit;
+    const key = `series:${genre || 'all'}:${page}:${limit}:${isAll ? 1 : 0}`;
     await sendWithEtagAndRamCache(req, res, key, async () => {
-      const items = sanitizePublicContentList(await contentService.listPublished({
-        type: 'SERIES',
-        genreSlug: genre,
+      const [rawItems, total] = await Promise.all([
+        contentService.listPublished({
+          type: 'SERIES',
+          genreSlug: genre,
+          limit,
+          offset,
+          all: isAll,
+        }),
+        isAll ? Promise.resolve(0) : contentService.countPublished({ type: 'SERIES', genreSlug: genre }),
+      ]);
+      const items = serializeSlimCardList(rawItems);
+      return {
+        count: items.length,
+        total: isAll ? items.length : total,
+        page,
         limit,
-        all: isAll,
-      }));
-      return { count: items.length, items };
+        hasMore: isAll ? false : offset + items.length < total,
+        items,
+      };
     });
   } catch (err) {
     next(err);
   }
 });
 
-// GET /api/content/search
+// GET /api/content/search (Server-side paginated search across full 5,500+ catalog)
 contentRouter.get('/search', async (req, res, next) => {
   try {
     const q = (req.query.q as string) || '';
     const type = req.query.type as 'MOVIE' | 'SERIES' | undefined;
     const genre = req.query.genre as string | undefined;
+    const price = (req.query.price as 'all' | 'free' | 'paid' | undefined) || 'all';
+    const page = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt((req.query.limit as string) || '30', 10) || 30));
 
-    const items = sanitizePublicContentList(await contentService.search(q, { type, genreSlug: genre }));
-    res.setHeader('Cache-Control', 'public, max-age=15');
-    res.json({ query: q, count: items.length, items });
+    const rev = getConfigRevisionSync();
+    const cacheKey = `http:rev-${rev}:search:${q.toLowerCase()}:${type || 'all'}:${genre || 'all'}:${price}:${page}:${limit}`;
+    const payload = await getOrLoadCached(cacheKey, async () => {
+      const result = await contentService.searchPaginated(q, {
+        type,
+        genreSlug: genre,
+        price,
+        page,
+        limit,
+      });
+      const items = serializeSlimCardList(result.items);
+      return {
+        query: q,
+        page: result.page,
+        limit: result.limit,
+        total: result.total,
+        freeCount: result.freeCount,
+        hasMore: result.hasMore,
+        count: items.length,
+        items,
+      };
+    });
+
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.json(payload);
   } catch (err) {
     next(err);
   }
@@ -134,20 +237,38 @@ contentRouter.get('/', async (req, res, next) => {
     const genre = req.query.genre as string | undefined;
     const isAll = req.query.all === 'true' || req.query.all === '1';
     const featured = req.query.featured !== undefined ? req.query.featured === 'true' : undefined;
-    const limit = isAll ? 5000 : (req.query.limit ? parseInt(req.query.limit as string, 10) : 5000);
-    const offset = req.query.offset ? parseInt(req.query.offset as string, 10) : undefined;
+    const page = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limit = isAll
+      ? 10000
+      : Math.min(250, Math.max(1, parseInt((req.query.limit as string) || '30', 10) || 30));
+    const offset = isAll
+      ? 0
+      : req.query.offset !== undefined
+        ? Math.max(0, parseInt(req.query.offset as string, 10) || 0)
+        : (page - 1) * limit;
 
-    const routeKey = `catalog:${type || 'all'}:${genre || 'all'}:${featured ?? 'any'}:${limit}:${offset ?? 0}:${isAll ? 1 : 0}`;
+    const routeKey = `catalog:${type || 'all'}:${genre || 'all'}:${featured ?? 'any'}:${page}:${limit}:${offset}:${isAll ? 1 : 0}`;
     await sendWithEtagAndRamCache(req, res, routeKey, async () => {
-      const items = sanitizePublicContentList(await contentService.listPublished({
-        type,
-        genreSlug: genre,
-        featured,
+      const [rawItems, total] = await Promise.all([
+        contentService.listPublished({
+          type,
+          genreSlug: genre,
+          featured,
+          limit,
+          offset,
+          all: isAll,
+        }),
+        isAll ? Promise.resolve(0) : contentService.countPublished({ type, genreSlug: genre, featured }),
+      ]);
+      const items = serializeSlimCardList(rawItems);
+      return {
+        count: items.length,
+        total: isAll ? items.length : total,
+        page,
         limit,
-        offset,
-        all: isAll,
-      }));
-      return { count: items.length, items };
+        hasMore: isAll ? false : offset + items.length < total,
+        items,
+      };
     });
   } catch (err) {
     next(err);

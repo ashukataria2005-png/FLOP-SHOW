@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Logo } from '../common/Logo';
 import { useApp } from '../../context/AppContext';
+import { api } from '../../services/api';
 import { getSavedSocials, SocialLinks } from '../../utils/socials';
 import {
   X,
@@ -48,14 +49,35 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
 
   const [socials, setSocials] = useState<SocialLinks>(() => getSavedSocials());
   const [drawerSearch, setDrawerSearch] = useState('');
+  const [remoteSearchResults, setRemoteSearchResults] = useState<ContentItem[]>([]);
 
   const searchQueryTrimmed = drawerSearch.trim().toLowerCase();
   const isSearchingInDrawer = searchQueryTrimmed.length > 0;
 
+  useEffect(() => {
+    if (!searchQueryTrimmed) {
+      setRemoteSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api.content
+        .searchPaginated(searchQueryTrimmed, { page: 1, limit: 14 })
+        .then(res => {
+          if (!cancelled) setRemoteSearchResults(res.items);
+        })
+        .catch(() => {});
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQueryTrimmed]);
+
   const liveSearchSuggestions = React.useMemo(() => {
     if (!searchQueryTrimmed) return [];
     const list = catalog || [];
-    const matches = list.filter((item) => {
+    const localMatches = list.filter((item) => {
       const titleMatch = item.title?.toLowerCase().includes(searchQueryTrimmed);
       const genreMatch = Array.isArray(item.genres)
         ? item.genres.some((g) => g.toLowerCase().includes(searchQueryTrimmed))
@@ -63,7 +85,16 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
       const yearMatch = String(item.releaseYear || '').includes(searchQueryTrimmed);
       return Boolean(titleMatch || genreMatch || yearMatch);
     });
-    return matches
+    const combined = [...remoteSearchResults, ...localMatches];
+    const seen = new Set<string>();
+    const deduped: ContentItem[] = [];
+    for (const item of combined) {
+      if (item && item.id && !seen.has(item.id)) {
+        seen.add(item.id);
+        deduped.push(item);
+      }
+    }
+    return deduped
       .sort((a, b) => {
         const aTitle = (a.title || '').toLowerCase();
         const bTitle = (b.title || '').toLowerCase();
@@ -73,7 +104,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
         return (b.rating || 0) - (a.rating || 0);
       })
       .slice(0, 14);
-  }, [catalog, searchQueryTrimmed]);
+  }, [catalog, remoteSearchResults, searchQueryTrimmed]);
 
   const handleSelectSuggestion = (item: ContentItem) => {
     setDrawerSearch('');

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ContentItem } from '../../types/content';
 import { useApp } from '../../context/AppContext';
 import { Play, Star, ChevronRight, ChevronLeft, Video } from 'lucide-react';
+import { optimizeTmdbImageUrl } from '../../utils/tmdbImage';
 
 interface HeroBannerProps {
   item?: ContentItem;
@@ -124,8 +125,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
           willChange: 'transform'
         }}
       >
-        {slides.map((slide) => {
+        {slides.map((slide, slideIdx) => {
           const owned = isOwned(slide.id);
+          const heroImg = optimizeTmdbImageUrl(slide.backdropUrl || slide.posterUrl, 'w1280');
           return (
             <div
               key={slide.id}
@@ -147,8 +149,10 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
             >
               {/* Cinematic Backdrop Image */}
               <img
-                src={slide.backdropUrl || slide.posterUrl}
+                src={heroImg}
                 alt={slide.title}
+                loading={slideIdx === 0 ? 'eager' : 'lazy'}
+                decoding="async"
                 style={{
                   position: 'absolute',
                   inset: 0,

@@ -957,15 +957,56 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveModal(null);
   };
 
-  // Fetch central catalog from backend (and persist stale-while-revalidate cache)
+  // Fetch slim Home bootstrap payload from backend (replaces heavy 5,500-item download on boot)
+  const applyHomeBootstrap = (boot: {
+    revision?: number;
+    hero?: ContentItem | null;
+    heroCarouselIds?: string[];
+    spotlights?: ContentItem[];
+    curation?: any;
+    items: ContentItem[];
+  }) => {
+    const normalized = Array.isArray(boot.items) ? boot.items : [];
+    setCatalog(normalized);
+    writeCatalogCache(normalized);
+
+    if (boot.revision) {
+      const revStr = String(boot.revision);
+      lastConfigRevisionRef.current = revStr;
+      setClientContentRevision(revStr);
+    }
+    if (boot.hero) {
+      saveToStorage('flopshow_main_hero_cache_v1', boot.hero);
+    }
+    if (Array.isArray(boot.spotlights) && boot.spotlights.length > 0) {
+      saveToStorage('flopshow_spotlights_cache_v1', boot.spotlights);
+      window.dispatchEvent(new Event('flopshow_spotlights_updated'));
+    }
+    if (boot.curation) {
+      const cur = boot.curation;
+      saveToStorage('flopshow_home_curation_cache_v1', cur);
+      saveToStorage(
+        'flopshow_hero_carousel_ids',
+        (cur.heroCarouselIds ?? cur.rows?.hero?.pinnedIds ?? boot.heroCarouselIds ?? []).slice(0, 6)
+      );
+      if (Array.isArray(cur.top10Ids) && cur.top10Ids.length > 0) {
+        saveToStorage('flopshow_top10_ids', cur.top10Ids.slice(0, 10));
+      }
+      if (typeof cur.top10PositionIndex === 'number') {
+        saveToStorage('flopshow_top10_position_index', cur.top10PositionIndex);
+      }
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      window.dispatchEvent(new Event('flopshow_hero_updated'));
+      window.dispatchEvent(new Event('flopshow_top10_updated'));
+    }
+  };
+
   const refreshCatalog = async () => {
     try {
-      const items = await api.content.list({ all: true, limit: 5000 });
-      const normalized = Array.isArray(items) ? items : [];
-      setCatalog(normalized);
-      writeCatalogCache(normalized);
+      const boot = await api.content.getHomeBootstrap();
+      applyHomeBootstrap(boot);
     } catch (err) {
-      console.warn('[Catalog] Failed to load live catalog:', err);
+      console.warn('[Catalog] Failed to load slim home catalog:', err);
     } finally {
       setCatalogLoading(false);
     }
@@ -1325,7 +1366,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         withStartupTimeout(api.content.getPublicSettings(), 5000),
         withStartupTimeout(api.content.getAdsConfig(), 5000),
         withStartupTimeout(api.content.getHomeCuration(), 5000),
-        withStartupTimeout(api.content.list({ all: true, limit: 5000 }), 8000),
+        withStartupTimeout(api.content.getHomeBootstrap().then(b => b.items), 8000),
         withStartupTimeout(api.sources.getPublicConfig(), 5000),
       ]);
       void refreshMonetizationConfig().catch(() => {});

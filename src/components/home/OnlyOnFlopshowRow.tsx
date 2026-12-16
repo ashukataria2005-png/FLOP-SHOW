@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Crown, Sparkles } from 'lucide-react';
 import { ContentItem } from '../../types/content';
 import { isExcludedFromHomeRails } from '../../utils/contentFilters';
+import { optimizeTmdbImageUrl } from '../../utils/tmdbImage';
 
 interface OnlyOnFlopshowRowProps {
   catalog: ContentItem[];
@@ -209,7 +210,9 @@ export const OnlyOnFlopshowRow: React.FC<OnlyOnFlopshowRowProps> = ({ catalog, o
                 border: '1px solid rgba(255, 255, 255, 0.08)',
                 boxShadow: '0 16px 36px rgba(0, 0, 0, 0.7)',
                 scrollSnapAlign: 'start',
-                transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s ease, border-color 0.3s ease'
+                transform: 'translateZ(0)',
+                willChange: 'transform',
+                transition: 'transform 140ms cubic-bezier(0.2, 0, 0, 1), border-color 140ms ease'
               }}
               onMouseEnter={e => {
                 e.currentTarget.style.transform = 'translateY(-6px) scale(1.03)';
@@ -224,9 +227,10 @@ export const OnlyOnFlopshowRow: React.FC<OnlyOnFlopshowRowProps> = ({ catalog, o
             >
               {/* Full Character Art Poster */}
               <img
-                src={item.posterUrl}
+                src={optimizeTmdbImageUrl(item.posterUrl, 'w342')}
                 alt={item.title}
                 loading="lazy"
+                decoding="async"
                 style={{
                   width: '100%',
                   height: '100%',

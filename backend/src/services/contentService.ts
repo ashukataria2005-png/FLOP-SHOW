@@ -268,7 +268,26 @@ export const contentService = {
     return contentRepository.list({
       ...filters,
       status: 'PUBLISHED',
+      includeEpisodeCounts: false,
     });
+  },
+
+  async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {
+    return contentRepository.listHomeBootstrapPool(explicitIds);
+  },
+
+  async searchPaginated(
+    query: string,
+    options: { type?: 'MOVIE' | 'SERIES'; genreSlug?: string; price?: 'all' | 'free' | 'paid'; page?: number; limit?: number } = {}
+  ) {
+    return contentRepository.searchPaginated(query, options);
+  },
+
+  async countPublished(filters: { type?: 'MOVIE' | 'SERIES'; genreSlug?: string; featured?: boolean } = {}): Promise<number> {
+    return getOrLoadCached(
+      `content:count:${filters.type ?? 'all'}:${filters.genreSlug ?? 'all'}:${filters.featured ?? 'any'}`,
+      () => contentRepository.count({ ...filters, status: 'PUBLISHED' })
+    );
   },
 
   async getFeatured(): Promise<ContentRecord[]> {

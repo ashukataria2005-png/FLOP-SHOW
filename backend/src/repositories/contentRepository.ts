@@ -141,6 +141,182 @@ export interface EpisodeRecord {
   updated_at: string;
 }
 
+export async function hydrateContentRecords(
+  records: ContentRecord[],
+  options: { includeEpisodeCounts?: boolean } = {}
+): Promise<ContentRecord[]> {
+  if (records.length === 0) return [];
+  const db = getAdapter();
+  const contentIds = records.map(r => r.id);
+  const placeholders = contentIds.map(() => '?').join(', ');
+  const seriesIds = options.includeEpisodeCounts
+    ? records.filter(r => r.type === 'SERIES').map(r => r.id)
+    : [];
+
+  const genresPromise = db.query(
+    `SELECT cg.content_id, g.name
+     FROM genres g
+     JOIN content_genres cg ON g.id = cg.genre_id
+     WHERE cg.content_id IN (${placeholders})
+     ORDER BY g.name ASC;`,
+    contentIds
+  );
+
+  const epCountsPromise =
+    seriesIds.length > 0
+      ? db
+          .query(
+            `SELECT s.content_id,
+                    COUNT(DISTINCT s.id) as seasons_count,
+                    COUNT(e.id) as episodes_count
+             FROM seasons s
+             LEFT JOIN episodes e ON e.season_id = s.id
+             WHERE s.content_id IN (${seriesIds.map(() => '?').join(', ')})
+             GROUP BY s.content_id;`,
+            seriesIds
+          )
+          .catch(() => ({ rows: [] as any[] }))
+      : Promise.resolve({ rows: [] as any[] });
+
+  const [{ rows: genreRows }, { rows: epCountRows }, defaultPrices] = await Promise.all([
+    genresPromise,
+    epCountsPromise,
+    getDefaultPrices(),
+  ]);
+
+  const genresByContentId = new Map<string, string[]>();
+  for (const gr of genreRows as { content_id: string; name: string }[]) {
+    if (!genresByContentId.has(gr.content_id)) {
+      genresByContentId.set(gr.content_id, []);
+    }
+    genresByContentId.get(gr.content_id)!.push(gr.name);
+  }
+
+  const seriesCountsMap = new Map<string, { seasonsCount: number; episodesCount: number }>();
+  for (const ec of epCountRows as Array<{
+    content_id: string;
+    seasons_count?: number | string;
+    episodes_count?: number | string;
+  }>) {
+    seriesCountsMap.set(ec.content_id, {
+      seasonsCount: Number(ec.seasons_count || 0),
+      episodesCount: Number(ec.episodes_count || 0),
+    });
+  }
+
+  return records.map(r => {
+    const slugKey = (r.slug || '').toLowerCase();
+    const idKey = (r.id || '').toLowerCase();
+    const tmdbId =
+      r.tmdb_id ||
+      CANONICAL_TMDB_MAPPINGS[slugKey]?.externalId ||
+      CANONICAL_TMDB_MAPPINGS[idKey]?.externalId ||
+      null;
+
+    let originCountries: string[] | undefined;
+    let originalLanguage: string | null = null;
+    let studios: string[] | undefined;
+    let networks: string[] | undefined;
+    let productionCompanies: string[] | undefined;
+    let tags: string[] | undefined;
+    let collections: string[] | undefined;
+    let network: string | null = null;
+    let studio: string | null = null;
+    let platform: string | null = null;
+    let ottPlatform: string | null = null;
+    let metaSeasonCount: number | undefined;
+    let metaEpisodeCount: number | undefined;
+
+    const rawExtra = (r as any).mec_extra_json;
+    if (typeof rawExtra === 'string' && rawExtra.trim()) {
+      try {
+        const parsedExtra = JSON.parse(rawExtra) as Record<string, unknown>;
+        if (Array.isArray(parsedExtra.countries)) {
+          originCountries = parsedExtra.countries.map(c => String(c).trim()).filter(Boolean);
+        }
+        if (typeof parsedExtra.originalLanguage === 'string' && parsedExtra.originalLanguage.trim()) {
+          originalLanguage = parsedExtra.originalLanguage.trim();
+        }
+        if (Array.isArray(parsedExtra.studios)) {
+          studios = parsedExtra.studios.map(s => String(s).trim()).filter(Boolean);
+        }
+        if (Array.isArray(parsedExtra.networks)) {
+          networks = parsedExtra.networks.map(s => String(s).trim()).filter(Boolean);
+        } else if (studios && r.type === 'SERIES') {
+          networks = studios;
+        }
+        if (Array.isArray(parsedExtra.productionCompanies)) {
+          productionCompanies = parsedExtra.productionCompanies.map(s => String(s).trim()).filter(Boolean);
+        } else if (studios && r.type === 'MOVIE') {
+          productionCompanies = studios;
+        }
+        if (Array.isArray(parsedExtra.tags)) {
+          tags = parsedExtra.tags.map(s => String(s).trim()).filter(Boolean);
+        }
+        if (Array.isArray(parsedExtra.collections)) {
+          collections = parsedExtra.collections.map(s => String(s).trim()).filter(Boolean);
+        }
+        if (typeof parsedExtra.network === 'string' && parsedExtra.network.trim()) {
+          network = parsedExtra.network.trim();
+        }
+        if (typeof parsedExtra.studio === 'string' && parsedExtra.studio.trim()) {
+          studio = parsedExtra.studio.trim();
+        }
+        if (typeof parsedExtra.platform === 'string' && parsedExtra.platform.trim()) {
+          platform = parsedExtra.platform.trim();
+        }
+        if (typeof parsedExtra.ottPlatform === 'string' && parsedExtra.ottPlatform.trim()) {
+          ottPlatform = parsedExtra.ottPlatform.trim();
+        }
+        if (typeof parsedExtra.seasonCount === 'number' && parsedExtra.seasonCount > 0) {
+          metaSeasonCount = parsedExtra.seasonCount;
+        }
+        if (typeof parsedExtra.episodeCount === 'number' && parsedExtra.episodeCount > 0) {
+          metaEpisodeCount = parsedExtra.episodeCount;
+        }
+      } catch {
+        // ignore malformed metadata extra_json
+      }
+    }
+
+    const dbCounts = r.type === 'SERIES' ? seriesCountsMap.get(r.id) : undefined;
+    const resolvedSeasonsCount =
+      r.type === 'SERIES'
+        ? (dbCounts && dbCounts.seasonsCount > 0 ? dbCounts.seasonsCount : metaSeasonCount)
+        : undefined;
+    const resolvedEpisodesCount =
+      r.type === 'SERIES'
+        ? (dbCounts && dbCounts.episodesCount > 0 ? dbCounts.episodesCount : metaEpisodeCount)
+        : undefined;
+
+    const priced = resolveContentPricing(
+      {
+        ...r,
+        tmdb_id: tmdbId,
+        genres: genresByContentId.get(r.id) || [],
+      },
+      defaultPrices
+    );
+
+    return {
+      ...priced,
+      ...(resolvedSeasonsCount ? { seasonsCount: resolvedSeasonsCount } : {}),
+      ...(resolvedEpisodesCount !== undefined ? { episodesCount: resolvedEpisodesCount } : {}),
+      ...(originCountries ? { originCountries } : {}),
+      ...(originalLanguage ? { originalLanguage } : {}),
+      ...(studios && studios.length > 0 ? { studios } : {}),
+      ...(networks && networks.length > 0 ? { networks } : {}),
+      ...(productionCompanies && productionCompanies.length > 0 ? { productionCompanies } : {}),
+      ...(tags && tags.length > 0 ? { tags } : {}),
+      ...(collections && collections.length > 0 ? { collections } : {}),
+      ...(network ? { network } : {}),
+      ...(studio ? { studio } : {}),
+      ...(platform ? { platform } : {}),
+      ...(ottPlatform ? { ottPlatform } : {}),
+    };
+  });
+}
+
 export const contentRepository = {
   getDefaultPrices,
   resolveContentPricing,
@@ -157,6 +333,7 @@ export const contentRepository = {
       limit?: number;
       offset?: number;
       all?: boolean;
+      includeEpisodeCounts?: boolean;
     } = {}
   ): Promise<ContentRecord[]> {
     const executeQuery = async (): Promise<ContentRecord[]> => {
@@ -253,172 +430,8 @@ export const contentRepository = {
         rows = result.rows as any[];
       }
 
-      const records = rows as ContentRecord[];
-      if (records.length === 0) return [];
-
-      // Batch fetch genres and series episode counts cleanly
-      const contentIds = records.map(r => r.id);
-      const placeholders = contentIds.map(() => '?').join(', ');
-      const seriesIds = records.filter(r => r.type === 'SERIES').map(r => r.id);
-
-      const genresPromise = db.query(
-        `SELECT cg.content_id, g.name
-         FROM genres g
-         JOIN content_genres cg ON g.id = cg.genre_id
-         WHERE cg.content_id IN (${placeholders})
-         ORDER BY g.name ASC;`,
-        contentIds
-      );
-
-      const epCountsPromise =
-        seriesIds.length > 0
-          ? db
-              .query(
-                `SELECT s.content_id,
-                        COUNT(DISTINCT s.id) as seasons_count,
-                        COUNT(e.id) as episodes_count
-                 FROM seasons s
-                 LEFT JOIN episodes e ON e.season_id = s.id
-                 WHERE s.content_id IN (${seriesIds.map(() => '?').join(', ')})
-                 GROUP BY s.content_id;`,
-                seriesIds
-              )
-              .catch(() => ({ rows: [] as any[] }))
-          : Promise.resolve({ rows: [] as any[] });
-
-      const [{ rows: genreRows }, { rows: epCountRows }, defaultPrices] = await Promise.all([
-        genresPromise,
-        epCountsPromise,
-        getDefaultPrices(),
-      ]);
-
-      const genresByContentId = new Map<string, string[]>();
-      for (const gr of genreRows as { content_id: string; name: string }[]) {
-        if (!genresByContentId.has(gr.content_id)) {
-          genresByContentId.set(gr.content_id, []);
-        }
-        genresByContentId.get(gr.content_id)!.push(gr.name);
-      }
-
-      const seriesCountsMap = new Map<string, { seasonsCount: number; episodesCount: number }>();
-      for (const ec of epCountRows as Array<{
-        content_id: string;
-        seasons_count?: number | string;
-        episodes_count?: number | string;
-      }>) {
-        seriesCountsMap.set(ec.content_id, {
-          seasonsCount: Number(ec.seasons_count || 0),
-          episodesCount: Number(ec.episodes_count || 0),
-        });
-      }
-
-      return records.map(r => {
-        const slugKey = (r.slug || '').toLowerCase();
-        const idKey = (r.id || '').toLowerCase();
-        const tmdbId =
-          r.tmdb_id ||
-          CANONICAL_TMDB_MAPPINGS[slugKey]?.externalId ||
-          CANONICAL_TMDB_MAPPINGS[idKey]?.externalId ||
-          null;
-
-        let originCountries: string[] | undefined;
-        let originalLanguage: string | null = null;
-        let studios: string[] | undefined;
-        let networks: string[] | undefined;
-        let productionCompanies: string[] | undefined;
-        let tags: string[] | undefined;
-        let collections: string[] | undefined;
-        let network: string | null = null;
-        let studio: string | null = null;
-        let platform: string | null = null;
-        let ottPlatform: string | null = null;
-        let metaSeasonCount: number | undefined;
-        let metaEpisodeCount: number | undefined;
-
-        const rawExtra = (r as any).mec_extra_json;
-        if (typeof rawExtra === 'string' && rawExtra.trim()) {
-          try {
-            const parsedExtra = JSON.parse(rawExtra) as Record<string, unknown>;
-            if (Array.isArray(parsedExtra.countries)) {
-              originCountries = parsedExtra.countries.map(c => String(c).trim()).filter(Boolean);
-            }
-            if (typeof parsedExtra.originalLanguage === 'string' && parsedExtra.originalLanguage.trim()) {
-              originalLanguage = parsedExtra.originalLanguage.trim();
-            }
-            if (Array.isArray(parsedExtra.studios)) {
-              studios = parsedExtra.studios.map(s => String(s).trim()).filter(Boolean);
-            }
-            if (Array.isArray(parsedExtra.networks)) {
-              networks = parsedExtra.networks.map(s => String(s).trim()).filter(Boolean);
-            } else if (studios && r.type === 'SERIES') {
-              networks = studios;
-            }
-            if (Array.isArray(parsedExtra.productionCompanies)) {
-              productionCompanies = parsedExtra.productionCompanies.map(s => String(s).trim()).filter(Boolean);
-            } else if (studios && r.type === 'MOVIE') {
-              productionCompanies = studios;
-            }
-            if (Array.isArray(parsedExtra.tags)) {
-              tags = parsedExtra.tags.map(s => String(s).trim()).filter(Boolean);
-            }
-            if (Array.isArray(parsedExtra.collections)) {
-              collections = parsedExtra.collections.map(s => String(s).trim()).filter(Boolean);
-            }
-            if (typeof parsedExtra.network === 'string' && parsedExtra.network.trim()) {
-              network = parsedExtra.network.trim();
-            }
-            if (typeof parsedExtra.studio === 'string' && parsedExtra.studio.trim()) {
-              studio = parsedExtra.studio.trim();
-            }
-            if (typeof parsedExtra.platform === 'string' && parsedExtra.platform.trim()) {
-              platform = parsedExtra.platform.trim();
-            }
-            if (typeof parsedExtra.ottPlatform === 'string' && parsedExtra.ottPlatform.trim()) {
-              ottPlatform = parsedExtra.ottPlatform.trim();
-            }
-            if (typeof parsedExtra.seasonCount === 'number' && parsedExtra.seasonCount > 0) {
-              metaSeasonCount = parsedExtra.seasonCount;
-            }
-            if (typeof parsedExtra.episodeCount === 'number' && parsedExtra.episodeCount > 0) {
-              metaEpisodeCount = parsedExtra.episodeCount;
-            }
-          } catch {
-            // ignore malformed metadata extra_json
-          }
-        }
-
-        const dbCounts = r.type === 'SERIES' ? seriesCountsMap.get(r.id) : undefined;
-        const resolvedSeasonsCount =
-          r.type === 'SERIES'
-            ? (dbCounts && dbCounts.seasonsCount > 0 ? dbCounts.seasonsCount : metaSeasonCount)
-            : undefined;
-        const resolvedEpisodesCount =
-          r.type === 'SERIES'
-            ? (dbCounts && dbCounts.episodesCount > 0 ? dbCounts.episodesCount : metaEpisodeCount)
-            : undefined;
-
-        const priced = resolveContentPricing({
-          ...r,
-          tmdb_id: tmdbId,
-          genres: genresByContentId.get(r.id) || []
-        }, defaultPrices);
-
-        return {
-          ...priced,
-          ...(resolvedSeasonsCount ? { seasonsCount: resolvedSeasonsCount } : {}),
-          ...(resolvedEpisodesCount !== undefined ? { episodesCount: resolvedEpisodesCount } : {}),
-          ...(originCountries ? { originCountries } : {}),
-          ...(originalLanguage ? { originalLanguage } : {}),
-          ...(studios && studios.length > 0 ? { studios } : {}),
-          ...(networks && networks.length > 0 ? { networks } : {}),
-          ...(productionCompanies && productionCompanies.length > 0 ? { productionCompanies } : {}),
-          ...(tags && tags.length > 0 ? { tags } : {}),
-          ...(collections && collections.length > 0 ? { collections } : {}),
-          ...(network ? { network } : {}),
-          ...(studio ? { studio } : {}),
-          ...(platform ? { platform } : {}),
-          ...(ottPlatform ? { ottPlatform } : {}),
-        };
+      return hydrateContentRecords(rows as ContentRecord[], {
+        includeEpisodeCounts: Boolean(filters.includeEpisodeCounts),
       });
     };
 
@@ -435,8 +448,108 @@ export const contentRepository = {
       sortBy: filters.sortBy ?? null,
       limit: filters.all ? 'all' : (filters.limit ?? 1000),
       offset: filters.offset ?? 0,
+      epCounts: Boolean(filters.includeEpisodeCounts),
     })}`;
     return getOrLoadCached(cacheKey, executeQuery);
+  },
+
+  /**
+   * Builds a lightweight ~220-title Home Page bootstrap pool instead of shipping all 5,500+
+   * records on startup. Always preserves explicit curated/Hero/Top10/Trending IDs plus top
+   * eligible Hindi >=2020, International >=2016, Free, and Brand/Studio collection items.
+   */
+  async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {
+    const cleanExplicit = Array.from(new Set(explicitIds.map(id => String(id || '').trim()).filter(Boolean)));
+    const cacheKey = `content:home_pool:${cleanExplicit.slice(0, 60).join(',')}`;
+    return getOrLoadCached(cacheKey, async () => {
+      const db = getAdapter();
+      const publishedCond = `(c.status = 'PUBLISHED' OR c.status IS NULL OR c.status = 'ACTIVE' OR LOWER(c.status) = 'published' OR c.status = '')`;
+      const baseCols = `
+        c.id, c.type, c.title, c.slug, c.poster, c.backdrop, c.price, c.custom_price,
+        c.language, c.release_year, c.status, c.featured, c.trending_position, c.display_priority,
+        c.category_label, c.tagline, c.description, c.rating, c.is_hero, c.tmdb_id,
+        mec.extra_json as mec_extra_json
+      `;
+
+      const rowBuckets = await Promise.all([
+        // 1. Explicit curated / hero / featured / trending IDs
+        cleanExplicit.length > 0
+          ? db.query(
+              `SELECT ${baseCols} FROM content c
+               LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+               WHERE ${publishedCond}
+                 AND (c.id IN (${cleanExplicit.map(() => '?').join(', ')}) OR c.is_hero = 1 OR c.trending_position IS NOT NULL OR c.featured = 1)
+               LIMIT 140;`,
+              cleanExplicit
+            ).catch(() => ({ rows: [] as any[] }))
+          : db.query(
+              `SELECT ${baseCols} FROM content c
+               LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+               WHERE ${publishedCond}
+                 AND (c.is_hero = 1 OR c.trending_position IS NOT NULL OR c.featured = 1)
+               LIMIT 60;`
+            ).catch(() => ({ rows: [] as any[] })),
+
+        // 2. Top Hindi >= 2020 movies & series (prioritize 2023-2026)
+        db.query(
+          `SELECT ${baseCols} FROM content c
+           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+           WHERE ${publishedCond}
+             AND c.release_year >= 2020
+             AND (LOWER(COALESCE(c.language, '')) IN ('hi', 'hindi')
+                  OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"originallanguage":"hi"%')
+           ORDER BY c.release_year DESC, c.rating DESC
+           LIMIT 90;`
+        ).catch(() => ({ rows: [] as any[] })),
+
+        // 3. Top modern International titles >= 2016
+        db.query(
+          `SELECT ${baseCols} FROM content c
+           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+           WHERE ${publishedCond}
+             AND c.release_year >= 2016
+           ORDER BY c.rating DESC, c.release_year DESC
+           LIMIT 95;`
+        ).catch(() => ({ rows: [] as any[] })),
+
+        // 4. Free titles
+        db.query(
+          `SELECT ${baseCols} FROM content c
+           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+           WHERE ${publishedCond} AND c.price = 0
+           ORDER BY c.release_year DESC, c.rating DESC
+           LIMIT 35;`
+        ).catch(() => ({ rows: [] as any[] })),
+
+        // 5. Franchise / Brand / Network titles (HBO, Marvel, DC, Spider-Man, Disney, Warner, Paramount, Universal, Sony)
+        db.query(
+          `SELECT ${baseCols} FROM content c
+           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+           WHERE ${publishedCond}
+             AND (
+               LOWER(COALESCE(mec.extra_json, '')) ~ '(hbo|marvel|dc entertainment|dc studios|dc comics|spider-man|spider-verse|warner|universal|columbia|tristar|sony|paramount|disney|pixar)'
+               OR LOWER(c.title) LIKE '%spider-man%'
+               OR LOWER(c.title) LIKE '%avengers%'
+               OR LOWER(c.title) LIKE '%batman%'
+             )
+           ORDER BY c.rating DESC, c.release_year DESC
+           LIMIT 65;`
+        ).catch(() => ({ rows: [] as any[] })),
+      ]);
+
+      const dedupedMap = new Map<string, ContentRecord>();
+      for (const bucket of rowBuckets) {
+        for (const r of (bucket.rows || []) as ContentRecord[]) {
+          if (r && r.id && !dedupedMap.has(r.id)) {
+            dedupedMap.set(r.id, r);
+          }
+          if (dedupedMap.size >= 245) break;
+        }
+        if (dedupedMap.size >= 245) break;
+      }
+
+      return hydrateContentRecords(Array.from(dedupedMap.values()), { includeEpisodeCounts: false });
+    });
   },
 
   async count(
@@ -525,31 +638,61 @@ export const contentRepository = {
 
   async search(
     query: string,
-    options: { type?: 'MOVIE' | 'SERIES'; genreSlug?: string } = {}
+    options: { type?: 'MOVIE' | 'SERIES'; genreSlug?: string; price?: 'all' | 'free' | 'paid'; page?: number; limit?: number } = {}
   ): Promise<ContentRecord[]> {
+    const result = await this.searchPaginated(query, options);
+    return result.items;
+  },
+
+  async searchPaginated(
+    query: string,
+    options: { type?: 'MOVIE' | 'SERIES'; genreSlug?: string; price?: 'all' | 'free' | 'paid'; page?: number; limit?: number } = {}
+  ): Promise<{ items: ContentRecord[]; total: number; page: number; limit: number; hasMore: boolean; freeCount: number }> {
     const db = getAdapter();
     const joinParams: (string | number)[] = [];
-    const whereConditions: string[] = ["(c.status = 'PUBLISHED' OR c.status IS NULL OR c.status = 'ACTIVE' OR LOWER(c.status) = 'published' OR c.status = '')"];
+    const whereConditions: string[] = [
+      "(c.status = 'PUBLISHED' OR c.status IS NULL OR c.status = 'ACTIVE' OR LOWER(c.status) = 'published' OR c.status = '')",
+    ];
     const whereParams: (string | number)[] = [];
 
-    let genreJoin = '';
-    if (options.genreSlug && options.genreSlug.toLowerCase() !== 'all') {
-      genreJoin = `
-        JOIN content_genres cg ON c.id = cg.content_id
-        JOIN genres g ON cg.genre_id = g.id AND (g.slug = ? OR g.name = ?)
-      `;
-      joinParams.push(options.genreSlug.toLowerCase(), options.genreSlug);
+    const BRAND_OR_NETWORK_SLUGS = new Set([
+      'marvel', 'dc', 'hbo', 'spider-man', 'spiderman',
+      'warner bros.', 'warner bros', 'universal pictures', 'universal',
+      'sony pictures', 'sony', 'paramount pictures', 'paramount', 'disney',
+    ]);
+
+    let genreWhere = '';
+    const cleanGenre = (options.genreSlug || '').trim();
+    if (cleanGenre && cleanGenre.toLowerCase() !== 'all') {
+      if (BRAND_OR_NETWORK_SLUGS.has(cleanGenre.toLowerCase())) {
+        const kw = `%${cleanGenre.toLowerCase().replace(/\./g, '')}%`;
+        whereConditions.push(
+          `(LOWER(c.title) LIKE ? OR LOWER(COALESCE(c.description, '')) LIKE ? OR LOWER(COALESCE(mec.extra_json, '')) LIKE ?)`
+        );
+        whereParams.push(kw, kw, kw);
+      } else {
+        genreWhere = `EXISTS (
+          SELECT 1 FROM content_genres cg
+          JOIN genres g ON cg.genre_id = g.id
+          WHERE cg.content_id = c.id AND (LOWER(g.slug) = ? OR LOWER(g.name) = ?)
+        )`;
+        whereConditions.push(genreWhere);
+        whereParams.push(cleanGenre.toLowerCase(), cleanGenre.toLowerCase());
+      }
     }
 
-    if (query.trim() !== '') {
+    const cleanQuery = query.trim().toLowerCase();
+    if (cleanQuery !== '') {
       whereConditions.push(`(
         LOWER(c.title) LIKE ? OR
-        LOWER(c.description) LIKE ? OR
-        LOWER(c.director) LIKE ? OR
-        LOWER(c.cast_json) LIKE ?
+        LOWER(COALESCE(c.description, '')) LIKE ? OR
+        LOWER(COALESCE(c.director, '')) LIKE ? OR
+        LOWER(COALESCE(c.cast_json, '')) LIKE ? OR
+        LOWER(COALESCE(c.slug, '')) LIKE ? OR
+        CAST(COALESCE(c.tmdb_id, '') AS TEXT) LIKE ?
       )`);
-      const term = `%${query.trim().toLowerCase()}%`;
-      whereParams.push(term, term, term, term);
+      const term = `%${cleanQuery}%`;
+      whereParams.push(term, term, term, term, term, term);
     }
 
     if (options.type) {
@@ -557,23 +700,60 @@ export const contentRepository = {
       whereParams.push(options.type);
     }
 
+    if (options.price === 'free') {
+      whereConditions.push('c.price = 0');
+    } else if (options.price === 'paid') {
+      whereConditions.push('c.price > 0');
+    }
+
+    const limit = Math.min(100, Math.max(1, Math.trunc(Number(options.limit ?? 30) || 30)));
+    const page = Math.max(1, Math.trunc(Number(options.page ?? 1) || 1));
+    const offset = (page - 1) * limit;
+
     const whereClause = `WHERE ${whereConditions.join(' AND ')}`;
-    const sql = `
-      SELECT DISTINCT c.*
+    const prefixTerm = cleanQuery ? `${cleanQuery}%` : '';
+
+    const countSql = `
+      SELECT COUNT(*) AS total,
+             SUM(CASE WHEN c.price = 0 THEN 1 ELSE 0 END) AS free_count
       FROM content c
-      ${genreJoin}
-      ${whereClause}
-      ORDER BY c.featured DESC, c.release_year DESC;
+      LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+      ${whereClause};
     `;
 
-    const allParams = [...joinParams, ...whereParams];
-    const { rows } = await db.query(sql, allParams);
-    const records = rows as ContentRecord[];
-    const defaultPrices = await getDefaultPrices();
-    return Promise.all(records.map(async r => resolveContentPricing({
-      ...r,
-      genres: await contentRepository.getGenresForContent(r.id),
-    }, defaultPrices)));
+    const orderExpr = cleanQuery
+      ? `CASE WHEN LOWER(c.title) LIKE ? THEN 0 ELSE 1 END, c.featured DESC, c.rating DESC, c.release_year DESC`
+      : `c.featured DESC, c.rating DESC, c.release_year DESC`;
+
+    const dataSql = `
+      SELECT c.*, mec.extra_json AS mec_extra_json
+      FROM content c
+      LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+      ${whereClause}
+      ORDER BY ${orderExpr}
+      LIMIT ? OFFSET ?;
+    `;
+
+    const baseParams = [...joinParams, ...whereParams];
+    const dataParams = cleanQuery ? [...baseParams, prefixTerm, limit, offset] : [...baseParams, limit, offset];
+
+    const [{ rows: countRows }, { rows: dataRows }] = await Promise.all([
+      db.query(countSql, baseParams),
+      db.query(dataSql, dataParams),
+    ]);
+
+    const total = Number((countRows[0] as any)?.total || 0);
+    const freeCount = Number((countRows[0] as any)?.free_count || 0);
+    const items = await hydrateContentRecords(dataRows as ContentRecord[], { includeEpisodeCounts: false });
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      hasMore: offset + items.length < total,
+      freeCount,
+    };
   },
 
   async getGenresForContent(contentId: string): Promise<string[]> {

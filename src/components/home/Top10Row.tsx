@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Flame } from 'lucide-react';
 import { ContentItem } from '../../types/content';
 import { getResolvedTop10 } from '../../utils/top10Rotation';
 import { isExcludedFromHomeRails } from '../../utils/contentFilters';
+import { optimizeTmdbImageUrl } from '../../utils/tmdbImage';
 
 interface Top10RowProps {
   catalog: ContentItem[];
@@ -218,7 +219,9 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideI
                   cursor: 'pointer',
                   position: 'relative',
                   scrollSnapAlign: 'start',
-                  transition: 'transform 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+                  transition: 'transform 140ms cubic-bezier(0.2, 0, 0, 1)',
+                  transform: 'translateZ(0)',
+                  willChange: 'transform',
                   paddingRight: '8px'
                 }}
                 onMouseEnter={e => {
@@ -255,9 +258,10 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideI
                   }}
                 >
                   <img
-                    src={item.posterUrl}
+                    src={optimizeTmdbImageUrl(item.posterUrl, 'w342')}
                     alt={item.title}
                     loading="lazy"
+                    decoding="async"
                     style={{
                       width: '100%',
                       height: '100%',

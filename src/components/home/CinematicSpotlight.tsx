@@ -1,5 +1,6 @@
 import React from 'react';
 import { ContentItem } from '../../types/content';
+import { optimizeTmdbImageUrl } from '../../utils/tmdbImage';
 
 interface CinematicSpotlightProps {
   item: ContentItem | null | undefined;
@@ -9,7 +10,7 @@ interface CinematicSpotlightProps {
 export const CinematicSpotlight: React.FC<CinematicSpotlightProps> = ({ item, onViewDetails }) => {
   if (!item) return null;
 
-  const backdropSrc = item.backdropUrl || item.posterUrl;
+  const backdropSrc = optimizeTmdbImageUrl(item.backdropUrl || item.posterUrl, 'w780');
 
   // Retrieve admin configured overlay darkness opacity (0-100%, default 45%) and brightness (50-150%, default 100%)
   let overlayDarkness = 45;
@@ -66,23 +67,25 @@ export const CinematicSpotlight: React.FC<CinematicSpotlightProps> = ({ item, on
         border: '1px solid rgba(255, 255, 255, 0.08)',
         boxShadow: '0 20px 60px rgba(0, 0, 0, 0.8), inset 0 0 100px rgba(0, 0, 0, 0.4)',
         cursor: onViewDetails ? 'pointer' : 'default',
-        transition: 'transform 0.3s ease, box-shadow 0.3s ease'
+        transform: 'translateZ(0)',
+        willChange: 'transform',
+        transition: 'transform 140ms cubic-bezier(0.2, 0, 0, 1)'
       }}
       onMouseEnter={(e) => {
         if (onViewDetails) {
-          e.currentTarget.style.transform = 'scale(1.008)';
-          e.currentTarget.style.boxShadow = '0 24px 72px rgba(0, 0, 0, 0.9), inset 0 0 100px rgba(0, 0, 0, 0.4), 0 0 0 2px rgba(245, 197, 24, 0.25)';
+          e.currentTarget.style.transform = 'scale(1.008) translateZ(0)';
         }
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.transform = 'scale(1)';
-        e.currentTarget.style.boxShadow = '0 20px 60px rgba(0, 0, 0, 0.8), inset 0 0 100px rgba(0, 0, 0, 0.4)';
+        e.currentTarget.style.transform = 'scale(1) translateZ(0)';
       }}
     >
       {/* Title-specific Artwork Backdrop with dynamic brightness */}
       <img
         src={backdropSrc}
         alt={item.title}
+        loading="lazy"
+        decoding="async"
         style={{
           position: 'absolute',
           inset: 0,

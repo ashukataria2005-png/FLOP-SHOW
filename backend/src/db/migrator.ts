@@ -1039,7 +1039,51 @@ async function runPostgresMigrations(): Promise<MigrationResult> {
       }
     }
 
-    return { applied: appliedNow, total: 19 };
+    // Apply incremental 025_performance_indexes for PostgreSQL if not already applied
+    const perfIndexesVersion = '025_performance_indexes';
+    if (!appliedSet.has(perfIndexesVersion)) {
+      console.log('[PostgreSQL] Applying migration: 025_performance_indexes...');
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          CREATE INDEX IF NOT EXISTS idx_content_type_lang_year_rating
+            ON content(type, language, release_year DESC, rating DESC);
+
+          CREATE INDEX IF NOT EXISTS idx_content_status_year_rating
+            ON content(status, release_year DESC, rating DESC);
+
+          CREATE INDEX IF NOT EXISTS idx_content_tmdb_id
+            ON content(tmdb_id);
+
+          CREATE INDEX IF NOT EXISTS idx_content_slug
+            ON content(slug);
+
+          CREATE INDEX IF NOT EXISTS idx_seasons_content_season
+            ON seasons(content_id, season_number);
+
+          CREATE INDEX IF NOT EXISTS idx_episodes_season_ep
+            ON episodes(season_id, episode_number);
+
+          CREATE INDEX IF NOT EXISTS idx_purchases_user_status_exp
+            ON purchases(user_id, status, expires_at);
+
+          CREATE INDEX IF NOT EXISTS idx_watch_passes_user_status_exp
+            ON watch_passes(user_id, status, expires_at);
+
+          INSERT INTO schema_migrations (version, name, applied_at)
+          VALUES ('${perfIndexesVersion}', '025_performance_indexes.sql', NOW()::TEXT)
+          ON CONFLICT (version) DO NOTHING;
+        `);
+        await client.query('COMMIT');
+        appliedNow.push('025_performance_indexes.sql');
+        console.log('✓ [PostgreSQL] Migration 025_performance_indexes applied.');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { applied: appliedNow, total: 20 };
   } finally {
     client.release();
     await pool.end();

@@ -3,6 +3,7 @@ import { ContentItem } from '../../types/content';
 import { Badge } from '../common/Badge';
 import { useApp } from '../../context/AppContext';
 import { Play } from 'lucide-react';
+import { optimizeTmdbImageUrl } from '../../utils/tmdbImage';
 
 interface ContentCardProps {
   item: ContentItem;
@@ -27,6 +28,8 @@ export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSel
         flexShrink: 0,
         cursor: 'pointer',
         userSelect: 'none',
+        transform: 'translateZ(0)',
+        willChange: 'transform',
         transition: 'transform var(--transition-normal)'
       }}
     >
@@ -42,13 +45,14 @@ export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSel
           backgroundColor: 'var(--bg-surface)',
           border: '1px solid rgba(255, 255, 255, 0.08)',
           boxShadow: compact ? '0 4px 12px rgba(0, 0, 0, 0.35)' : '0 8px 24px rgba(0, 0, 0, 0.45)',
-          transition: 'all var(--transition-normal)'
+          transition: 'transform var(--transition-normal), border-color var(--transition-normal)'
         }}
       >
         <img
-          src={item.posterUrl}
+          src={optimizeTmdbImageUrl(item.posterUrl, 'w342')}
           alt={item.title}
           loading="lazy"
+          decoding="async"
           style={{
             width: '100%',
             height: '100%',

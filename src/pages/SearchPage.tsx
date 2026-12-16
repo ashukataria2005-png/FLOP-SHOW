@@ -3,7 +3,8 @@ import { GENRE_LIST } from '../data/catalog';
 import { ContentItem } from '../types/content';
 import { ContentCard } from '../components/cards/ContentCard';
 import { useApp } from '../context/AppContext';
-import { Search as SearchIcon, X, Film, Tv, Gift, Clock } from 'lucide-react';
+import { api } from '../services/api';
+import { Search as SearchIcon, X, Film, Tv, Gift, Clock, Loader2 } from 'lucide-react';
 
 interface SearchPageProps {
   onSelectItem: (item: ContentItem) => void;
@@ -21,6 +22,68 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
   const [priceFilter, setPriceFilter] = useState<'all' | 'free' | 'paid'>(() => {
     return initialFilter === 'free' ? 'free' : 'all';
   });
+
+  // Debounced search + server-side pagination state
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [serverItems, setServerItems] = useState<ContentItem[] | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(0);
+  const [serverFreeCount, setServerFreeCount] = useState<number>(0);
+  const [serverHasMore, setServerHasMore] = useState<boolean>(false);
+  const [serverLoading, setServerLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [typeFilter, selectedGenre, priceFilter]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setServerLoading(true);
+    api.content
+      .searchPaginated(debouncedQuery.trim(), {
+        type: typeFilter === 'movie' ? 'MOVIE' : typeFilter === 'series' ? 'SERIES' : undefined,
+        genre: selectedGenre !== 'All' ? selectedGenre : undefined,
+        price: priceFilter,
+        page,
+        limit: 30,
+      })
+      .then(res => {
+        if (cancelled) return;
+        setServerTotal(res.total);
+        if (res.freeCount > 0) setServerFreeCount(res.freeCount);
+        setServerHasMore(res.hasMore);
+        setServerItems(prev => {
+          if (page <= 1 || !prev) return res.items;
+          const seen = new Set(prev.map(i => i.id));
+          const merged = [...prev];
+          for (const it of res.items) {
+            if (!seen.has(it.id)) {
+              seen.add(it.id);
+              merged.push(it);
+            }
+          }
+          return merged;
+        });
+      })
+      .catch(() => {
+        if (!cancelled && page === 1) setServerItems(null);
+      })
+      .finally(() => {
+        if (!cancelled) setServerLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, typeFilter, selectedGenre, priceFilter, page]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -58,27 +121,19 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
     }
   }, [initialFilter]);
 
-  // Filter & prioritize purchased + in-progress Continue Watching items first
-  const filteredItems = useMemo(() => {
+  // Filter local home pool for instant feedback, then display authoritative server-paginated results
+  const localFilteredItems = useMemo(() => {
     const matched = activeCatalog.filter(item => {
-      // Query match (title, cast, director, description)
       const matchesQuery =
         query.trim() === '' ||
         item.title.toLowerCase().includes(query.toLowerCase()) ||
         (item.tmdbId && String(item.tmdbId) === query.trim()) ||
-        (item.tmdb_id && String(item.tmdb_id) === query.trim()) ||
-        (item.cast && item.cast.some(c => c.toLowerCase().includes(query.toLowerCase()))) ||
-        (item.director && item.director.toLowerCase().includes(query.toLowerCase()));
+        (item.tmdb_id && String(item.tmdb_id) === query.trim());
 
-      // Type match
       const matchesType = typeFilter === 'all' || item.type === typeFilter;
-
-      // Genre match (case-insensitive)
       const matchesGenre =
         selectedGenre === 'All' ||
         (Array.isArray(item.genres) && item.genres.some(g => g.toLowerCase() === selectedGenre.toLowerCase()));
-
-      // Price / Free match
       const isItemFree = Boolean(item.isFree || item.price === 0);
       const matchesPrice =
         priceFilter === 'all' ||
@@ -87,7 +142,11 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
 
       return matchesQuery && matchesType && matchesGenre && matchesPrice;
     });
+    return matched.slice(0, 30);
+  }, [query, typeFilter, selectedGenre, priceFilter, activeCatalog]);
 
+  const filteredItems = useMemo(() => {
+    const source = serverItems !== null ? serverItems : localFilteredItems;
     const ownedSet = new Set(purchases.filter(p => !p.isExpired).map(p => p.contentId));
     const continueSet = new Set(
       watchProgress
@@ -98,7 +157,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
     const priority: ContentItem[] = [];
     const rest: ContentItem[] = [];
     const seen = new Set<string>();
-    for (const item of matched) {
+    for (const item of source) {
       if (seen.has(item.id)) continue;
       seen.add(item.id);
       if (ownedSet.has(item.id) || continueSet.has(item.id)) {
@@ -108,11 +167,12 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
       }
     }
     return [...priority, ...rest];
-  }, [query, typeFilter, selectedGenre, priceFilter, activeCatalog, purchases, watchProgress]);
+  }, [serverItems, localFilteredItems, purchases, watchProgress]);
 
-  const freeItems = useMemo(() => {
-    return activeCatalog.filter(item => item.isFree || item.price === 0);
-  }, [activeCatalog]);
+  const freeCountDisplay = useMemo(() => {
+    if (serverFreeCount > 0) return serverFreeCount;
+    return activeCatalog.filter(item => item.isFree || item.price === 0).length;
+  }, [serverFreeCount, activeCatalog]);
 
   return (
     <div style={{ padding: '24px 20px', maxWidth: 'var(--max-width)', margin: '0 auto' }}>
@@ -301,7 +361,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
           }}
         >
           <Gift size={15} />
-          <span>100% Free ({freeItems.length})</span>
+          <span>100% Free ({freeCountDisplay})</span>
         </button>
 
         <button
@@ -322,7 +382,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
       </div>
 
       {/* Free Content Highlight Banner (when browsing all content) */}
-      {query === '' && priceFilter === 'all' && freeItems.length > 0 && (
+      {query === '' && priceFilter === 'all' && freeCountDisplay > 0 && (
         <div
           style={{
             display: 'flex',
@@ -344,7 +404,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
                 Dedicated 100% Free Section
               </div>
               <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                {freeItems.length} titles are currently completely free to stream without payments.
+                {freeCountDisplay} titles are currently completely free to stream without payments.
               </div>
             </div>
           </div>
@@ -410,12 +470,13 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)'
         }}
       >
-        <span style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>
+        <span style={{ fontSize: '14px', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           {priceFilter === 'free' && (
-            <span style={{ color: '#10B981', fontWeight: 700, marginRight: '6px' }}>[100% FREE]</span>
+            <span style={{ color: '#10B981', fontWeight: 700 }}>[100% FREE]</span>
           )}
-          Found <strong style={{ color: '#FFFFFF' }}>{filteredItems.length}</strong> title
-          {filteredItems.length === 1 ? '' : 's'}
+          Found <strong style={{ color: '#FFFFFF' }}>{serverItems !== null ? serverTotal : filteredItems.length}</strong> title
+          {(serverItems !== null ? serverTotal : filteredItems.length) === 1 ? '' : 's'}
+          {serverLoading && <Loader2 size={14} className="animate-spin" color="var(--brand-gold)" />}
         </span>
 
         {(query || typeFilter !== 'all' || selectedGenre !== 'All' || priceFilter !== 'all') && (
@@ -435,19 +496,42 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
 
       {/* Results Grid - Compact 3-4 cards per row on mobile (< 640px) */}
       {filteredItems.length > 0 ? (
-        <div className="search-results-grid">
-          {filteredItems.map(item => (
-            <ContentCard
-              key={item.id}
-              item={item}
-              compact
-              onSelect={selected => {
-                if (query.trim()) addSearchHistory(query.trim());
-                onSelectItem(selected);
-              }}
-            />
-          ))}
-        </div>
+        <>
+          <div className="search-results-grid">
+            {filteredItems.map(item => (
+              <ContentCard
+                key={item.id}
+                item={item}
+                compact
+                onSelect={selected => {
+                  if (query.trim()) addSearchHistory(query.trim());
+                  onSelectItem(selected);
+                }}
+              />
+            ))}
+          </div>
+
+          {serverHasMore && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: '28px' }}>
+              <button
+                type="button"
+                disabled={serverLoading}
+                onClick={() => setPage(prev => prev + 1)}
+                className="btn btn-secondary btn-lg"
+                style={{ minWidth: '200px', gap: '8px' }}
+              >
+                {serverLoading ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    <span>Loading more...</span>
+                  </>
+                ) : (
+                  <span>Load More ({filteredItems.length} of {serverTotal})</span>
+                )}
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         /* No-results empty state */
         <div

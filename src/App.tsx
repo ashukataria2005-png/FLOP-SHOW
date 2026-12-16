@@ -1,62 +1,88 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { api } from './services/api';
 import { Header } from './components/navigation/Header';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DiscoverPage } from './pages/DiscoverPage';
-import { SearchPage } from './pages/SearchPage';
-import { DetailsPage } from './pages/DetailsPage';
-import { LibraryPage } from './pages/LibraryPage';
-import { PlansPage } from './pages/PlansPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { AdminLayout } from './pages/admin/AdminLayout';
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
-import { AdminContentPage } from './pages/admin/AdminContentPage';
-import { AdminContentEditorPage } from './pages/admin/AdminContentEditorPage';
-import { AdminUsersPage } from './pages/admin/AdminUsersPage';
-import { AdminTransactionsPage } from './pages/admin/AdminTransactionsPage';
-import { AdminGenresPage } from './pages/admin/AdminGenresPage';
-import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
-import { AdminPromoCodesPage } from './pages/admin/AdminPromoCodesPage';
-import { BonusHubPage } from './pages/BonusHubPage';
-import { AdminQuickAddPage } from './pages/admin/AdminQuickAddPage';
-import { AdminHeroPage } from './pages/admin/AdminHeroPage';
-import { AdminTop10Page } from './pages/admin/AdminTop10Page';
-import { AdminSpotlightPage } from './pages/admin/AdminSpotlightPage';
-import { AdminAdsPage } from './pages/admin/AdminAdsPage';
-import { AdminPaymentsPage } from './pages/admin/AdminPaymentsPage';
-import { AdminUpiSettingsPage } from './pages/admin/AdminUpiSettingsPage';
-import { AdminFinancePage } from './pages/admin/AdminFinancePage';
-import { AdminFreeContentPage } from './pages/admin/AdminFreeContentPage';
-import { AdminResetPage } from './pages/admin/AdminResetPage';
-import { AdminMonetizationPage } from './pages/admin/AdminMonetizationPage';
-import { AdminWatchPassPage } from './pages/admin/AdminWatchPassPage';
-import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
-import { AdminPlansPricingPage } from './pages/admin/AdminPlansPricingPage';
-import { AdminAdministratorsPage } from './pages/admin/AdminAdministratorsPage';
-import { AdminSecurityPage } from './pages/admin/AdminSecurityPage';
-import { AdminIngestionPage } from './pages/admin/AdminIngestionPage';
-import { AdminBulkImporterPage } from './pages/admin/AdminBulkImporterPage';
-import { AdminTelegramBotPage } from './pages/admin/AdminTelegramBotPage';
-import { AdminHomeCurationPage } from './pages/admin/AdminHomeCurationPage';
-import { AdminTrendingTop3Page } from './pages/admin/AdminTrendingTop3Page';
 import { PurchaseModal } from './components/purchase/PurchaseModal';
 import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { WatchPassModal } from './components/watchpass/WatchPassModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
-import { MediaPlayer } from './components/player/MediaPlayer';
-import { PlayerShowcase } from './components/player/PlayerShowcase';
 import { Footer } from './components/common/Footer';
-import { AboutPage } from './pages/legal/AboutPage';
-import { PublicPricingPage } from './pages/legal/PublicPricingPage';
-import { ContactPage } from './pages/legal/ContactPage';
-import { PrivacyPolicyPage } from './pages/legal/PrivacyPolicyPage';
-import { TermsPage } from './pages/legal/TermsPage';
-import { RefundPolicyPage } from './pages/legal/RefundPolicyPage';
-import { CashfreeCallbackPage } from './pages/CashfreeCallbackPage';
 import { ContentItem } from './types/content';
 import { CheckCircle2, AlertCircle, Info, Crown, RefreshCw, X } from 'lucide-react';
+
+function lazyNamed<T extends React.ComponentType<any>, K extends string>(
+  loader: () => Promise<Record<K, T>>,
+  exportName: K
+): React.LazyExoticComponent<T> {
+  return React.lazy(() => loader().then(mod => ({ default: mod[exportName] })));
+}
+
+const SearchPage = lazyNamed(() => import('./pages/SearchPage'), 'SearchPage');
+const DetailsPage = lazyNamed(() => import('./pages/DetailsPage'), 'DetailsPage');
+const LibraryPage = lazyNamed(() => import('./pages/LibraryPage'), 'LibraryPage');
+const PlansPage = lazyNamed(() => import('./pages/PlansPage'), 'PlansPage');
+const ProfilePage = lazyNamed(() => import('./pages/ProfilePage'), 'ProfilePage');
+const BonusHubPage = lazyNamed(() => import('./pages/BonusHubPage'), 'BonusHubPage');
+const MediaPlayer = lazyNamed(() => import('./components/player/MediaPlayer'), 'MediaPlayer');
+const PlayerShowcase = lazyNamed(() => import('./components/player/PlayerShowcase'), 'PlayerShowcase');
+const CashfreeCallbackPage = lazyNamed(() => import('./pages/CashfreeCallbackPage'), 'CashfreeCallbackPage');
+
+const AboutPage = lazyNamed(() => import('./pages/legal/AboutPage'), 'AboutPage');
+const PublicPricingPage = lazyNamed(() => import('./pages/legal/PublicPricingPage'), 'PublicPricingPage');
+const ContactPage = lazyNamed(() => import('./pages/legal/ContactPage'), 'ContactPage');
+const PrivacyPolicyPage = lazyNamed(() => import('./pages/legal/PrivacyPolicyPage'), 'PrivacyPolicyPage');
+const TermsPage = lazyNamed(() => import('./pages/legal/TermsPage'), 'TermsPage');
+const RefundPolicyPage = lazyNamed(() => import('./pages/legal/RefundPolicyPage'), 'RefundPolicyPage');
+
+// Admin Panel chunks — excluded from consumer initial JS bundle
+const AdminLayout = lazyNamed(() => import('./pages/admin/AdminLayout'), 'AdminLayout');
+const AdminDashboardPage = lazyNamed(() => import('./pages/admin/AdminDashboardPage'), 'AdminDashboardPage');
+const AdminContentPage = lazyNamed(() => import('./pages/admin/AdminContentPage'), 'AdminContentPage');
+const AdminContentEditorPage = lazyNamed(() => import('./pages/admin/AdminContentEditorPage'), 'AdminContentEditorPage');
+const AdminUsersPage = lazyNamed(() => import('./pages/admin/AdminUsersPage'), 'AdminUsersPage');
+const AdminTransactionsPage = lazyNamed(() => import('./pages/admin/AdminTransactionsPage'), 'AdminTransactionsPage');
+const AdminGenresPage = lazyNamed(() => import('./pages/admin/AdminGenresPage'), 'AdminGenresPage');
+const AdminSettingsPage = lazyNamed(() => import('./pages/admin/AdminSettingsPage'), 'AdminSettingsPage');
+const AdminPromoCodesPage = lazyNamed(() => import('./pages/admin/AdminPromoCodesPage'), 'AdminPromoCodesPage');
+const AdminQuickAddPage = lazyNamed(() => import('./pages/admin/AdminQuickAddPage'), 'AdminQuickAddPage');
+const AdminHeroPage = lazyNamed(() => import('./pages/admin/AdminHeroPage'), 'AdminHeroPage');
+const AdminTop10Page = lazyNamed(() => import('./pages/admin/AdminTop10Page'), 'AdminTop10Page');
+const AdminSpotlightPage = lazyNamed(() => import('./pages/admin/AdminSpotlightPage'), 'AdminSpotlightPage');
+const AdminAdsPage = lazyNamed(() => import('./pages/admin/AdminAdsPage'), 'AdminAdsPage');
+const AdminPaymentsPage = lazyNamed(() => import('./pages/admin/AdminPaymentsPage'), 'AdminPaymentsPage');
+const AdminUpiSettingsPage = lazyNamed(() => import('./pages/admin/AdminUpiSettingsPage'), 'AdminUpiSettingsPage');
+const AdminFinancePage = lazyNamed(() => import('./pages/admin/AdminFinancePage'), 'AdminFinancePage');
+const AdminFreeContentPage = lazyNamed(() => import('./pages/admin/AdminFreeContentPage'), 'AdminFreeContentPage');
+const AdminResetPage = lazyNamed(() => import('./pages/admin/AdminResetPage'), 'AdminResetPage');
+const AdminMonetizationPage = lazyNamed(() => import('./pages/admin/AdminMonetizationPage'), 'AdminMonetizationPage');
+const AdminWatchPassPage = lazyNamed(() => import('./pages/admin/AdminWatchPassPage'), 'AdminWatchPassPage');
+const AdminAnalyticsPage = lazyNamed(() => import('./pages/admin/AdminAnalyticsPage'), 'AdminAnalyticsPage');
+const AdminPlansPricingPage = lazyNamed(() => import('./pages/admin/AdminPlansPricingPage'), 'AdminPlansPricingPage');
+const AdminAdministratorsPage = lazyNamed(() => import('./pages/admin/AdminAdministratorsPage'), 'AdminAdministratorsPage');
+const AdminSecurityPage = lazyNamed(() => import('./pages/admin/AdminSecurityPage'), 'AdminSecurityPage');
+const AdminIngestionPage = lazyNamed(() => import('./pages/admin/AdminIngestionPage'), 'AdminIngestionPage');
+const AdminBulkImporterPage = lazyNamed(() => import('./pages/admin/AdminBulkImporterPage'), 'AdminBulkImporterPage');
+const AdminTelegramBotPage = lazyNamed(() => import('./pages/admin/AdminTelegramBotPage'), 'AdminTelegramBotPage');
+const AdminHomeCurationPage = lazyNamed(() => import('./pages/admin/AdminHomeCurationPage'), 'AdminHomeCurationPage');
+const AdminTrendingTop3Page = lazyNamed(() => import('./pages/admin/AdminTrendingTop3Page'), 'AdminTrendingTop3Page');
+
+const RouteFallback: React.FC = () => (
+  <div style={{ minHeight: '60vh', backgroundColor: '#07070A', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div
+      style={{
+        width: '34px',
+        height: '34px',
+        borderRadius: '50%',
+        border: '3px solid rgba(255,255,255,0.1)',
+        borderTopColor: 'var(--brand-gold, #F5A623)',
+        animation: 'spin 0.8s linear infinite',
+      }}
+    />
+  </div>
+);
 
 /**
  * Map browser pathname to app tab state
@@ -623,7 +649,8 @@ const AppContent: React.FC = () => {
   if (currentTab.startsWith('admin')) {
     return (
       <div className="app-container">
-        <AdminLayout
+        <Suspense fallback={<RouteFallback />}>
+          <AdminLayout
           currentTab={currentTab}
           onNavigateTab={handleNavigate}
           onExitAdmin={() => handleNavigate('discover')}
@@ -696,19 +723,22 @@ const AppContent: React.FC = () => {
           {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
-        </AdminLayout>
+          </AdminLayout>
+        </Suspense>
 
         {/* Real Media Player Overlay */}
         {activeMediaSource && (
           <PlayerErrorBoundary onReset={closePlayer}>
-            <MediaPlayer
-              source={activeMediaSource}
-              onClose={closePlayer}
-              onNextEpisode={playNextEpisode}
-              onPrevEpisode={playPrevEpisode}
-              hasNextEpisode={hasNextEpisode}
-              hasPrevEpisode={hasPrevEpisode}
-            />
+            <Suspense fallback={<RouteFallback />}>
+              <MediaPlayer
+                source={activeMediaSource}
+                onClose={closePlayer}
+                onNextEpisode={playNextEpisode}
+                onPrevEpisode={playPrevEpisode}
+                hasNextEpisode={hasNextEpisode}
+                hasPrevEpisode={hasPrevEpisode}
+              />
+            </Suspense>
           </PlayerErrorBoundary>
         )}
 
@@ -759,7 +789,9 @@ const AppContent: React.FC = () => {
   if (!isAuthenticated && currentTab === 'cashfree-callback') {
     return (
       <>
-        <CashfreeCallbackPage onNavigate={handleNavigate} />
+        <Suspense fallback={<RouteFallback />}>
+          <CashfreeCallbackPage onNavigate={handleNavigate} />
+        </Suspense>
         <AuthModal />
       </>
     );
@@ -778,12 +810,14 @@ const AppContent: React.FC = () => {
   if (!isAuthenticated && isPublicComplianceTab) {
     return (
       <>
-        {currentTab === 'about' && <AboutPage onNavigate={handleNavigate} />}
-        {currentTab === 'pricing' && <PublicPricingPage onNavigate={handleNavigate} />}
-        {currentTab === 'contact' && <ContactPage onNavigate={handleNavigate} />}
-        {currentTab === 'privacy-policy' && <PrivacyPolicyPage onNavigate={handleNavigate} />}
-        {currentTab === 'terms' && <TermsPage onNavigate={handleNavigate} />}
-        {currentTab === 'refund-policy' && <RefundPolicyPage onNavigate={handleNavigate} />}
+        <Suspense fallback={<RouteFallback />}>
+          {currentTab === 'about' && <AboutPage onNavigate={handleNavigate} />}
+          {currentTab === 'pricing' && <PublicPricingPage onNavigate={handleNavigate} />}
+          {currentTab === 'contact' && <ContactPage onNavigate={handleNavigate} />}
+          {currentTab === 'privacy-policy' && <PrivacyPolicyPage onNavigate={handleNavigate} />}
+          {currentTab === 'terms' && <TermsPage onNavigate={handleNavigate} />}
+          {currentTab === 'refund-policy' && <RefundPolicyPage onNavigate={handleNavigate} />}
+        </Suspense>
         <AuthModal />
       </>
     );
@@ -831,16 +865,18 @@ const AppContent: React.FC = () => {
             }} />
           </div>
         ) : selectedItem ? (
-          <DetailsPage
-            item={selectedItem}
-            onBack={handleBackFromDetails}
-            onSelectItem={handleSelectItem}
-            initialSeasonNumber={initialSeasonParam}
-            onSeasonChange={handleSeasonChange}
-            autoResume={autoResumeContentId === selectedItem.id}
-          />
+          <Suspense fallback={<RouteFallback />}>
+            <DetailsPage
+              item={selectedItem}
+              onBack={handleBackFromDetails}
+              onSelectItem={handleSelectItem}
+              initialSeasonNumber={initialSeasonParam}
+              onSeasonChange={handleSeasonChange}
+              autoResume={autoResumeContentId === selectedItem.id}
+            />
+          </Suspense>
         ) : (
-          <>
+          <Suspense fallback={<RouteFallback />}>
             {(currentTab === 'search' || currentTab === 'movies' || currentTab === 'series') && (
               <SearchPage
                 onSelectItem={handleSelectItem}
@@ -884,7 +920,7 @@ const AppContent: React.FC = () => {
                 onNavigate={handleNavigate}
               />
             )}
-          </>
+          </Suspense>
         )}
       </main>
 
@@ -904,14 +940,16 @@ const AppContent: React.FC = () => {
       {/* Real Media Player (HTML5, local uploads, direct URLs, YouTube trailers) */}
       {activeMediaSource && (
         <PlayerErrorBoundary onReset={closePlayer}>
-          <MediaPlayer
-            source={activeMediaSource}
-            onClose={closePlayer}
-            onNextEpisode={playNextEpisode}
-            onPrevEpisode={playPrevEpisode}
-            hasNextEpisode={hasNextEpisode}
-            hasPrevEpisode={hasPrevEpisode}
-          />
+          <Suspense fallback={<RouteFallback />}>
+            <MediaPlayer
+              source={activeMediaSource}
+              onClose={closePlayer}
+              onNextEpisode={playNextEpisode}
+              onPrevEpisode={playPrevEpisode}
+              hasNextEpisode={hasNextEpisode}
+              hasPrevEpisode={hasPrevEpisode}
+            />
+          </Suspense>
         </PlayerErrorBoundary>
       )}
 

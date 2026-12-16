@@ -64,6 +64,43 @@ const ADMIN_TOKEN_KEY = 'flops_admin_token';
 const ADMIN_REFRESH_KEY = 'flops_admin_refresh_token';
 const LEGACY_ADMIN_TOKEN_KEY = 'flopshow_admin_token';
 
+export const LAST_ACTIVE_STORAGE_KEY = 'flopshow_last_active_at';
+export const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
+let lastActivityWriteMs = 0;
+
+export function recordUserActivity(force = false): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (!force && now - lastActivityWriteMs < 30_000) return;
+  lastActivityWriteMs = now;
+  try {
+    localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(now));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isClientSessionTimedOut(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem(LAST_ACTIVE_STORAGE_KEY);
+    const lastActive = raw ? Number(raw) : 0;
+    if (!Number.isFinite(lastActive) || lastActive <= 0) return true;
+    return Date.now() - lastActive > INACTIVITY_TIMEOUT_MS;
+  } catch {
+    return false;
+  }
+}
+
+function dispatchAuthExpiredEvent(isAdmin: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('flopshow:auth-expired', { detail: { isAdmin } }));
+  } catch {
+    // Ignore event dispatch errors
+  }
+}
+
 export const tokenStorage = {
   get: (): string | null => {
     try {
@@ -88,6 +125,7 @@ export const tokenStorage = {
       localStorage.setItem(USER_TOKEN_KEY, token);
       localStorage.setItem(USER_TOKEN_ALT_KEY, token);
       localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
+      recordUserActivity(true);
     } catch {
       // Ignore in non-browser environments
     }
@@ -109,6 +147,7 @@ export const tokenStorage = {
       localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
       localStorage.removeItem('flops_user');
       localStorage.removeItem('user');
+      localStorage.removeItem(LAST_ACTIVE_STORAGE_KEY);
     } catch {
       // Ignore
     }
@@ -264,6 +303,16 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     ? null
     : (isAdminEndpoint ? adminTokenStorage.get() : tokenStorage.get());
 
+  // Abort stale consumer requests cleanly if 30m inactivity threshold has already elapsed
+  if (!isAdminEndpoint && token && !isAuthLoginEndpoint && isClientSessionTimedOut()) {
+    tokenStorage.clear();
+    dispatchAuthExpiredEvent(false);
+    const timeoutErr = new Error('Session expired due to inactivity. Please sign in again.');
+    (timeoutErr as any).status = 401;
+    (timeoutErr as any).code = 'INACTIVITY_TIMEOUT';
+    throw timeoutErr;
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
@@ -336,6 +385,16 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     }
 
     break;
+  }
+
+  // Persist sliding refreshed JWT issued by backend authMiddleware when present
+  const refreshedHeaderToken = response.headers.get('X-Refreshed-Token');
+  if (refreshedHeaderToken && refreshedHeaderToken.trim()) {
+    if (isAdminEndpoint) {
+      adminTokenStorage.set(refreshedHeaderToken.trim());
+    } else {
+      tokenStorage.set(refreshedHeaderToken.trim());
+    }
   }
 
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -419,16 +478,28 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
           } else {
             tokenStorage.clear();
           }
+          dispatchAuthExpiredEvent(isAdminEndpoint);
         }
       } catch {
         // Fall through to standard error throw below
       }
     }
 
+    if (response.status === 401 && !isAuthLoginEndpoint) {
+      if (isAdminEndpoint) {
+        adminTokenStorage.clear();
+      } else {
+        tokenStorage.clear();
+      }
+      dispatchAuthExpiredEvent(isAdminEndpoint);
+    }
+
     const message =
-      data?.error?.message ||
-      data?.message ||
-      `HTTP ${response.status} from ${url}: ${bodySnippet || 'Request failed'}`;
+      response.status === 401 && !isAuthLoginEndpoint
+        ? 'Session expired. Please sign in again.'
+        : data?.error?.message ||
+          data?.message ||
+          `HTTP ${response.status} from ${url}: ${bodySnippet || 'Request failed'}`;
     const error = new Error(message);
     (error as any).status = response.status;
     (error as any).code = data?.error?.code;
@@ -1136,6 +1207,7 @@ export const api = {
       contentId?: string | null;
       amount?: number;
       promoCode?: string | null;
+      customerPhone?: string;
     }) {
       return request<{
         success: boolean;
@@ -1143,6 +1215,7 @@ export const api = {
         paymentSessionId: string;
         environment: 'production' | 'sandbox';
         amountRupees: number;
+        customerPhone?: string;
       }>('/payments/cashfree/create-order', {
         method: 'POST',
         body: JSON.stringify(payload),

@@ -71,6 +71,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const [pendingName,      setPendingName]     = useState('');
   const [pendingEmail,     setPendingEmail]    = useState('');
   const [pendingBalance,   setPendingBalance]  = useState(0);
+  const [pendingPhone,     setPendingPhone]    = useState<string | null>(null);
   const [focusedField,     setFocusedField]   = useState<string | null>(null);
 
   // Only render when acting as a modal and that modal is active
@@ -80,7 +81,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     setIdentifier(''); setPassword('');
     setName(''); setSignupId(''); setSignupPw(''); setOtpValue('');
     setSignupStep('details');
-    setPendingUserId(''); setPendingName(''); setPendingEmail(''); setPendingBalance(0);
+    setPendingUserId(''); setPendingName(''); setPendingEmail(''); setPendingBalance(0); setPendingPhone(null);
     setError(null);
   };
 
@@ -107,7 +108,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       if (typeof window !== 'undefined' && 'PasswordCredential' in window && (navigator as any).credentials?.store) {
         try { await (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
       }
-      login(data.user.id, data.user.name, data.user.email, data.user.role, data.wallet?.balanceRupees ?? 0);
+      login(data.user.id, data.user.name, data.user.email, data.user.role, data.wallet?.balanceRupees ?? 0, {
+        phone: data.user.phone || null,
+        is_super_admin: data.user.is_super_admin,
+        permissions: data.user.permissions,
+        status: data.user.status,
+        last_login_at: data.user.last_login_at,
+      });
       afterAuth();
     } catch (err: any) {
       setError(err?.message || 'Sign in failed. Please check your credentials.');
@@ -145,6 +152,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       await new Promise(r => setTimeout(r, 400));
       setPendingUserId(data.user.id); setPendingName(data.user.name);
       setPendingEmail(data.user.email); setPendingBalance(data.wallet?.balanceRupees ?? 0);
+      setPendingPhone(data.user.phone || phoneParam || null);
       setSignupStep('otp');
     } catch (err: any) {
       setError(err?.message || 'Account creation failed. Please try again.');
@@ -157,7 +165,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const handleOtpVerify = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError(null);
-    signup(pendingUserId, pendingName, pendingEmail, pendingBalance);
+    signup(pendingUserId, pendingName, pendingEmail, pendingBalance, pendingPhone);
     afterAuth();
   };
 

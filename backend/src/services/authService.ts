@@ -370,6 +370,8 @@ export const authService = {
     permissions?: string[];
     sid?: string;
     sv?: number;
+    iat?: number;
+    exp?: number;
   } {
     try {
       const payload = jwt.verify(token, config.jwtSecret) as any;
@@ -384,6 +386,8 @@ export const authService = {
           : (Array.isArray(payload.permissions) ? payload.permissions : []),
         sid: typeof payload.sid === 'string' ? payload.sid : undefined,
         sv: typeof payload.sv === 'number' ? payload.sv : undefined,
+        iat: typeof payload.iat === 'number' ? payload.iat : undefined,
+        exp: typeof payload.exp === 'number' ? payload.exp : undefined,
       };
     } catch (err) {
       const error = new Error('Invalid or expired authentication token.');

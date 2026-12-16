@@ -149,6 +149,7 @@ export interface RunCashfreeCheckoutOptions {
   contentId?: string | null;
   amount?: number;
   promoCode?: string | null;
+  customerPhone?: string;
   onOrderCreated?: (orderId: string) => void;
   onEntitledRefresh?: () => Promise<void>;
 }
@@ -157,6 +158,7 @@ export async function runCashfreeCheckout(options: RunCashfreeCheckoutOptions): 
   success: boolean;
   status: 'PAID' | 'PENDING' | 'FAILED' | 'CANCELLED';
   orderId?: string;
+  customerPhone?: string;
   message: string;
 }> {
   const order = await api.payments.createCashfreeOrder({
@@ -165,6 +167,7 @@ export async function runCashfreeCheckout(options: RunCashfreeCheckoutOptions): 
     contentId: options.contentId,
     amount: options.amount,
     promoCode: options.promoCode,
+    customerPhone: options.customerPhone,
   });
 
   savePendingCheckoutOrder(order.orderId);

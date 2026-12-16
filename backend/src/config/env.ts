@@ -117,7 +117,7 @@ export const config = {
     : defaultUploadDir,
   jwtSecret: resolvedJwtSecret,
   playbackSigningSecret: resolvedPlaybackSigningSecret,
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '25m',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '30m',
   refreshTokenTtlDays: Math.max(1, parseInt(process.env.REFRESH_TOKEN_TTL_DAYS || '14', 10) || 14),
   adminId: process.env.ADMIN_ID || 'Admin',
   adminPassword: process.env.ADMIN_PASSWORD || 'Kataria2005#',

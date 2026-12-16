@@ -105,6 +105,31 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       req.user = payload;
     }
 
+    // Sliding 30-minute session refresh header for active users
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const tokenAgeSec = typeof payload.iat === 'number' ? Math.max(0, nowSec - payload.iat) : 999;
+      if (req.user && tokenAgeSec >= 60) {
+        const refreshedToken = authService.generateToken(
+          {
+            id: req.user.id,
+            name: req.user.name || req.user.email,
+            email: req.user.email,
+            role: req.user.role,
+            status: (req.user.status as any) || 'ACTIVE',
+            is_super_admin: Boolean(req.user.is_super_admin),
+            permissions: req.user.permissions || [],
+            createdAt: '',
+            updatedAt: '',
+          },
+          { sessionId: payload.sid, sessionVersion: payload.sv }
+        );
+        res.setHeader('X-Refreshed-Token', refreshedToken);
+      }
+    } catch {
+      // Ignore sliding header errors so core route continues cleanly
+    }
+
     next();
   } catch (err: any) {
     res.status(401).json({

@@ -4,6 +4,7 @@ import { cashfreeService } from '../services/cashfreeService.js';
 import { bumpConfigRevision } from '../services/configRevisionService.js';
 import { telegramService } from '../services/telegramService.js';
 import { recordAdminAuditLog } from '../services/auditLogService.js';
+import { userRepository } from '../repositories/userRepository.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
 
@@ -135,17 +136,18 @@ paymentRouter.post('/admin/cashfree/reconcile-all', requireAuth, requireAnyPermi
   }
 });
 
-// User: Create Cashfree Order (validates prices strictly server-side)
+// User: Create Cashfree Order (validates prices & real customerPhone strictly server-side)
 paymentRouter.post('/cashfree/create-order', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const backendOrigin = `${req.protocol}://${req.get('host')}`;
+    const dbUser = await userRepository.findById(req.user!.id).catch(() => null);
     const result = await cashfreeService.createOrder(
       {
         id: req.user!.id,
-        name: (req.user as any)?.name,
-        email: req.user!.email,
-        phone: (req.user as any)?.phone,
+        name: dbUser?.name || (req.user as any)?.name,
+        email: dbUser?.email || req.user!.email,
+        phone: dbUser?.phone || (req.user as any)?.phone || undefined,
       },
       {
         purpose: req.body?.purpose,
@@ -153,6 +155,7 @@ paymentRouter.post('/cashfree/create-order', requireAuth, async (req: Authentica
         contentId: req.body?.contentId,
         amount: req.body?.amount !== undefined ? Number(req.body.amount) : undefined,
         promoCode: req.body?.promoCode,
+        customerPhone: typeof req.body?.customerPhone === 'string' ? req.body.customerPhone : undefined,
         frontendOrigin: originHeader,
         backendOrigin,
       }

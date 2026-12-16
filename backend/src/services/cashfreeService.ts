@@ -9,6 +9,7 @@ import { subscriptionRepository, SubscriptionPlan } from '../repositories/subscr
 import { watchPassRepository, WatchPassPlan } from '../repositories/watchPassRepository.js';
 import { purchaseRepository } from '../repositories/purchaseRepository.js';
 import { walletRepository } from '../repositories/walletRepository.js';
+import { userRepository } from '../repositories/userRepository.js';
 
 export type CashfreeEnvironment = 'production' | 'sandbox';
 export type CashfreePurpose = 'vip_plan' | 'watch_pass' | 'single_title' | 'wallet_topup';
@@ -91,10 +92,12 @@ function normalizePurpose(raw?: string | null): CashfreePurpose {
   return 'single_title';
 }
 
-function sanitizePhone(phone?: string | null): string {
+export function validateRealIndianMobile(phone?: string | null): string | null {
   const digits = String(phone || '').replace(/\D/g, '');
-  if (digits.length >= 10) return digits.slice(-10);
-  return '9999999999';
+  const normalized = digits.length >= 10 ? digits.slice(-10) : digits;
+  if (!/^[6-9]\d{9}$/.test(normalized)) return null;
+  if (/^(\d)\1{9}$/.test(normalized)) return null;
+  return normalized;
 }
 
 export function sanitizeCashfreeCredential(raw?: string | null): string {
@@ -358,6 +361,7 @@ export const cashfreeService = {
       contentId?: string | null;
       amount?: number;
       promoCode?: string | null;
+      customerPhone?: string | null;
       frontendOrigin?: string;
       backendOrigin?: string;
     }
@@ -366,6 +370,7 @@ export const cashfreeService = {
     paymentSessionId: string;
     environment: CashfreeEnvironment;
     amountRupees: number;
+    customerPhone: string;
   }> {
     await ensureCashfreeOrdersTable();
 
@@ -379,6 +384,25 @@ export const cashfreeService = {
       const err = new Error('Cashfree credentials (App ID / Secret Key) are not configured.');
       (err as any).statusCode = 500;
       throw err;
+    }
+
+    const inputValidPhone = validateRealIndianMobile(input.customerPhone);
+    if (input.customerPhone && String(input.customerPhone).trim() && !inputValidPhone) {
+      const err = new Error('Please enter a valid 10-digit Indian mobile number (starting with 6-9).');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    const existingUserPhone = validateRealIndianMobile(user.phone);
+    const verifiedPhone = inputValidPhone || existingUserPhone;
+    if (!verifiedPhone) {
+      const err = new Error('A valid 10-digit Indian mobile number is required to initiate payment.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    if (inputValidPhone && inputValidPhone !== existingUserPhone) {
+      await userRepository.updatePhone(user.id, inputValidPhone, new Date().toISOString()).catch(() => {});
     }
 
     const purpose = normalizePurpose(input.purpose);
@@ -506,7 +530,7 @@ export const cashfreeService = {
         customer_name: (user.name || 'Flopshow User').trim().slice(0, 80),
         customer_email:
           user.email && user.email.includes('@') ? user.email.trim() : 'support@flopshow.tv',
-        customer_phone: sanitizePhone(user.phone),
+        customer_phone: verifiedPhone,
       },
       order_meta: {
         return_url: `${publicFrontendOrigin}/payment/cashfree/callback?order_id={order_id}`,
@@ -552,6 +576,7 @@ export const cashfreeService = {
       paymentSessionId: String(cfJson.payment_session_id),
       environment: cfg.environment,
       amountRupees,
+      customerPhone: verifiedPhone,
     };
   },
 

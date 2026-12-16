@@ -13,7 +13,14 @@ import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
 import { AdConfig } from '../components/player/AdPreroll';
 import { exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
-import { api, tokenStorage, API_BASE_URL, setClientContentRevision } from '../services/api';
+import {
+  api,
+  tokenStorage,
+  API_BASE_URL,
+  setClientContentRevision,
+  isClientSessionTimedOut,
+  recordUserActivity,
+} from '../services/api';
 import {
   clearPendingCheckoutOrder,
   getPendingCheckoutOrder,
@@ -173,11 +180,12 @@ interface AppContextType {
   // User & Auth
   user: User;
   isAuthenticated: boolean;
-  login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null }) => void;
-  signup: (userId: string, name: string, email: string, walletBalance?: number) => void;
+  login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { phone?: string | null; is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null }) => void;
+  signup: (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null) => void;
   logout: () => void;
   logoutAllDevices: () => Promise<void>;
   updateProfile: (name: string, email: string) => void;
+  updateUserPhone: (phone: string) => void;
 
   // Wallet
   walletBalance: number;
@@ -348,7 +356,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  // Immediate Boot Stale-Cache Check: clear stale cached session >30m before mounting state or sending API calls
+  const [bootTimedOut] = useState<boolean>(() => {
+    const existingTok = getStoredUserToken();
+    if (existingTok && isClientSessionTimedOut()) {
+      tokenStorage.clear();
+      return true;
+    }
+    return false;
+  });
+
   const getStoredUserProfile = (): User | null => {
+    if (bootTimedOut) return null;
     try {
       const u = loadFromStorage<User | null>('flops_user', null) || loadFromStorage<User | null>('user', null);
       if (u && u.id && u.id !== 'guest-user') {
@@ -1163,7 +1182,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ),
     ];
 
-    if (token) {
+    if (token && !bootTimedOut) {
       startupTasks.push(
         withStartupTimeout(api.auth.me(), 4000)
           .then(({ user: serverUser, wallet: serverWallet, purchases: serverPurchases }) => {
@@ -1181,6 +1200,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 id: serverUser.id,
                 name: serverUser.name,
                 email: serverUser.email,
+                phone: serverUser.phone || null,
                 avatarInitials: (serverUser.name || '').trim().split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2) || 'U',
                 joinedDate: serverUser.createdAt ? new Date(serverUser.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : formatCurrentDate(),
                 role: serverUser.role,
@@ -1651,6 +1671,127 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 3200);
   };
 
+  const resetUserSessionState = (toastMessage?: string) => {
+    tokenStorage.clear();
+    setIsAuthenticated(false);
+    setUser(GUEST_USER);
+    setWalletBalance(0);
+    setTransactions([]);
+    setPurchases([]);
+    setMyList([]);
+    setWatchProgress([]);
+    setUserWatchPasses({ activePasses: [], expiredPasses: [], pendingPasses: [] });
+    setActiveWatchPass(null);
+    setHasActiveWatchPass(false);
+    setActiveSubscription(null);
+    setPendingSubscription(null);
+    setHasActiveSubscription(false);
+    setEntitlementLoading(false);
+    clearCachedEntitlement(user?.id);
+    setActiveModal(null);
+    setPurchaseTarget(null);
+    setWatchPassTarget(null);
+    setPlanSelectorTarget(null);
+    setIsMobileMenuOpen(false);
+    saveToStorage('flops_user', GUEST_USER);
+    saveToStorage('user', GUEST_USER);
+    saveToStorage('wallet_balance', 0);
+    saveToStorage('purchases', []);
+    saveToStorage('my_list', []);
+    saveToStorage('watch_progress', []);
+    if (toastMessage) {
+      showToast(toastMessage, 'info');
+    }
+  };
+
+  const bootTimeoutToastShownRef = useRef(false);
+  useEffect(() => {
+    if (bootTimedOut && !bootTimeoutToastShownRef.current) {
+      bootTimeoutToastShownRef.current = true;
+      showToast('Session expired due to inactivity. Please sign in again.', 'info');
+    }
+  }, [bootTimedOut]);
+
+  const lastAuthExpiredNoticeRef = useRef(0);
+  useEffect(() => {
+    const handleAuthExpired = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ isAdmin?: boolean }>).detail;
+      if (detail?.isAdmin) return;
+      const now = Date.now();
+      const shouldNotify = now - lastAuthExpiredNoticeRef.current > 4000;
+      if (shouldNotify) lastAuthExpiredNoticeRef.current = now;
+      resetUserSessionState(
+        shouldNotify ? 'Session expired due to inactivity. Please sign in again.' : undefined
+      );
+      setActiveModal('auth');
+    };
+
+    window.addEventListener('flopshow:auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('flopshow:auth-expired', handleAuthExpired);
+  }, [user?.id]);
+
+  // 30-Minute Sliding Inactivity Tracker + Live 15s Timer + Visibility Wake Check
+  const isWatchingVideoRef = useRef(false);
+  useEffect(() => {
+    isWatchingVideoRef.current = Boolean(activeMediaSource || isInlinePlayerActive);
+  }, [activeMediaSource, isInlinePlayerActive]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const handleActivity = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      recordUserActivity();
+    };
+
+    const checkInactivity = () => {
+      if (isWatchingVideoRef.current) {
+        recordUserActivity();
+        return;
+      }
+      if (isClientSessionTimedOut()) {
+        resetUserSessionState('Session expired due to inactivity. Please sign in again.');
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (!isWatchingVideoRef.current && isClientSessionTimedOut()) {
+          resetUserSessionState('Session expired due to inactivity. Please sign in again.');
+        } else {
+          recordUserActivity();
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('scroll', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    const idleInterval = window.setInterval(checkInactivity, 15_000);
+    return () => {
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('scroll', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(idleInterval);
+    };
+  }, [isAuthenticated]);
+
+  const updateUserPhone = (phone: string) => {
+    setUser(prev => {
+      const updated: User = { ...prev, phone };
+      if (prev.id && prev.id !== 'guest-user') {
+        saveToStorage('flops_user', updated);
+        saveToStorage('user', updated);
+      }
+      return updated;
+    });
+  };
+
   // Auth actions
   const login = (
     userId: string,
@@ -1659,12 +1800,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     role: 'USER' | 'ADMIN' = 'USER',
     serverWalletBalance?: number,
     extraFields?: {
+      phone?: string | null;
       is_super_admin?: boolean;
       permissions?: string[];
       status?: 'ACTIVE' | 'SUSPENDED';
       last_login_at?: string | null;
     }
   ) => {
+    recordUserActivity(true);
     const initials = name.trim().split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
     const isSuper = Boolean(
       extraFields?.is_super_admin === true ||
@@ -1688,6 +1831,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: userId,   // Real backend UUID — never a client-generated timestamp ID
       name,
       email,
+      phone: extraFields?.phone || null,
       avatarInitials: initials,
       joinedDate: formatCurrentDate(),
       role,
@@ -1724,40 +1868,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     syncProgressFromBackend();
   };
 
-  const signup = (userId: string, name: string, email: string, serverWalletBalance?: number) => {
-    login(userId, name, email, 'USER', serverWalletBalance);
+  const signup = (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null) => {
+    login(userId, name, email, 'USER', serverWalletBalance, { phone: phone || null });
     showToast(`Account created! Welcome to FLOPSHOW.`, 'success');
   };
 
   const logout = () => {
     api.auth.logout();
-    tokenStorage.clear();
-    setIsAuthenticated(false);
-    // Reset user to a clean guest state so the old user's name/email
-    // is never visible to the next visitor or after a reload.
-    setUser(GUEST_USER);
-    // Clear ALL per-user state so account A's data cannot bleed into account B.
-    setWalletBalance(0);
-    setTransactions([]);
-    setPurchases([]);
-    setMyList([]);
-    setWatchProgress([]);
-    setUserWatchPasses({ activePasses: [], expiredPasses: [], pendingPasses: [] });
-    setActiveWatchPass(null);
-    setHasActiveWatchPass(false);
-    setActiveSubscription(null);
-    setPendingSubscription(null);
-    setHasActiveSubscription(false);
-    setEntitlementLoading(false);
-    clearCachedEntitlement(user?.id);
-    // Clear persisted per-user keys from localStorage
-    saveToStorage('flops_user', GUEST_USER);
-    saveToStorage('user', GUEST_USER);
-    saveToStorage('wallet_balance', 0);
-    saveToStorage('purchases', []);
-    saveToStorage('my_list', []);
-    saveToStorage('watch_progress', []);
-    showToast('Signed out', 'info');
+    resetUserSessionState('Signed out');
   };
 
   const logoutAllDevices = async () => {
@@ -2579,6 +2697,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         logout,
         logoutAllDevices,
         updateProfile,
+        updateUserPhone,
         walletBalance,
         transactions,
         rechargeWallet,

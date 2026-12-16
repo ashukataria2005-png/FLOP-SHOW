@@ -116,6 +116,14 @@ export const userRepository = {
     );
   },
 
+  async updatePhone(id: string, phone: string, now: string): Promise<void> {
+    const db = getAdapter();
+    await db.run(
+      `UPDATE users SET phone = ?, updated_at = ? WHERE id = ?;`,
+      [phone, now, id]
+    );
+  },
+
   async listAdmins(): Promise<UserRecord[]> {
     const db = getAdapter();
     const { rows } = await db.query(

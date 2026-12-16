@@ -21,6 +21,14 @@ interface CashfreePayBoxProps {
   onRequireAuth?: () => void;
 }
 
+function isValidIndianMobile(phone?: string | null): string | null {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const normalized = digits.length >= 10 ? digits.slice(-10) : digits;
+  if (!/^[6-9]\d{9}$/.test(normalized)) return null;
+  if (/^(\d)\1{9}$/.test(normalized)) return null;
+  return normalized;
+}
+
 export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
   purpose,
   planId,
@@ -35,9 +43,11 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
   onRequireAuth,
 }) => {
   const {
+    user,
     cashfreeEnabled,
     isAuthenticated,
     openAuthModal,
+    updateUserPhone,
     syncPurchases,
     syncTransactions,
     refreshSubscriptionStatus,
@@ -45,6 +55,9 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
     showToast,
   } = useApp();
 
+  const savedValidPhone = isValidIndianMobile(user?.phone);
+  const [customerPhoneInput, setCustomerPhoneInput] = useState<string>(() => savedValidPhone || '');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
   const autoOpenedRef = useRef(false);
   const activeOrderIdRef = useRef<string | null>(null);
@@ -108,6 +121,16 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
       return;
     }
 
+    const validPhone = savedValidPhone || isValidIndianMobile(customerPhoneInput);
+    if (!validPhone) {
+      const errMsg = 'Please enter a valid 10-digit Indian mobile number (starting with 6-9).';
+      setPhoneError(errMsg);
+      if (onError) onError(errMsg);
+      else showToast(errMsg, 'error');
+      return;
+    }
+    setPhoneError(null);
+
     setPaying(true);
     try {
       const res = await runCashfreeCheckout({
@@ -116,8 +139,12 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
         contentId,
         amount: amountRupees,
         promoCode,
+        customerPhone: validPhone,
         onOrderCreated: (oid) => {
           activeOrderIdRef.current = oid;
+          if (!savedValidPhone) {
+            updateUserPhone(validPhone);
+          }
         },
         onEntitledRefresh: refreshAllEntitlements,
       });
@@ -141,11 +168,18 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
   };
 
   useEffect(() => {
-    if (autoOpen && isEnabled && isAuthenticated && amountRupees >= 1 && !autoOpenedRef.current) {
+    if (
+      autoOpen &&
+      isEnabled &&
+      isAuthenticated &&
+      savedValidPhone &&
+      amountRupees >= 1 &&
+      !autoOpenedRef.current
+    ) {
       autoOpenedRef.current = true;
       void handlePayNow();
     }
-  }, [autoOpen, isEnabled, isAuthenticated, amountRupees]);
+  }, [autoOpen, isEnabled, isAuthenticated, savedValidPhone, amountRupees]);
 
   if (!isEnabled || amountRupees < 1) return null;
 
@@ -208,6 +242,66 @@ export const CashfreePayBox: React.FC<CashfreePayBoxProps> = ({
             </span>
           ))}
         </div>
+
+        {/* Real User Mobile Number Input when user profile does not have a valid 10-digit Indian mobile */}
+        {!savedValidPhone && (
+          <div style={{ marginBottom: '12px' }}>
+            <label
+              htmlFor="cashfree-customer-phone"
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 700,
+                color: '#E5E7EB',
+                marginBottom: '6px',
+              }}
+            >
+              Mobile Number (10-digit)
+            </label>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                backgroundColor: 'rgba(10, 10, 15, 0.72)',
+                border: phoneError ? '1.5px solid #EF4444' : '1.5px solid rgba(52, 211, 153, 0.35)',
+                borderRadius: '10px',
+                padding: '0 12px',
+                height: '44px',
+              }}
+            >
+              <span style={{ fontSize: '13px', fontWeight: 800, color: '#34D399' }}>+91</span>
+              <input
+                id="cashfree-customer-phone"
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="Enter 10-digit mobile number"
+                value={customerPhoneInput}
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/\D/g, '').slice(0, 10);
+                  setCustomerPhoneInput(clean);
+                  if (phoneError) setPhoneError(null);
+                }}
+                style={{
+                  flex: 1,
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  color: '#FFFFFF',
+                  background: 'transparent',
+                  border: 'none',
+                  outline: 'none',
+                  letterSpacing: '0.04em',
+                }}
+              />
+            </div>
+            {phoneError && (
+              <div style={{ fontSize: '11.5px', color: '#FCA5A5', marginTop: '5px', fontWeight: 600 }}>
+                {phoneError}
+              </div>
+            )}
+          </div>
+        )}
 
         <button
           type="button"

@@ -46,6 +46,7 @@ const AdminUsersPage = lazyNamed(() => import('./pages/admin/AdminUsersPage'), '
 const AdminTransactionsPage = lazyNamed(() => import('./pages/admin/AdminTransactionsPage'), 'AdminTransactionsPage');
 const AdminGenresPage = lazyNamed(() => import('./pages/admin/AdminGenresPage'), 'AdminGenresPage');
 const AdminSettingsPage = lazyNamed(() => import('./pages/admin/AdminSettingsPage'), 'AdminSettingsPage');
+const AdminFooterPage = lazyNamed(() => import('./pages/admin/AdminFooterPage'), 'AdminFooterPage');
 const AdminPromoCodesPage = lazyNamed(() => import('./pages/admin/AdminPromoCodesPage'), 'AdminPromoCodesPage');
 const AdminQuickAddPage = lazyNamed(() => import('./pages/admin/AdminQuickAddPage'), 'AdminQuickAddPage');
 const AdminHeroPage = lazyNamed(() => import('./pages/admin/AdminHeroPage'), 'AdminHeroPage');
@@ -190,6 +191,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   }
   if (cleanPath === '/admin/socials' || cleanPath === '/admin/social-links') {
     return { tab: 'admin-socials' };
+  }
+  if (cleanPath === '/admin/footer') {
+    return { tab: 'admin-footer' };
   }
   if (cleanPath === '/admin/administrators' || cleanPath === '/admin/team') {
     return { tab: 'admin-administrators' };
@@ -345,6 +349,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/settings';
     case 'admin-socials':
       return '/admin/socials';
+    case 'admin-footer':
+      return '/admin/footer';
     case 'admin-reset':
       return '/admin/reset';
     case 'admin-administrators':
@@ -703,6 +709,9 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-socials' && (
             <AdminSettingsPage key="admin-socials-community" section="socials" onNavigateTab={handleNavigate} />
           )}
+          {currentTab === 'admin-footer' && (
+            <AdminFooterPage onNavigateTab={handleNavigate} />
+          )}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-bulk-importer' && (
@@ -720,7 +729,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
           </AdminLayout>

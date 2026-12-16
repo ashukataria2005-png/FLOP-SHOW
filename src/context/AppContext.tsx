@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, ReactNod
 import { User, WatchProgress } from '../types/user';
 import { WalletTransaction, PurchaseRecord } from '../types/transaction';
 import { ContentItem, Episode } from '../types/content';
+import { FooterConfig, DEFAULT_FOOTER_CONFIG, normalizeFooterConfig } from '../types/footer';
 import {
   INITIAL_PURCHASES,
   INITIAL_MY_LIST,
@@ -240,6 +241,8 @@ interface AppContextType {
   businessAddress: string;
   cashfreeEnabled: boolean;
   cashfreeEnvironment: 'production' | 'sandbox';
+  footerConfig: FooterConfig;
+  setFooterConfig: React.Dispatch<React.SetStateAction<FooterConfig>>;
   isInlinePlayerActive: boolean;
   setIsInlinePlayerActive: React.Dispatch<React.SetStateAction<boolean>>;
   watchPassInitialPlan: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D';
@@ -453,6 +456,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [businessAddress, setBusinessAddress] = useState('Rohtak, Haryana, India');
   const [cashfreeEnabled, setCashfreeEnabled] = useState<boolean>(false);
   const [cashfreeEnvironment, setCashfreeEnvironment] = useState<'production' | 'sandbox'>('production');
+  const [footerConfig, setFooterConfig] = useState<FooterConfig>(() => {
+    const cached = loadFromStorage<FooterConfig | null>('flopshow_footer_config_v1', null);
+    return cached ? normalizeFooterConfig(cached) : DEFAULT_FOOTER_CONFIG;
+  });
   const [isInlinePlayerActive, setIsInlinePlayerActive] = useState(false);
 
   const openMobileMenu = () => setIsMobileMenuOpen(true);
@@ -1062,6 +1069,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (pub.app_theme === 'netflix-red' || pub.app_theme === 'flopshow-gold') {
             setTheme(pub.app_theme as AppTheme);
           }
+          if (pub.footerConfig) {
+            const normFooter = normalizeFooterConfig(pub.footerConfig);
+            setFooterConfig(normFooter);
+            saveToStorage('flopshow_footer_config_v1', normFooter);
+          }
         }),
         4000
       ),
@@ -1456,6 +1468,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setCashfreeEnvironment(pubRes.value.cashfreeEnvironment === 'sandbox' ? 'sandbox' : 'production');
           if (pubRes.value.app_theme === 'netflix-red' || pubRes.value.app_theme === 'flopshow-gold') {
             setTheme(pubRes.value.app_theme as AppTheme);
+          }
+          if (pubRes.value.footerConfig) {
+            const normFooter = normalizeFooterConfig(pubRes.value.footerConfig);
+            setFooterConfig(normFooter);
+            saveToStorage('flopshow_footer_config_v1', normFooter);
           }
         }
       }
@@ -2759,6 +2776,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         businessAddress,
         cashfreeEnabled,
         cashfreeEnvironment,
+        footerConfig,
+        setFooterConfig,
         isInlinePlayerActive,
         setIsInlinePlayerActive,
         watchPassInitialPlan,

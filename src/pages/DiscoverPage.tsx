@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { HeroBanner } from '../components/home/HeroBanner';
 import { CinematicSpotlight } from '../components/home/CinematicSpotlight';
 import { ContentSection } from '../components/home/ContentSection';
-import { BrandPromoCard } from '../components/home/BrandPromoCard';
 import { TelegramPromoCard } from '../components/home/TelegramPromoCard';
 import { Top10Row } from '../components/home/Top10Row';
 import { OnlyOnFlopshowRow } from '../components/home/OnlyOnFlopshowRow';
@@ -1244,9 +1243,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
       {visibleSectionCount < interleavedSections.length && (
         <div ref={loadMoreSentinelRef} style={{ height: '16px', width: '100%' }} aria-hidden="true" />
       )}
-
-      {/* FLOPSHOW Brand Promo Card */}
-      <BrandPromoCard />
     </div>
   );
 };

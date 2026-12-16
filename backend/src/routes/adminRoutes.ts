@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { adminService } from '../services/adminService.js';
+import { footerConfigService } from '../services/footerConfigService.js';
 import { mediaService } from '../services/mediaService.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requireSuperAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
@@ -843,6 +844,38 @@ adminRouter.put('/settings', requireAnyPermission(['settings', 'payments', 'mone
     const updated = { ...updatedRaw };
     if (updated.cashfree_secret_key) updated.cashfree_secret_key = '••••••••';
     res.json({ success: true, message: 'Settings saved successfully.', settings: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Footer Configuration Endpoints
+adminRouter.get('/footer-settings', requireAnyPermission(['settings', 'catalog']), async (_req, res, next) => {
+  try {
+    const footerConfig = await footerConfigService.getFooterConfig();
+    res.json({ success: true, footerConfig });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/footer-settings', requireAnyPermission(['settings', 'catalog']), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const payload = req.body?.footerConfig ?? req.body;
+    const footerConfig = await footerConfigService.saveFooterConfig(payload);
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'UPDATE_FOOTER_SETTINGS',
+      targetType: 'app_settings',
+      targetId: 'footer_config',
+      details: { sectionCount: footerConfig.sections.length, visible: footerConfig.visible },
+      req,
+    });
+    res.json({
+      success: true,
+      message: 'Footer settings saved successfully.',
+      footerConfig,
+    });
   } catch (err) {
     next(err);
   }

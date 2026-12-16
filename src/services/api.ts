@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { ContentItem, Season, Episode } from '../types/content';
+import { FooterConfig, DEFAULT_FOOTER_CONFIG, normalizeFooterConfig } from '../types/footer';
 import { resolveMediaUrl } from '../utils/mediaUrl';
 import { optimizeTmdbImageUrl } from '../utils/tmdbImage';
 import {
@@ -937,6 +938,7 @@ export const api = {
       businessAddress?: string;
       cashfreeEnabled?: boolean;
       cashfreeEnvironment?: 'production' | 'sandbox';
+      footerConfig?: FooterConfig;
     }> {
       const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
@@ -953,6 +955,7 @@ export const api = {
           businessAddress: typeof data?.businessAddress === 'string' && data.businessAddress.trim() ? data.businessAddress.trim() : 'Rohtak, Haryana, India',
           cashfreeEnabled: Boolean(data?.cashfreeEnabled),
           cashfreeEnvironment: data?.cashfreeEnvironment === 'sandbox' ? 'sandbox' : 'production',
+          footerConfig: data?.footerConfig ? normalizeFooterConfig(data.footerConfig) : DEFAULT_FOOTER_CONFIG,
         };
       } catch {
         return {
@@ -963,6 +966,7 @@ export const api = {
           businessAddress: 'Rohtak, Haryana, India',
           cashfreeEnabled: false,
           cashfreeEnvironment: 'production',
+          footerConfig: DEFAULT_FOOTER_CONFIG,
         };
       }
     },
@@ -1729,6 +1733,25 @@ export const api = {
   // ADMIN MANAGEMENT
   // --------------------------------------------------------------------------
   admin: {
+    async getFooterSettings() {
+      const data = await request<{ success: boolean; footerConfig: FooterConfig }>('/admin/footer-settings');
+      return {
+        ...data,
+        footerConfig: normalizeFooterConfig(data?.footerConfig),
+      };
+    },
+
+    async saveFooterSettings(footerConfig: FooterConfig) {
+      const data = await request<{ success: boolean; message: string; footerConfig: FooterConfig }>('/admin/footer-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ footerConfig }),
+      });
+      return {
+        ...data,
+        footerConfig: normalizeFooterConfig(data?.footerConfig ?? footerConfig),
+      };
+    },
+
     async verifySession() {
       return request<{
         success: boolean;

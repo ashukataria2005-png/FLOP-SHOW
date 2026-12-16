@@ -30,7 +30,8 @@ import {
   TrendingUp,
   Flame,
   Share2,
-  Send
+  Send,
+  LayoutTemplate
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -191,7 +192,8 @@ const navGroups: NavGroup[] = [
     permission: 'settings',
     items: [
       { id: 'admin-settings', label: 'General Settings', icon: Sliders, permission: 'settings' },
-      { id: 'admin-socials', label: 'Socials & Community', icon: Share2, permission: 'socials' }
+      { id: 'admin-socials', label: 'Socials & Community', icon: Share2, permission: 'socials' },
+      { id: 'admin-footer', label: 'Footer', icon: LayoutTemplate, permission: 'settings' }
     ]
   },
   // 13. Reset

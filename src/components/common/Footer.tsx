@@ -2,6 +2,13 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Logo } from './Logo';
 import {
+  DEFAULT_FOOTER_CONFIG,
+  FooterColumnPosition,
+  FooterConfig,
+  FooterLinkItem,
+  FooterSectionConfig,
+} from '../../types/footer';
+import {
   Mail,
   Phone,
   MapPin,
@@ -15,11 +22,14 @@ import {
   Tv,
   Zap,
   Search,
+  Globe,
+  ExternalLink,
 } from 'lucide-react';
 
 interface FooterProps {
   onNavigate?: (tab: string, param?: string) => void;
   compact?: boolean;
+  configOverride?: FooterConfig;
 }
 
 export const FOOTER_POLICY_LINKS: Array<{
@@ -36,24 +46,56 @@ export const FOOTER_POLICY_LINKS: Array<{
   { tab: 'refund-policy', path: '/refund-policy', label: 'Refund Policy', icon: RotateCcw },
 ];
 
-const BROWSE_LINKS: Array<{
-  tab: string;
-  path: string;
-  label: string;
-  icon: React.ComponentType<{ size?: number | string; color?: string }>;
-}> = [
-  { tab: 'discover', path: '/', label: 'Home & Discover', icon: Compass },
-  { tab: 'movies', path: '/movies', label: 'Movies', icon: Film },
-  { tab: 'series', path: '/series', label: 'Web Series', icon: Tv },
-  { tab: 'plans', path: '/plans', label: 'VIP Plans & Passes', icon: Zap },
-  { tab: 'search', path: '/search', label: 'Explore All', icon: Search },
-];
+const ICON_MAP: Record<string, React.ComponentType<{ size?: number | string; color?: string }>> = {
+  info: Info,
+  tag: Tag,
+  mail: Mail,
+  shield: Shield,
+  'file-text': FileText,
+  'rotate-ccw': RotateCcw,
+  compass: Compass,
+  film: Film,
+  tv: Tv,
+  zap: Zap,
+  search: Search,
+  phone: Phone,
+  'map-pin': MapPin,
+  globe: Globe,
+  'external-link': ExternalLink,
+};
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
-  const { supportEmail, supportPhone, businessAddress, isAuthenticated } = useApp();
+function resolveIcon(iconName?: string) {
+  if (!iconName) return Globe;
+  return ICON_MAP[iconName.toLowerCase()] || Globe;
+}
 
-  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>, tab: string, path: string) => {
-    if (onNavigate) {
+export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) => {
+  const { supportEmail, supportPhone, businessAddress, isAuthenticated, footerConfig } = useApp();
+  const activeConfig = configOverride || footerConfig || DEFAULT_FOOTER_CONFIG;
+
+  if (!activeConfig.visible) return null;
+
+  const handleLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    item: FooterLinkItem
+  ) => {
+    const href = (item.href || '').trim();
+    if (
+      item.itemType === 'email' ||
+      item.itemType === 'phone' ||
+      href.startsWith('mailto:') ||
+      href.startsWith('tel:')
+    ) {
+      return;
+    }
+    if (/^https?:\/\//i.test(href)) {
+      return;
+    }
+
+    const tab = item.tab;
+    const path = href || (tab ? `/${tab === 'discover' ? '' : tab}` : '/');
+
+    if (onNavigate && tab) {
       e.preventDefault();
       onNavigate(tab);
       if (typeof window !== 'undefined') {
@@ -61,7 +103,8 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
       }
       return;
     }
-    if (typeof window !== 'undefined') {
+
+    if (typeof window !== 'undefined' && path.startsWith('/')) {
       e.preventDefault();
       window.history.pushState({}, '', path);
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -69,277 +112,241 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
     }
   };
 
+  const resolveItemDisplay = (item: FooterLinkItem, section: FooterSectionConfig) => {
+    if (section.kind === 'support') {
+      if (item.id === 'support-email' && item.label === 'support@flopshow.tv' && supportEmail) {
+        return { label: supportEmail, href: `mailto:${supportEmail}` };
+      }
+      if (item.id === 'support-phone' && item.label === '+91 98120 00000' && supportPhone) {
+        return { label: supportPhone, href: `tel:${supportPhone.replace(/[^+\d]/g, '')}` };
+      }
+      if (item.id === 'support-address' && item.label === 'Rohtak, Haryana, India' && businessAddress) {
+        return { label: businessAddress, href: '' };
+      }
+    }
+    return { label: item.label, href: item.href };
+  };
+
+  const columnOrder: FooterColumnPosition[] = ['left', 'center', 'right'];
+  const columns = columnOrder
+    .map((colKey) => ({
+      colKey,
+      sections: (activeConfig.sections || [])
+        .filter((s) => s.visible && s.column === colKey)
+        .sort((a, b) => a.order - b.order),
+    }))
+    .filter((col) => col.sections.length > 0);
+
+  const year = String(new Date().getFullYear());
+  const resolvedCopyright = (activeConfig.copyrightText || '').replace(/\{year\}/g, year);
+
   return (
     <footer
       style={{
         width: '100%',
         borderTop: '1px solid rgba(255, 255, 255, 0.1)',
         background: 'linear-gradient(180deg, rgba(14,14,20,0.96) 0%, #09090b 100%)',
-        padding: isAuthenticated
-          ? '24px 18px calc(80px + env(safe-area-inset-bottom, 0px))'
-          : '24px 18px 24px',
-        marginTop: '16px',
+        padding:
+          !configOverride && isAuthenticated
+            ? '22px 18px calc(80px + env(safe-area-inset-bottom, 0px))'
+            : '22px 18px 22px',
+        marginTop: configOverride ? '0' : '16px',
         boxSizing: 'border-box',
       }}
     >
       <div style={{ maxWidth: '1240px', margin: '0 auto' }}>
-        {/* Compact Top Brand + Support Strip */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '14px 20px',
-            paddingBottom: '16px',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
-            <Logo
-              size="sm"
-              onClick={() => {
-                if (onNavigate) onNavigate('discover');
-              }}
-            />
-            <p
-              style={{
-                fontSize: '14px',
-                color: '#A1A1AA',
-                lineHeight: 1.4,
-                margin: 0,
-              }}
-            >
-              Ad-free HD streaming for movies &amp; web series.
-            </p>
+        {columns.length > 0 && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: '16px 20px',
+              paddingBottom: activeConfig.showCopyright ? '16px' : '0',
+              borderBottom: activeConfig.showCopyright ? '1px solid rgba(255, 255, 255, 0.08)' : 'none',
+            }}
+          >
+            {columns.map((col) => (
+              <div key={col.colKey} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {col.sections.map((section) => {
+                  // Brand Box: Centered Logo, no tagline by default
+                  if (section.kind === 'brand') {
+                    return (
+                      <div
+                        key={section.id}
+                        className="flex flex-col items-center justify-center text-center w-full"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          textAlign: 'center',
+                          width: '100%',
+                          padding: '18px 16px',
+                          borderRadius: '14px',
+                          backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          minHeight: '84px',
+                          boxSizing: 'border-box',
+                        }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Logo
+                            size="md"
+                            onClick={
+                              onNavigate
+                                ? () => onNavigate('discover')
+                                : undefined
+                            }
+                          />
+                        </div>
+                        {section.showTagline && section.tagline?.trim() ? (
+                          <p
+                            style={{
+                              fontSize: '13.5px',
+                              color: '#A1A1AA',
+                              margin: '8px 0 0',
+                              lineHeight: 1.45,
+                            }}
+                          >
+                            {section.tagline}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  }
+
+                  const visibleItems = (section.items || [])
+                    .filter((it) => it.visible)
+                    .sort((a, b) => a.order - b.order);
+
+                  if (visibleItems.length === 0) return null;
+
+                  return (
+                    <div key={section.id}>
+                      {section.title?.trim() && (
+                        <h3
+                          style={{
+                            fontSize: '12.5px',
+                            fontWeight: 800,
+                            color: '#E5E7EB',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.08em',
+                            margin: '0 0 9px',
+                          }}
+                        >
+                          {section.title}
+                        </h3>
+                      )}
+
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns:
+                            section.kind === 'support'
+                              ? '1fr'
+                              : 'repeat(auto-fill, minmax(145px, 1fr))',
+                          gap: '8px',
+                        }}
+                      >
+                        {visibleItems.map((item) => {
+                          const Icon = resolveIcon(item.icon);
+                          const resolved = resolveItemDisplay(item, section);
+                          const isPlainText = item.itemType === 'text' || !resolved.href;
+
+                          if (isPlainText) {
+                            return (
+                              <div
+                                key={item.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  padding: '8px 12px',
+                                  borderRadius: '11px',
+                                  backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                                  color: '#D4D4D8',
+                                  fontSize: '14px',
+                                  fontWeight: 500,
+                                }}
+                              >
+                                <Icon size={15} color="#9CA3AF" />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {resolved.label}
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          const isExternal = /^https?:\/\//i.test(resolved.href);
+                          return (
+                            <a
+                              key={item.id}
+                              href={resolved.href}
+                              target={isExternal ? '_blank' : undefined}
+                              rel={isExternal ? 'noopener noreferrer' : undefined}
+                              onClick={(e) => handleLinkClick(e, { ...item, href: resolved.href })}
+                              className="bg-white/[0.03] border border-white/10 hover:border-white/25 rounded-xl"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                padding: '8px 12px',
+                                borderRadius: '11px',
+                                backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                                border: '1px solid rgba(255, 255, 255, 0.1)',
+                                color: item.itemType === 'email' ? '#F5A623' : '#E4E4E7',
+                                fontSize: '14px',
+                                fontWeight: 600,
+                                textDecoration: 'none',
+                                transition: 'border-color 140ms ease, background-color 140ms ease, color 140ms ease',
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.color = '#F5A623';
+                                e.currentTarget.style.borderColor = 'rgba(245, 166, 35, 0.4)';
+                                e.currentTarget.style.backgroundColor = 'rgba(245, 166, 35, 0.07)';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.color = item.itemType === 'email' ? '#F5A623' : '#E4E4E7';
+                                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
+                                e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.03)';
+                              }}
+                            >
+                              <Icon size={15} color={section.id === 'browse' || item.itemType === 'email' ? '#F5A623' : '#A1A1AA'} />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {resolved.label}
+                              </span>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
+        )}
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-            <a
-              href={`mailto:${supportEmail || 'support@flopshow.tv'}`}
-              className="bg-white/[0.03] border border-white/10 hover:border-white/25 rounded-xl"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '7px',
-                padding: '7px 12px',
-                borderRadius: '10px',
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                color: '#F5A623',
-                fontSize: '13.5px',
-                fontWeight: 600,
-                textDecoration: 'none',
-                transition: 'border-color 140ms ease, background-color 140ms ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(245, 166, 35, 0.45)';
-                e.currentTarget.style.backgroundColor = 'rgba(245, 166, 35, 0.08)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-                e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.03)';
-              }}
-            >
-              <Mail size={14} />
-              <span>{supportEmail || 'support@flopshow.tv'}</span>
-            </a>
-
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '7px',
-                padding: '7px 12px',
-                borderRadius: '10px',
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                color: '#D4D4D8',
-                fontSize: '13.5px',
-                fontWeight: 500,
-              }}
-            >
-              <Phone size={14} color="#9CA3AF" />
-              <span>{supportPhone || '+91 98120 00000'}</span>
-            </div>
-
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '7px',
-                padding: '7px 12px',
-                borderRadius: '10px',
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                color: '#A1A1AA',
-                fontSize: '13.5px',
-                fontWeight: 500,
-              }}
-            >
-              <MapPin size={14} color="#9CA3AF" />
-              <span>{businessAddress || 'Rohtak, Haryana, India'}</span>
-            </div>
+        {activeConfig.showCopyright && (
+          <div
+            style={{
+              paddingTop: '14px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              fontSize: '13px',
+              color: '#9CA3AF',
+            }}
+          >
+            <span>{resolvedCopyright}</span>
+            {activeConfig.locationText?.trim() ? (
+              <span>{activeConfig.locationText}</span>
+            ) : null}
           </div>
-        </div>
-
-        {/* Compact Glassmorphic Card Grids */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-            gap: '14px 22px',
-            padding: '16px 0',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
-        >
-          {/* Quick Browse Cards */}
-          <div>
-            <h3
-              style={{
-                fontSize: '12.5px',
-                fontWeight: 800,
-                color: '#E5E7EB',
-                textTransform: 'uppercase',
-                letterSpacing: '0.08em',
-                margin: '0 0 10px',
-              }}
-            >
-              Browse Flopshow
-            </h3>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
-                gap: '8px',
-              }}
-            >
-              {BROWSE_LINKS.map((link) => {
-                const Icon = link.icon;
-                return (
-                  <a
-                    key={link.tab}
-                    href={link.path}
-                    onClick={(e) => handleClick(e, link.tab, link.path)}
-                    className="bg-white/[0.03] border border-white/10 hover:border-white/25 rounded-xl"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      padding: '9px 12px',
-                      borderRadius: '11px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                      border: '1px solid rgba(255, 255, 255, 0.1)',
-                      color: '#E4E4E7',
-                      fontSize: '14px',
-                      fontWeight: 600,
-                      textDecoration: 'none',
-                      transition: 'border-color 140ms ease, background-color 140ms ease, color 140ms ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.color = '#F5A623';
-                      e.currentTarget.style.borderColor = 'rgba(245, 166, 35, 0.4)';
-                      e.currentTarget.style.backgroundColor = 'rgba(245, 166, 35, 0.07)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.color = '#E4E4E7';
-                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-                      e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.03)';
-                    }}
-                  >
-                    <Icon size={15} color="#F5A623" />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {link.label}
-                    </span>
-                  </a>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Legal & Policy Cards */}
-          <div>
-            <h3
-              style={{
-                fontSize: '12.5px',
-                fontWeight: 800,
-                color: '#E5E7EB',
-                textTransform: 'uppercase',
-                letterSpacing: '0.08em',
-                margin: '0 0 10px',
-              }}
-            >
-              Legal &amp; Policies
-            </h3>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-                gap: '8px',
-              }}
-            >
-              {FOOTER_POLICY_LINKS.map((link) => {
-                const Icon = link.icon;
-                return (
-                  <a
-                    key={link.path}
-                    href={link.path}
-                    onClick={(e) => handleClick(e, link.tab, link.path)}
-                    className="bg-white/[0.03] border border-white/10 hover:border-white/25 rounded-xl"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      padding: '9px 12px',
-                      borderRadius: '11px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                      border: '1px solid rgba(255, 255, 255, 0.1)',
-                      color: '#E4E4E7',
-                      fontSize: '14px',
-                      fontWeight: 600,
-                      textDecoration: 'none',
-                      transition: 'border-color 140ms ease, background-color 140ms ease, color 140ms ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.color = '#F5A623';
-                      e.currentTarget.style.borderColor = 'rgba(245, 166, 35, 0.4)';
-                      e.currentTarget.style.backgroundColor = 'rgba(245, 166, 35, 0.07)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.color = '#E4E4E7';
-                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-                      e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.03)';
-                    }}
-                  >
-                    <Icon size={15} color="#A1A1AA" />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {link.label}
-                    </span>
-                  </a>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom Copyright Bar */}
-        <div
-          style={{
-            paddingTop: '14px',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            fontSize: '13px',
-            color: '#9CA3AF',
-          }}
-        >
-          <span>
-            © {new Date().getFullYear()} <strong style={{ color: '#E4E4E7' }}>Flopshow</strong> (Sole Proprietorship). All rights reserved.
-          </span>
-          <span>Operated from {businessAddress || 'Rohtak, Haryana, India'}</span>
-        </div>
+        )}
       </div>
     </footer>
   );

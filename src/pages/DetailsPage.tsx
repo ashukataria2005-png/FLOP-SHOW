@@ -1,9 +1,13 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react';
 import { ContentItem, Episode } from '../types/content';
 import { useApp } from '../context/AppContext';
 import { EpisodeCard } from '../components/cards/EpisodeCard';
 import { api } from '../services/api';
 import { AdPreroll } from '../components/player/AdPreroll';
+import type { MediaPlayerSource } from '../components/player/MediaPlayer';
+const InlineMediaPlayer = React.lazy(() =>
+  import('../components/player/MediaPlayer').then(m => ({ default: m.MediaPlayer }))
+);
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../utils/adSessionTracker';
 import {
   usePopupBlocker,
@@ -88,7 +92,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     isOwned,
     openPlanSelector,
     startPlaying,
-    playMedia,
     playTrailer,
     inMyList,
     toggleMyList,
@@ -200,6 +203,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const [isInlineRevealed, setIsInlineRevealed] = useState<boolean>(false);
   const [inlineEpisode, setInlineEpisode] = useState<Episode | undefined>(undefined);
   const [inlineEmbedUrl, setInlineEmbedUrl] = useState<string>('');
+  const [inlineMediaSource, setInlineMediaSource] = useState<MediaPlayerSource | null>(null);
   const [activeBuiltSource, setActiveBuiltSource] = useState<BuiltEmbedSource | null>(null);
   const [activeProviderId, setActiveProviderId] = useState<ProviderId>('bingeapi');
   const [activeAttemptNumber, setActiveAttemptNumber] = useState<number>(1);
@@ -730,6 +734,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     setIsInlinePlayerActive(false);
     setInlineEpisode(undefined);
     setInlineEmbedUrl('');
+    setInlineMediaSource(null);
     setActiveBuiltSource(null);
     setAllProvidersFailed(false);
     setIsServerMenuOpen(false);
@@ -986,6 +991,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     setIsInlinePlayerActive(false);
     setIsServerMenuOpen(false);
     setInlineEmbedUrl('');
+    setInlineMediaSource(null);
     iframeLoadedRef.current = false;
     iframeErroredRef.current = false;
     playbackConfirmedRef.current = false;
@@ -1105,9 +1111,20 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     );
 
     setInlineEpisode(targetEp);
+    setInlineMediaSource(null);
     setHasStartedPlayback(true);
     setIsInlineRevealed(true);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    const launchInlineDirectSource = (src: MediaPlayerSource) => {
+      clearPlaybackTimers();
+      setInlineEmbedUrl('');
+      setActiveBuiltSource(null);
+      setAllProvidersFailed(false);
+      setHasStartedPlayback(true);
+      setIsInlineRevealed(true);
+      setInlineMediaSource(src);
+    };
 
     void (async () => {
       try {
@@ -1119,13 +1136,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         });
 
         if (authRes.directUrl && isDirectMediaStreamUrl(authRes.directUrl)) {
-          stopInlinePlaybackToBanner();
           setLaunchingPlay(true);
           try {
             if (currentItem.type === 'series' && targetEp) {
-              await startPlaying(currentItem, targetEp);
+              await startPlaying(currentItem, targetEp, false, { onInlineSource: launchInlineDirectSource });
             } else {
-              await startPlaying(currentItem);
+              await startPlaying(currentItem, undefined, false, { onInlineSource: launchInlineDirectSource });
             }
           } finally {
             setLaunchingPlay(false);
@@ -1223,7 +1239,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 });
               }
 
-              // Priority 1: Ad-free Hindi-defaulted native HLS stream inside FLOPSHOW MediaPlayer
+              // Priority 1: Ad-free Hindi-defaulted native HLS stream inside inline portrait player first
               if (moonRes.available && moonRes.proxiedManifestUrl) {
                 const fallbackServers = Array.isArray(authRes.sources)
                   ? authRes.sources.filter((s) => s.provider !== 'moonflix')
@@ -1242,8 +1258,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   },
                   ...fallbackServers,
                 ];
-                stopInlinePlaybackToBanner();
-                playMedia({
+                launchInlineDirectSource({
                   title: currentItem.title,
                   subtitle: targetEp ? `S${req.season} E${req.episode} • ${targetEp.title}` : undefined,
                   mediaType: 'MAIN',
@@ -1472,11 +1487,21 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       }
 
       setLaunchingPlay(true);
+      setHasStartedPlayback(true);
+      setIsInlineRevealed(true);
+      setInlineEpisode(targetEp);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
       try {
+        const assignInline = (src: MediaPlayerSource) => {
+          clearPlaybackTimers();
+          setInlineEmbedUrl('');
+          setAllProvidersFailed(false);
+          setInlineMediaSource(src);
+        };
         if (currentItem.type === 'series' && targetEp) {
-          await startPlaying(currentItem, targetEp);
+          await startPlaying(currentItem, targetEp, false, { onInlineSource: assignInline });
         } else {
-          await startPlaying(currentItem);
+          await startPlaying(currentItem, undefined, false, { onInlineSource: assignInline });
         }
       } finally {
         setLaunchingPlay(false);
@@ -1512,8 +1537,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       }
 
       setLaunchingPlay(true);
+      setHasStartedPlayback(true);
+      setIsInlineRevealed(true);
+      setInlineEpisode(episode);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
       try {
-        await startPlaying(currentItem, episode);
+        await startPlaying(currentItem, episode, false, {
+          onInlineSource: (src) => {
+            clearPlaybackTimers();
+            setInlineEmbedUrl('');
+            setAllProvidersFailed(false);
+            setInlineMediaSource(src);
+          },
+        });
       } finally {
         setLaunchingPlay(false);
       }
@@ -1553,6 +1589,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             setHasStartedPlayback(false);
             setIsInlineRevealed(false);
             setIsInlinePlayerActive(false);
+            setInlineMediaSource(null);
             if (inlineIframeRef.current) {
               try {
                 inlineIframeRef.current.src = 'about:blank';
@@ -1595,13 +1632,30 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         style={{
           position: 'relative',
           width: '100%',
-          height: 'clamp(280px, 42vw, 500px)',
+          height: 'clamp(260px, 56.25vw, 500px)',
           overflow: 'hidden',
           backgroundColor: '#0A0A10'
         }}
       >
+        {/* Inline Portrait HLS/MP4 Player (expands fullscreen/landscape only on explicit user button tap) */}
+        {hasStartedPlayback && inlineMediaSource && !showInlineAd && (
+          <Suspense
+            fallback={
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
+                <Loader2 size={28} color="#F5A623" className="animate-spin" />
+              </div>
+            }
+          >
+            <InlineMediaPlayer
+              source={inlineMediaSource}
+              inline
+              onClose={stopInlinePlaybackToBanner}
+            />
+          </Suspense>
+        )}
+
         {/* Inline player iframe mounts ONLY after explicit user Play/Watch/Episode click */}
-        {hasStartedPlayback && inlineEmbedUrl && !showInlineAd && (
+        {hasStartedPlayback && !inlineMediaSource && inlineEmbedUrl && !showInlineAd && (
           <iframe
             key="stream-inline-frame"
             ref={inlineIframeRef}
@@ -1609,12 +1663,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             title={currentItem.title}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
-            sandbox={
-              activeBuiltSource?.providerId === 'moonflix'
-                ? 'allow-scripts allow-same-origin allow-presentation'
-                : undefined
-            }
-            referrerPolicy={activeBuiltSource?.providerId === 'moonflix' ? 'no-referrer' : 'origin'}
+            referrerPolicy="origin"
             loading="eager"
             onLoad={() => {
               iframeLoadedRef.current = true;
@@ -1669,7 +1718,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         )}
 
         {/* All-Providers-Failed Dark Overlay: Retry + Forced-Source Report Issue */}
-        {hasStartedPlayback && isInlineRevealed && allProvidersFailed && (
+        {hasStartedPlayback && isInlineRevealed && !inlineMediaSource && allProvidersFailed && (
           <div
             data-testid="retry-panel"
             style={{
@@ -1930,8 +1979,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Revealed player subtle top-right controls: Manual Switch Server + Fullscreen */}
-        {hasStartedPlayback && isInlineRevealed && !showInlineAd && !allProvidersFailed && (
+        {/* Revealed iframe player subtle top-right controls: Manual Switch Server + Fullscreen */}
+        {hasStartedPlayback && isInlineRevealed && !inlineMediaSource && !showInlineAd && !allProvidersFailed && (
           <div
             style={{
               position: 'absolute',

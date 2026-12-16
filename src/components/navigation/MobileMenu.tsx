@@ -134,24 +134,23 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     };
   }, []);
 
-  // Lock background html/body scroll & disable pull-to-refresh chaining when hamburger drawer is open
+  // Lock background html/body scroll & disable pull-to-refresh chaining when hamburger drawer is open;
+  // always clear cleanly on close/unmount without restoring a potentially stale 'hidden' value.
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    const prevBodyOverscroll = document.body.style.overscrollBehaviorY;
-    const prevHtmlOverscroll = document.documentElement.style.overscrollBehaviorY;
-
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overscrollBehaviorY = 'none';
     document.documentElement.style.overscrollBehaviorY = 'none';
 
     return () => {
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.overscrollBehaviorY = prevBodyOverscroll;
-      document.documentElement.style.overscrollBehaviorY = prevHtmlOverscroll;
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.overscrollBehaviorY = '';
+      document.documentElement.style.overscrollBehaviorY = '';
+      document.body.style.touchAction = '';
+      document.body.style.pointerEvents = '';
+      document.documentElement.style.pointerEvents = '';
     };
   }, [isOpen]);
 

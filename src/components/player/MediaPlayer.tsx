@@ -88,6 +88,7 @@ export interface MediaPlayerSource {
 export interface MediaPlayerProps {
   source: MediaPlayerSource | null;
   onClose: () => void;
+  inline?: boolean;
   onNextEpisode?: () => void;
   onPrevEpisode?: () => void;
   hasNextEpisode?: boolean;
@@ -97,6 +98,7 @@ export interface MediaPlayerProps {
 export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   source,
   onClose,
+  inline = false,
   onNextEpisode,
   hasNextEpisode,
 }) => {
@@ -398,16 +400,23 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     };
   }, []);
 
-  // Lock document body scroll while player is active (always clear cleanly on unmount)
+  // Lock document body scroll only in fullscreen / modal mode (never lock in inline portrait mode)
   useEffect(() => {
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-    return () => {
+    const shouldLockScroll = !inline || isFullscreen || cssRotated;
+    if (shouldLockScroll) {
+      document.body.style.overflow = 'hidden';
+      document.documentElement.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = '';
+        document.documentElement.style.overflow = '';
+        document.body.style.pointerEvents = '';
+      };
+    } else {
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
       document.body.style.pointerEvents = '';
-    };
-  }, []);
+    }
+  }, [inline, isFullscreen, cssRotated]);
 
   // ─── ALL HOOKS UNCONDITIONAL — Rules of Hooks requires this ─────────────────
 
@@ -1123,6 +1132,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     onClose();
   };
 
+  const isInlineBoxMode = inline && !isFullscreen && !cssRotated;
+
   return (
     <div
       ref={containerRef}
@@ -1132,8 +1143,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       onTouchStart={handleUserActivity}
       onClick={handleContainerTap}
       style={{
-        position: 'fixed',
-        zIndex: 2500,
+        position: isInlineBoxMode ? 'absolute' : 'fixed',
+        zIndex: isInlineBoxMode ? 20 : 2500,
         backgroundColor: '#000000',
         display: 'flex',
         alignItems: 'center',
@@ -1154,13 +1165,19 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               transform: 'translate(-50%, -50%) rotate(90deg)',
               transformOrigin: 'center center',
             }
-          : {
-              inset: 0,
-              width: '100vw',
-              maxWidth: '100vw',
-              height: 'calc(var(--app-vh, 1dvh) * 100)',
-              maxHeight: 'calc(var(--app-vh, 1dvh) * 100)',
-            }),
+          : isInlineBoxMode
+            ? {
+                inset: 0,
+                width: '100%',
+                height: '100%',
+              }
+            : {
+                inset: 0,
+                width: '100vw',
+                maxWidth: '100vw',
+                height: 'calc(var(--app-vh, 1dvh) * 100)',
+                maxHeight: 'calc(var(--app-vh, 1dvh) * 100)',
+              }),
       }}
     >
       {/* -------------------------------------------------------------------- */}
@@ -1208,7 +1225,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         </div>
       ) : isEmbed && !showPrerollAd ? (
         /* ------------------------------------------------------------------ */
-        /* 2. SANDBOXED EMBED IFRAME FALLBACK                                 */
+        /* 2. EMBED IFRAME FALLBACK                                           */
         /* ------------------------------------------------------------------ */
         <div
           style={{

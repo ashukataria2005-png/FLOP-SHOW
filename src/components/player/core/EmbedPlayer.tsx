@@ -9,7 +9,7 @@ interface EmbedPlayerProps {
   compatMode?: boolean;
 }
 
-export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose, compatMode = false }) => {
+export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose, compatMode: _compatMode = false }) => {
   const [isIframeLoading, setIsIframeLoading] = useState<boolean>(true);
   const [hasIframeError, setHasIframeError] = useState<boolean>(false);
 
@@ -75,9 +75,9 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose, compat
           </div>
         )}
 
-        {/* Sandboxed Secure Iframe (strictly omits allow-popups, allow-popups-to-escape-sandbox, allow-top-navigation) */}
+        {/* Embed Iframe (unrestricted permissions so providers like Moonflix never trigger sandbox blocks) */}
         <iframe
-          key={`${media.source_url}-${compatMode ? 'compat' : 'sandbox'}`}
+          key={media.source_url}
           src={media.source_url}
           title={media.title}
           className="w-full h-full border-0 rounded-lg"
@@ -85,8 +85,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose, compat
           onError={() => setHasIframeError(true)}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
-          referrerPolicy="no-referrer"
-          sandbox={compatMode ? undefined : 'allow-scripts allow-same-origin allow-forms allow-presentation'}
+          referrerPolicy="origin"
           style={{
             position: 'absolute',
             top: 0,

@@ -65,34 +65,6 @@ const ADMIN_TOKEN_KEY = 'flops_admin_token';
 const ADMIN_REFRESH_KEY = 'flops_admin_refresh_token';
 const LEGACY_ADMIN_TOKEN_KEY = 'flopshow_admin_token';
 
-export const LAST_ACTIVE_STORAGE_KEY = 'flopshow_last_active_at';
-export const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
-let lastActivityWriteMs = 0;
-
-export function recordUserActivity(force = false): void {
-  if (typeof window === 'undefined') return;
-  const now = Date.now();
-  if (!force && now - lastActivityWriteMs < 30_000) return;
-  lastActivityWriteMs = now;
-  try {
-    localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(now));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function isClientSessionTimedOut(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const raw = localStorage.getItem(LAST_ACTIVE_STORAGE_KEY);
-    const lastActive = raw ? Number(raw) : 0;
-    if (!Number.isFinite(lastActive) || lastActive <= 0) return true;
-    return Date.now() - lastActive > INACTIVITY_TIMEOUT_MS;
-  } catch {
-    return false;
-  }
-}
-
 function dispatchAuthExpiredEvent(isAdmin: boolean): void {
   if (typeof window === 'undefined') return;
   try {
@@ -126,7 +98,6 @@ export const tokenStorage = {
       localStorage.setItem(USER_TOKEN_KEY, token);
       localStorage.setItem(USER_TOKEN_ALT_KEY, token);
       localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
-      recordUserActivity(true);
     } catch {
       // Ignore in non-browser environments
     }
@@ -148,7 +119,6 @@ export const tokenStorage = {
       localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
       localStorage.removeItem('flops_user');
       localStorage.removeItem('user');
-      localStorage.removeItem(LAST_ACTIVE_STORAGE_KEY);
     } catch {
       // Ignore
     }
@@ -303,16 +273,6 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   const token = isAuthLoginEndpoint
     ? null
     : (isAdminEndpoint ? adminTokenStorage.get() : tokenStorage.get());
-
-  // Abort stale consumer requests cleanly if 30m inactivity threshold has already elapsed
-  if (!isAdminEndpoint && token && !isAuthLoginEndpoint && isClientSessionTimedOut()) {
-    tokenStorage.clear();
-    dispatchAuthExpiredEvent(false);
-    const timeoutErr = new Error('Session expired due to inactivity. Please sign in again.');
-    (timeoutErr as any).status = 401;
-    (timeoutErr as any).code = 'INACTIVITY_TIMEOUT';
-    throw timeoutErr;
-  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

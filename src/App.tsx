@@ -4,6 +4,7 @@ import { api } from './services/api';
 import { Header } from './components/navigation/Header';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DiscoverPage } from './pages/DiscoverPage';
+import { SearchPage } from './pages/SearchPage';
 import { PurchaseModal } from './components/purchase/PurchaseModal';
 import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { WatchPassModal } from './components/watchpass/WatchPassModal';
@@ -17,10 +18,22 @@ function lazyNamed<T extends React.ComponentType<any>, K extends string>(
   loader: () => Promise<Record<K, T>>,
   exportName: K
 ): React.LazyExoticComponent<T> {
-  return React.lazy(() => loader().then(mod => ({ default: mod[exportName] })));
+  return React.lazy(() =>
+    loader()
+      .then(mod => ({ default: mod[exportName] }))
+      .catch(async (err) => {
+        // Retry dynamic chunk fetch once in case of transient network or fresh deploy chunk rotation
+        await new Promise(r => setTimeout(r, 250));
+        try {
+          const retryMod = await loader();
+          return { default: retryMod[exportName] };
+        } catch {
+          throw err;
+        }
+      })
+  );
 }
 
-const SearchPage = lazyNamed(() => import('./pages/SearchPage'), 'SearchPage');
 const DetailsPage = lazyNamed(() => import('./pages/DetailsPage'), 'DetailsPage');
 const LibraryPage = lazyNamed(() => import('./pages/LibraryPage'), 'LibraryPage');
 const PlansPage = lazyNamed(() => import('./pages/PlansPage'), 'PlansPage');
@@ -528,10 +541,19 @@ const AppContent: React.FC = () => {
     }
   }, [catalog, selectedItem]);
 
-  // Scroll to top on navigation
+  // Centralized route-change scroll-lock & pointer-events cleanup so page never deadlocks
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, [currentTab, selectedItem]);
+    if (typeof document !== 'undefined' && !document.fullscreenElement) {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.overscrollBehaviorY = '';
+      document.documentElement.style.overscrollBehaviorY = '';
+      document.body.style.touchAction = '';
+      document.body.style.pointerEvents = '';
+      document.documentElement.style.pointerEvents = '';
+    }
+  }, [currentTab, selectedItem, pendingTitleParam]);
 
   // Sync state when user navigates using browser back/forward buttons
   useEffect(() => {

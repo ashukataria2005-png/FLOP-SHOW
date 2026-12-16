@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import { Eye, EyeOff, Loader2, UserCheck, ShieldCheck, Film, Star, Zap } from 'lucide-react';
@@ -6,9 +6,6 @@ import { Logo } from '../common/Logo';
 
 type SignupStep = 'details' | 'otp';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Shared micro-styles (kept inline for portability — no CSS modules needed)
-// ─────────────────────────────────────────────────────────────────────────────
 const GOLD   = '#F5A623';
 const GOLD_DIM = 'rgba(245,166,35,0.18)';
 const SURFACE = 'rgba(255,255,255,0.04)';
@@ -39,15 +36,8 @@ const labelBase: React.CSSProperties = {
   textTransform:'uppercase',
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// AuthModal — rendered as a modal overlay (when activeModal === 'auth')
-// OR as a full-screen gate (when used standalone via isFullPage prop)
-// ─────────────────────────────────────────────────────────────────────────────
-
 interface AuthModalProps {
-  /** When true, renders as a full-screen page instead of a centred modal card */
   isFullPage?: boolean;
-  /** Called after successful login/signup when used as a full-page gate */
   onSuccess?: () => void;
 }
 
@@ -55,13 +45,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const { activeModal, closeAuthModal, login, signup } = useApp();
 
   const [mode,             setMode]            = useState<'signin' | 'signup'>('signin');
-  const [identifier,       setIdentifier]      = useState('');
-  const [password,         setPassword]        = useState('');
   const [showPassword,     setShowPassword]    = useState(false);
-  const [name,             setName]            = useState('');
-  const [signupEmail,      setSignupEmail]     = useState('');
   const [signupPhone,      setSignupPhone]     = useState('');
-  const [signupPw,         setSignupPw]        = useState('');
   const [showSignupPw,     setShowSignupPw]    = useState(false);
   const [signupStep,       setSignupStep]      = useState<SignupStep>('details');
   const [otpValue,         setOtpValue]        = useState('');
@@ -72,44 +57,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const [pendingEmail,     setPendingEmail]    = useState('');
   const [pendingBalance,   setPendingBalance]  = useState(0);
   const [pendingPhone,     setPendingPhone]    = useState<string | null>(null);
-  const [focusedField,     setFocusedField]   = useState<string | null>(null);
+  const [focusedField,     setFocusedField]    = useState<string | null>(null);
+
   const loginIdentifierRef = useRef<HTMLInputElement | null>(null);
   const loginPasswordRef   = useRef<HTMLInputElement | null>(null);
   const signupNameRef      = useRef<HTMLInputElement | null>(null);
   const signupEmailRef     = useRef<HTMLInputElement | null>(null);
   const signupPhoneRef     = useRef<HTMLInputElement | null>(null);
   const signupPasswordRef  = useRef<HTMLInputElement | null>(null);
-
-  // Sync silent browser/WebView autofill values into React state on mount or mode switch
-  useEffect(() => {
-    if (!isFullPage && activeModal !== 'auth') return;
-    if (mode !== 'signin') return;
-    const syncDomValues = () => {
-      const domId = loginIdentifierRef.current?.value;
-      const domPw = loginPasswordRef.current?.value;
-      if (domId && domId !== identifier) setIdentifier(domId);
-      if (domPw && domPw !== password) setPassword(domPw);
-    };
-    const t1 = window.setTimeout(syncDomValues, 80);
-    const t2 = window.setTimeout(syncDomValues, 350);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [isFullPage, activeModal, mode]);
+  const isSubmittingRef    = useRef(false);
 
   // Only render when acting as a modal and that modal is active
   if (!isFullPage && activeModal !== 'auth') return null;
 
   const resetForm = () => {
-    setIdentifier(''); setPassword('');
-    setName(''); setSignupEmail(''); setSignupPhone(''); setSignupPw(''); setOtpValue('');
+    if (loginIdentifierRef.current) loginIdentifierRef.current.value = '';
+    if (loginPasswordRef.current) loginPasswordRef.current.value = '';
+    if (signupNameRef.current) signupNameRef.current.value = '';
+    if (signupEmailRef.current) signupEmailRef.current.value = '';
+    if (signupPasswordRef.current) signupPasswordRef.current.value = '';
+    setSignupPhone('');
+    setOtpValue('');
     setSignupStep('details');
     setPendingUserId(''); setPendingName(''); setPendingEmail(''); setPendingBalance(0); setPendingPhone(null);
     setError(null);
   };
 
-  const handleModeSwitch = (m: 'signin' | 'signup') => { setMode(m); resetForm(); };
+  const handleModeSwitch = (m: 'signin' | 'signup') => {
+    if (isSubmittingRef.current) return;
+    setMode(m);
+    resetForm();
+  };
 
   const handleClose = () => { resetForm(); closeAuthModal(); };
 
@@ -118,39 +96,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     else            handleClose();
   };
 
-  const handleAutofillAnimation = (e: React.AnimationEvent<HTMLInputElement>, setter: (v: string) => void) => {
-    if (e.animationName === 'onAutoFillStart') {
-      setter((e.currentTarget as HTMLInputElement).value);
-    }
-  };
-
   // ── Sign In ────────────────────────────────────────────────────────────────
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     const form = e.currentTarget as HTMLFormElement;
     setError(null);
+
     const formData = new FormData(form);
     const rawIdentifier = (
       loginIdentifierRef.current?.value ||
       formData.get('username') ||
-      identifier
+      ''
     ).toString().trim();
     const rawPassword = (
       loginPasswordRef.current?.value ||
       formData.get('password') ||
-      password
+      ''
     ).toString();
-
-    if (rawIdentifier !== identifier) setIdentifier(rawIdentifier);
-    if (rawPassword !== password) setPassword(rawPassword);
 
     if (!rawIdentifier) { setError('Please enter your email or 10-digit mobile number.'); return; }
     if (!rawPassword || rawPassword.length < 4) { setError('Password must be at least 4 characters.'); return; }
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const data = await api.auth.login(rawIdentifier, rawPassword);
       if (typeof window !== 'undefined' && 'PasswordCredential' in window && (navigator as any).credentials?.store) {
-        try { await (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
+        try { void (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
       }
       login(data.user.id, data.user.name, data.user.email, data.user.role, data.wallet?.balanceRupees ?? 0, {
         phone: data.user.phone || null,
@@ -163,6 +136,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     } catch (err: any) {
       setError(err?.message || 'Sign in failed. Please check your credentials.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -170,20 +144,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   // ── Signup Step 1 ──────────────────────────────────────────────────────────
   const handleSignupDetails = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     const form = e.currentTarget as HTMLFormElement;
     const formData = new FormData(form);
     setError(null);
 
-    const resolvedName = (signupNameRef.current?.value || formData.get('name') || name).toString().trim();
-    const resolvedEmail = (signupEmailRef.current?.value || formData.get('email') || signupEmail).toString().trim().toLowerCase();
-    const rawPhoneDigits = (signupPhoneRef.current?.value || formData.get('phone') || signupPhone).toString().replace(/\D/g, '');
+    const resolvedName = (signupNameRef.current?.value || formData.get('name') || '').toString().trim();
+    const resolvedEmail = (signupEmailRef.current?.value || formData.get('email') || '').toString().trim().toLowerCase();
+    const rawPhoneDigits = (signupPhoneRef.current?.value || formData.get('phone') || signupPhone || '').toString().replace(/\D/g, '');
     const normalizedPhone =
       rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith('91')
         ? rawPhoneDigits.slice(2)
         : rawPhoneDigits.length === 11 && rawPhoneDigits.startsWith('0')
           ? rawPhoneDigits.slice(1)
           : rawPhoneDigits;
-    const resolvedPw = (signupPasswordRef.current?.value || formData.get('password') || signupPw).toString();
+    const resolvedPw = (signupPasswordRef.current?.value || formData.get('password') || '').toString();
 
     if (!resolvedName) { setError('Please enter your full name.'); return; }
     if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(resolvedEmail)) {
@@ -199,13 +174,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const data = await api.auth.register(resolvedName, resolvedEmail, resolvedPw.trim(), normalizedPhone);
       if (typeof window !== 'undefined' && 'PasswordCredential' in window && (navigator as any).credentials?.store) {
-        try { await (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
+        try { void (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
       }
-      await new Promise(r => setTimeout(r, 300));
       setPendingUserId(data.user.id); setPendingName(data.user.name);
       setPendingEmail(data.user.email); setPendingBalance(data.wallet?.balanceRupees ?? 0);
       setPendingPhone(data.user.phone || normalizedPhone);
@@ -213,6 +188,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     } catch (err: any) {
       setError(err?.message || 'Account creation failed. Please try again.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -248,15 +224,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     </button>
   );
 
-  // ── Card container used by both modal and full-page modes ──────────────────
   const card = (
     <div
       style={{
         width:           '100%',
         maxWidth:        '420px',
-        backgroundColor: 'rgba(14,14,20,0.85)',
-        backdropFilter:  'blur(28px)',
-        WebkitBackdropFilter: 'blur(28px)',
+        backgroundColor: 'rgba(14,14,20,0.92)',
         borderRadius:    '24px',
         border:          `1px solid rgba(245,166,35,0.22)`,
         boxShadow:       `0 0 60px rgba(245,166,35,0.08), 0 24px 80px rgba(0,0,0,0.7)`,
@@ -326,6 +299,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
           {(['signin', 'signup'] as const).map(m => (
             <button
               key={m}
+              type="button"
               onClick={() => handleModeSwitch(m)}
               style={{
                 flex:            1,
@@ -335,7 +309,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 fontWeight:      700,
                 border:          'none',
                 cursor:          'pointer',
-                transition:      'all 0.2s ease',
+                transition:      'background-color 0.15s ease, color 0.15s ease',
                 backgroundColor: mode === m ? GOLD : 'transparent',
                 color:           mode === m ? '#0E0E12' : 'rgba(255,255,255,0.45)',
               }}
@@ -349,7 +323,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       {/* ── Form body ── */}
       <div style={{ padding: '24px 32px 32px' }}>
 
-        {/* Error banner */}
         {error && (
           <div style={{
             padding:         '11px 14px',
@@ -368,6 +341,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
         {/* ── SIGN IN ── */}
         {mode === 'signin' && (
           <form
+            key="signin-form"
             id="user-signin-form"
             name="userSigninForm"
             method="POST"
@@ -383,11 +357,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 id="login-username"
                 name="username"
                 type="text"
+                defaultValue=""
                 placeholder="email@gmail.com or 9876543210"
-                value={identifier}
-                onChange={e => setIdentifier(e.target.value)}
-                onInput={e => setIdentifier((e.currentTarget as HTMLInputElement).value)}
-                onAnimationStart={e => handleAutofillAnimation(e, setIdentifier)}
+                onChange={() => { if (error) setError(null); }}
                 onFocus={() => setFocusedField('identifier')}
                 onBlur={() => setFocusedField(null)}
                 disabled={isSubmitting}
@@ -405,11 +377,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                   id="login-password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
+                  defaultValue=""
                   placeholder="••••••••"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  onInput={e => setPassword((e.currentTarget as HTMLInputElement).value)}
-                  onAnimationStart={e => handleAutofillAnimation(e, setPassword)}
+                  onChange={() => { if (error) setError(null); }}
                   onFocus={() => setFocusedField('password')}
                   onBlur={() => setFocusedField(null)}
                   disabled={isSubmitting}
@@ -439,7 +409,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 alignItems:      'center',
                 justifyContent:  'center',
                 gap:             '9px',
-                transition:      'opacity 0.2s ease, transform 0.15s ease',
                 letterSpacing:   '0.01em',
               }}
             >
@@ -454,11 +423,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
         {/* ── SIGNUP STEP 1 ── */}
         {mode === 'signup' && signupStep === 'details' && (
           <form
+            key="signup-form"
             id="user-signup-form"
             name="userSignupForm"
             method="POST"
             action="/api/auth/register"
             autoComplete="on"
+            noValidate
             onSubmit={handleSignupDetails}
           >
             <div style={{ marginBottom: '14px' }}>
@@ -466,10 +437,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
               <input
                 ref={signupNameRef}
                 id="signup-name" name="name" type="text"
+                defaultValue=""
                 placeholder="e.g. Maya Roy"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                onInput={e => setName((e.currentTarget as HTMLInputElement).value)}
+                onChange={() => { if (error) setError(null); }}
                 onFocus={() => setFocusedField('sname')}
                 onBlur={() => setFocusedField(null)}
                 disabled={isSubmitting}
@@ -487,11 +457,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 name="email"
                 type="email"
                 inputMode="email"
+                defaultValue=""
                 placeholder="name@gmail.com"
-                value={signupEmail}
-                onChange={e => setSignupEmail(e.target.value)}
-                onInput={e => setSignupEmail((e.currentTarget as HTMLInputElement).value)}
-                onAnimationStart={e => handleAutofillAnimation(e, setSignupEmail)}
+                onChange={() => { if (error) setError(null); }}
                 onFocus={() => setFocusedField('semail')}
                 onBlur={() => setFocusedField(null)}
                 disabled={isSubmitting}
@@ -513,8 +481,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 placeholder="9876543210"
                 value={signupPhone}
                 onChange={e => setSignupPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                onInput={e => setSignupPhone((e.currentTarget as HTMLInputElement).value.replace(/\D/g, '').slice(0, 10))}
-                onAnimationStart={e => handleAutofillAnimation(e, v => setSignupPhone(v.replace(/\D/g, '').slice(0, 10)))}
                 onFocus={() => setFocusedField('sphone')}
                 onBlur={() => setFocusedField(null)}
                 disabled={isSubmitting}
@@ -531,11 +497,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                   ref={signupPasswordRef}
                   id="signup-password" name="password"
                   type={showSignupPw ? 'text' : 'password'}
+                  defaultValue=""
                   placeholder="At least 6 characters"
-                  value={signupPw}
-                  onChange={e => setSignupPw(e.target.value)}
-                  onInput={e => setSignupPw((e.currentTarget as HTMLInputElement).value)}
-                  onAnimationStart={e => handleAutofillAnimation(e, setSignupPw)}
+                  onChange={() => { if (error) setError(null); }}
                   onFocus={() => setFocusedField('spw')}
                   onBlur={() => setFocusedField(null)}
                   disabled={isSubmitting}
@@ -565,7 +529,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 alignItems:     'center',
                 justifyContent: 'center',
                 gap:            '9px',
-                transition:     'opacity 0.2s ease',
                 letterSpacing:  '0.01em',
               }}
             >
@@ -636,7 +599,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
                 backgroundColor: 'transparent',
                 border: '1px solid rgba(255,255,255,0.1)',
                 color: 'rgba(255,255,255,0.4)', fontSize: '13px',
-                cursor: 'pointer', transition: 'color 0.2s ease',
+                cursor: 'pointer',
               }}
             >
               Skip verification for now →
@@ -669,7 +632,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     </div>
   );
 
-  // ── FULL-PAGE MODE (auth gate) ─────────────────────────────────────────────
   if (isFullPage) {
     return (
       <div style={{
@@ -679,30 +641,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
         display:        'flex',
         flexDirection:  'column',
         alignItems:     'center',
-        justifyContent: 'space-between',
-        padding:        '28px 20px 16px',
+        justifyContent: 'center',
+        padding:        '24px 20px',
         background:     'radial-gradient(ellipse at 50% 0%, rgba(245,166,35,0.07) 0%, transparent 60%), #07070A',
         overflow:       'auto',
       }}>
-        {/* Ambient glow blobs */}
-        <div style={{
-          position: 'fixed', top: '-10%', left: '30%', width: '500px', height: '500px',
-          background: 'radial-gradient(circle, rgba(245,166,35,0.05) 0%, transparent 70%)',
-          pointerEvents: 'none', filter: 'blur(60px)',
-        }} />
-        <div style={{
-          position: 'fixed', bottom: '-5%', right: '20%', width: '400px', height: '400px',
-          background: 'radial-gradient(circle, rgba(139,92,246,0.04) 0%, transparent 70%)',
-          pointerEvents: 'none', filter: 'blur(80px)',
-        }} />
-
         <style>{`
           @keyframes spin { to { transform: rotate(360deg); } }
-          @keyframes onAutoFillStart { from {} to {} }
-          input:-webkit-autofill { animation-name: onAutoFillStart; }
           input:focus { outline: none !important; }
         `}</style>
-
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
           {card}
         </div>
@@ -710,13 +657,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     );
   }
 
-  // ── MODAL MODE (triggered by openAuthModal()) ──────────────────────────────
   return (
     <>
       <style>{`
         @keyframes spin { to { transform: rotate(360deg); } }
-        @keyframes onAutoFillStart { from {} to {} }
-        input:-webkit-autofill { animation-name: onAutoFillStart; }
         input:focus { outline: none !important; }
       `}</style>
       <div

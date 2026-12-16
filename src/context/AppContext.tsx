@@ -19,8 +19,6 @@ import {
   tokenStorage,
   API_BASE_URL,
   setClientContentRevision,
-  isClientSessionTimedOut,
-  recordUserActivity,
 } from '../services/api';
 import {
   clearPendingCheckoutOrder,
@@ -311,7 +309,12 @@ interface AppContextType {
   activePlayerContent: ContentItem | null;
   activeEpisode: Episode | null;
   activeMediaSource: MediaPlayerSource | null;
-  startPlaying: (content: ContentItem, episode?: Episode, skipOwnershipCheck?: boolean) => Promise<void>;
+  startPlaying: (
+    content: ContentItem,
+    episode?: Episode,
+    skipOwnershipCheck?: boolean,
+    options?: { onInlineSource?: (source: MediaPlayerSource) => void }
+  ) => Promise<void>;
   playTrailer: (content: ContentItem) => Promise<void>;
   playMedia: (source: MediaPlayerSource) => void;
   closePlayer: () => void;
@@ -360,18 +363,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Immediate Boot Stale-Cache Check: clear stale cached session >30m before mounting state or sending API calls
-  const [bootTimedOut] = useState<boolean>(() => {
-    const existingTok = getStoredUserToken();
-    if (existingTok && isClientSessionTimedOut()) {
-      tokenStorage.clear();
-      return true;
-    }
-    return false;
-  });
-
   const getStoredUserProfile = (): User | null => {
-    if (bootTimedOut) return null;
     try {
       const u = loadFromStorage<User | null>('flops_user', null) || loadFromStorage<User | null>('user', null);
       if (u && u.id && u.id !== 'guest-user') {
@@ -504,25 +496,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [activeEpisode, setActiveEpisode] = useState<Episode | null>(null);
   const [activeMediaSource, setActiveMediaSource] = useState<MediaPlayerSource | null>(null);
 
-  // Lock background page scrolling only while modal is open; never restore a stale 'hidden' value
+  // Lock background page scrolling strictly while a modal, mobile menu, or fullscreen player is open
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    if (activeModal !== null) {
+    if (activeModal !== null || isMobileMenuOpen || Boolean(activeMediaSource)) {
       document.body.style.overflow = 'hidden';
       document.documentElement.style.overflow = 'hidden';
       return () => {
         document.body.style.overflow = '';
         document.documentElement.style.overflow = '';
+        document.body.style.overscrollBehaviorY = '';
+        document.documentElement.style.overscrollBehaviorY = '';
+        document.body.style.touchAction = '';
         document.body.style.pointerEvents = '';
         document.documentElement.style.pointerEvents = '';
       };
-    } else if (!activeMediaSource) {
+    } else {
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
+      document.body.style.overscrollBehaviorY = '';
+      document.documentElement.style.overscrollBehaviorY = '';
+      document.body.style.touchAction = '';
       document.body.style.pointerEvents = '';
       document.documentElement.style.pointerEvents = '';
     }
-  }, [activeModal, activeMediaSource]);
+  }, [activeModal, isMobileMenuOpen, activeMediaSource]);
 
   // Toast state
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -1203,7 +1201,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ),
     ];
 
-    if (token && !bootTimedOut) {
+    if (token) {
       startupTasks.push(
         withStartupTimeout(api.auth.me(), 4000)
           .then(({ user: serverUser, wallet: serverWallet, purchases: serverPurchases }) => {
@@ -1643,6 +1641,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let interval: ReturnType<typeof setInterval> | null = null;
     if (isAuthenticated) {
       interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         const token = tokenStorage.get();
         if (token) {
           api.auth.refresh().catch(() => { });
@@ -1659,13 +1658,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Real-time entitlement polling:
   // When a user has a pending subscription or watch pass request,
-  // poll every 5 seconds so access activates immediately on admin approval without reload
+  // poll every 5 seconds while visible so access activates immediately without reload
   useEffect(() => {
     if (!isAuthenticated) return;
     const hasPending = Boolean(pendingSubscription || (userWatchPasses?.pendingPasses && userWatchPasses.pendingPasses.length > 0));
     if (!hasPending) return;
 
     const pollTimer = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         await refreshSubscriptionStatus();
         await syncPurchases();
@@ -1738,14 +1738,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const bootTimeoutToastShownRef = useRef(false);
-  useEffect(() => {
-    if (bootTimedOut && !bootTimeoutToastShownRef.current) {
-      bootTimeoutToastShownRef.current = true;
-      showToast('Session expired due to inactivity. Please sign in again.', 'info');
-    }
-  }, [bootTimedOut]);
-
   const lastAuthExpiredNoticeRef = useRef(0);
   useEffect(() => {
     const handleAuthExpired = (evt: Event) => {
@@ -1755,7 +1747,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const shouldNotify = now - lastAuthExpiredNoticeRef.current > 4000;
       if (shouldNotify) lastAuthExpiredNoticeRef.current = now;
       resetUserSessionState(
-        shouldNotify ? 'Session expired due to inactivity. Please sign in again.' : undefined
+        shouldNotify ? 'Your session expired. Please sign in again.' : undefined
       );
       setActiveModal('auth');
     };
@@ -1763,57 +1755,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     window.addEventListener('flopshow:auth-expired', handleAuthExpired);
     return () => window.removeEventListener('flopshow:auth-expired', handleAuthExpired);
   }, [user?.id]);
-
-  // 30-Minute Sliding Inactivity Tracker + Live 15s Timer + Visibility Wake Check
-  const isWatchingVideoRef = useRef(false);
-  useEffect(() => {
-    isWatchingVideoRef.current = Boolean(activeMediaSource || isInlinePlayerActive);
-  }, [activeMediaSource, isInlinePlayerActive]);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-
-    const handleActivity = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      recordUserActivity();
-    };
-
-    const checkInactivity = () => {
-      if (isWatchingVideoRef.current) {
-        recordUserActivity();
-        return;
-      }
-      if (isClientSessionTimedOut()) {
-        resetUserSessionState('Session expired due to inactivity. Please sign in again.');
-      }
-    };
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        if (!isWatchingVideoRef.current && isClientSessionTimedOut()) {
-          resetUserSessionState('Session expired due to inactivity. Please sign in again.');
-        } else {
-          recordUserActivity();
-        }
-      }
-    };
-
-    window.addEventListener('pointerdown', handleActivity, { passive: true });
-    window.addEventListener('keydown', handleActivity, { passive: true });
-    window.addEventListener('scroll', handleActivity, { passive: true });
-    window.addEventListener('touchstart', handleActivity, { passive: true });
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    const idleInterval = window.setInterval(checkInactivity, 15_000);
-    return () => {
-      window.removeEventListener('pointerdown', handleActivity);
-      window.removeEventListener('keydown', handleActivity);
-      window.removeEventListener('scroll', handleActivity);
-      window.removeEventListener('touchstart', handleActivity);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.clearInterval(idleInterval);
-    };
-  }, [isAuthenticated]);
 
   const updateUserPhone = (phone: string) => {
     setUser(prev => {
@@ -1841,7 +1782,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       last_login_at?: string | null;
     }
   ) => {
-    recordUserActivity(true);
     const initials = name.trim().split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
     const isSuper = Boolean(
       extraFields?.is_super_admin === true ||
@@ -2278,7 +2218,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Real Media Player controls (Source Engine v2 + direct catalog media fallback)
-  const startPlaying = async (content: ContentItem, episode?: Episode, skipOwnershipCheck?: boolean) => {
+  const startPlaying = async (
+    content: ContentItem,
+    episode?: Episode,
+    skipOwnershipCheck?: boolean,
+    options?: { onInlineSource?: (source: MediaPlayerSource) => void }
+  ) => {
     setActivePlayerContent(content);
 
     let ep = episode;
@@ -2607,7 +2552,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // If item was already completed (>= 90%), restart from beginning (0s); otherwise resume exact position
       const resumeTime = (progress && !progress.completed && (progress.percent || 0) < 90) ? (progress.currentTime || 0) : 0;
 
-      setActiveMediaSource({
+      const mediaSourcePayload: MediaPlayerSource = {
         title: content.title,
         subtitle,
         mediaType: 'MAIN',
@@ -2626,7 +2571,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         activeServerId: preferredServerId,
         audioTracks: activeAudioTracks,
         subtitles: activeSubtitles
-      });
+      };
+
+      if (options?.onInlineSource) {
+        options.onInlineSource(mediaSourcePayload);
+      } else {
+        setActiveMediaSource(mediaSourcePayload);
+      }
     } catch (playErr: any) {
       exitLandscapeFullscreen();
       if (playErr?.status === 401) {

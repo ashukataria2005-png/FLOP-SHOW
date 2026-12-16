@@ -74,7 +74,7 @@ contentRouter.get('/home', async (req, res, next) => {
         }
       }
 
-      const rawPool = await contentService.listHomeBootstrapPool(explicitIds);
+      const { items: rawPool, rowItemIds } = await contentService.listHomeBootstrapWithRows(curation, explicitIds);
       const slimItems = serializeSlimCardList(rawPool);
       const slimHero = serializeSlimCardItem(hero, { includeShortTagline: true, heroBackdrop: true });
       const slimSpotlights = serializeSlimCardList(spotlights, { includeShortTagline: true });
@@ -86,6 +86,7 @@ contentRouter.get('/home', async (req, res, next) => {
         heroCarouselIds: curation?.heroCarouselIds ?? curation?.rows?.hero?.pinnedIds ?? [],
         spotlights: slimSpotlights,
         curation,
+        rowItemIds,
         count: slimItems.length,
         items: slimItems,
       };

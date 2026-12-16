@@ -174,6 +174,7 @@ interface AppContextType {
 
   // Catalog
   catalog: ContentItem[];
+  homeRowItemIds: Record<string, string[]>;
   catalogLoading: boolean;
   refreshCatalog: () => Promise<void>;
 
@@ -433,6 +434,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Catalog hydrates synchronously from localStorage cache (<100ms) then refreshes silently in background
   const [catalog, setCatalog] = useState<ContentItem[]>(() => readCatalogCache());
+  const [homeRowItemIds, setHomeRowItemIds] = useState<Record<string, string[]>>(() =>
+    loadFromStorage<Record<string, string[]>>('flopshow_home_row_item_ids_v1', {})
+  );
   const [catalogLoading, setCatalogLoading] = useState<boolean>(() => readCatalogCache().length === 0);
 
   // Modal states
@@ -983,11 +987,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     heroCarouselIds?: string[];
     spotlights?: ContentItem[];
     curation?: any;
+    rowItemIds?: Record<string, string[]>;
     items: ContentItem[];
   }) => {
     const normalized = Array.isArray(boot.items) ? boot.items : [];
     setCatalog(normalized);
     writeCatalogCache(normalized);
+    if (boot.rowItemIds && typeof boot.rowItemIds === 'object') {
+      setHomeRowItemIds(boot.rowItemIds);
+      saveToStorage('flopshow_home_row_item_ids_v1', boot.rowItemIds);
+    }
 
     if (boot.revision) {
       const revStr = String(boot.revision);
@@ -1386,7 +1395,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         withStartupTimeout(api.content.getPublicSettings(), 5000),
         withStartupTimeout(api.content.getAdsConfig(), 5000),
         withStartupTimeout(api.content.getHomeCuration(), 5000),
-        withStartupTimeout(api.content.getHomeBootstrap().then(b => b.items), 8000),
+        withStartupTimeout(api.content.getHomeBootstrap(), 8000),
         withStartupTimeout(api.sources.getPublicConfig(), 5000),
       ]);
       void refreshMonetizationConfig().catch(() => {});
@@ -1494,17 +1503,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      if (catRes.status === 'fulfilled' && Array.isArray(catRes.value)) {
-        const items = catRes.value;
+      if (catRes.status === 'fulfilled' && catRes.value) {
+        const bootVal = catRes.value;
+        const items = Array.isArray(bootVal) ? bootVal : (bootVal.items || []);
         const catalogSig = items
           .slice(0, 40)
           .map(i => `${i.id}:${i.title}:${i.price}:${i.trendingPosition || ''}:${i.isHero ? 1 : 0}:${i.posterUrl || ''}:${i.backdropUrl || ''}`)
           .join('|');
-        const sig = `${items.length}::${catalogSig}`;
+        const rowIdsSig = !Array.isArray(bootVal) && bootVal.rowItemIds
+          ? Object.keys(bootVal.rowItemIds).length
+          : 0;
+        const sig = `${items.length}:${rowIdsSig}::${catalogSig}`;
         if (revisionChanged || sig !== lastCatalogSigRef.current) {
           lastCatalogSigRef.current = sig;
-          setCatalog(items);
-          writeCatalogCache(items);
+          if (!Array.isArray(bootVal)) {
+            applyHomeBootstrap(bootVal);
+          } else {
+            setCatalog(items);
+            writeCatalogCache(items);
+          }
         }
       }
     };
@@ -2688,6 +2705,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         theme,
         setTheme,
         catalog,
+        homeRowItemIds,
         catalogLoading,
         refreshCatalog,
         user,

@@ -272,6 +272,13 @@ export const contentService = {
     });
   },
 
+  async listHomeBootstrapWithRows(
+    curation: Parameters<typeof contentRepository.listHomeBootstrapWithRows>[0],
+    explicitIds: string[] = []
+  ): Promise<{ items: ContentRecord[]; rowItemIds: Record<string, string[]> }> {
+    return contentRepository.listHomeBootstrapWithRows(curation, explicitIds);
+  },
+
   async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {
     return contentRepository.listHomeBootstrapPool(explicitIds);
   },

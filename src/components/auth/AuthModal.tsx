@@ -73,6 +73,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const [pendingBalance,   setPendingBalance]  = useState(0);
   const [pendingPhone,     setPendingPhone]    = useState<string | null>(null);
   const [focusedField,     setFocusedField]   = useState<string | null>(null);
+  const signinIdentifierRef = React.useRef<HTMLInputElement | null>(null);
+  const signinPasswordRef   = React.useRef<HTMLInputElement | null>(null);
 
   // Only render when acting as a modal and that modal is active
   if (!isFullPage && activeModal !== 'auth') return null;
@@ -99,12 +101,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
     setError(null);
-    const cleanId = identifier.trim();
+    const formData = new FormData(form);
+    const rawId =
+      identifier ||
+      String(formData.get('email') || '') ||
+      String(formData.get('username') || '') ||
+      signinIdentifierRef.current?.value ||
+      '';
+    const rawPw =
+      password ||
+      String(formData.get('password') || '') ||
+      signinPasswordRef.current?.value ||
+      '';
+    const cleanId = rawId.trim();
+    const resolvedPassword = rawPw;
+
+    if (cleanId !== identifier) setIdentifier(cleanId);
+    if (resolvedPassword !== password) setPassword(resolvedPassword);
+
     if (!cleanId) { setError('Please enter your email or 10-digit mobile number.'); return; }
-    if (!password.trim() || password.length < 4) { setError('Password must be at least 4 characters.'); return; }
+    if (!resolvedPassword || resolvedPassword.length < 4) { setError('Password must be at least 4 characters.'); return; }
     setIsSubmitting(true);
     try {
-      const data = await api.auth.login(cleanId, password.trim());
+      const data = await api.auth.login(cleanId, resolvedPassword);
       if (typeof window !== 'undefined' && 'PasswordCredential' in window && (navigator as any).credentials?.store) {
         try { await (navigator as any).credentials.store(new (window as any).PasswordCredential(form)); } catch { /* ignore */ }
       }
@@ -287,15 +306,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
             method="POST"
             action="/api/auth/login"
             autoComplete="on"
+            noValidate
             onSubmit={handleSignIn}
           >
             <div style={{ marginBottom: '16px' }}>
               <label htmlFor="username" style={labelBase}>Email or Mobile</label>
               <input
-                id="username" name="username" type="text"
+                ref={signinIdentifierRef}
+                id="username" name="email" type="email" inputMode="email"
                 placeholder="email@example.com or 9876543210"
                 value={identifier}
                 onChange={e => setIdentifier(e.target.value)}
+                onInput={e => setIdentifier((e.currentTarget as HTMLInputElement).value)}
                 onFocus={() => setFocusedField('identifier')}
                 onBlur={() => setFocusedField(null)}
                 disabled={isSubmitting}
@@ -309,11 +331,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
               <label htmlFor="password" style={labelBase}>Password</label>
               <div style={{ position: 'relative' }}>
                 <input
+                  ref={signinPasswordRef}
                   id="password" name="password"
                   type={showPassword ? 'text' : 'password'}
                   placeholder="••••••••"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
+                  onInput={e => setPassword((e.currentTarget as HTMLInputElement).value)}
                   onFocus={() => setFocusedField('password')}
                   onBlur={() => setFocusedField(null)}
                   disabled={isSubmitting}

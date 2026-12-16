@@ -87,6 +87,13 @@ const SERIAL_GENRE_OR_TAG_PATTERN =
 const SERIAL_NETWORK_OR_SHOW_PATTERN =
   /\b(star plus|starplus|zee tv|zeetv|colors tv|colorstv|sony tv|sonytv|sony sab|sab tv|sabtv|dangal tv|star bharat|life ok|sahara one|dd national|doordarshan|anupamaa|yeh rishta|yeh rishta kya kehlata hai|taarak mehta|tarak mehta|kumkum bhagya|kundali bhagya|balika vadhu|naagin|cid|crime patrol|bigg boss|kapil sharma|comedy nights with kapil|kaun banega crorepati|kbc|kyunki saas|kahaani ghar|kasautii|diya aur baati|saath nibhaana|ye hai mohabbatein|bhabiji ghar par|iss pyaar ko kya naam doon|mahabharat.*star|ramayan.*sagar|shaktimaan|hum paanch|khichdi.*serial|sarabhai vs sarabhai)\b/i;
 
+function matchesGenuineIndianOttTitle(titleNorm: string): boolean {
+  if (!titleNorm) return false;
+  return GENUINE_INDIAN_OTT_WHITELIST.some(
+    (safe) => titleNorm === safe || titleNorm.startsWith(`${safe} `)
+  );
+}
+
 export const SQL_EXCLUDE_INDIAN_TV_SERIAL = `
   LOWER(COALESCE(category_label, '')) NOT LIKE '%soap%'
   AND LOWER(COALESCE(category_label, '')) NOT LIKE '%serial%'
@@ -128,9 +135,6 @@ function normalizeText(raw: string): string {
 
 export function isIndianTvSerialRecord(row: SerialFilterCandidateRow): boolean {
   const titleNorm = normalizeText(row.title || '');
-  if (GENUINE_INDIAN_OTT_WHITELIST.some((safe) => titleNorm.includes(safe))) {
-    return false;
-  }
 
   let extra: Record<string, unknown> | null = null;
   if (typeof row.extra_json === 'string' && row.extra_json.trim().startsWith('{')) {
@@ -192,19 +196,28 @@ export function isIndianTvSerialRecord(row: SerialFilterCandidateRow): boolean {
 
   const mediaType = String(row.type || '').trim().toLowerCase();
   const relYear = Number(row.release_year || 0) || 0;
+  const epCount = Math.max(
+    Number(row.episode_count || 0) || 0,
+    Number(extra?.episodeCount || 0) || 0
+  );
+
+  // Even if title resembles a whitelisted OTT name, reject high-episode TV serials or Colors/Star/Zee broadcast shows
   if ((mediaType === 'series' || mediaType === 'tv') && isIndian) {
-    if (
-      genresList.some((g) => g.includes('family drama') || g.includes('mythology')) &&
-      /tv|serial|episode|daily|star|zee|colors|sony|sab/i.test(combinedText)
-    ) {
+    if (epCount > 60 || /\bcolors\b/i.test(extraStudios)) {
       return true;
     }
+  }
 
-    const epCount = Math.max(
-      Number(row.episode_count || 0) || 0,
-      Number(extra?.episodeCount || 0) || 0
-    );
-    if (epCount > 50 || (relYear > 0 && relYear < 2018)) {
+  if (matchesGenuineIndianOttTitle(titleNorm)) {
+    return false;
+  }
+
+  if ((mediaType === 'series' || mediaType === 'tv') && isIndian) {
+    const hasFamilyDailyPattern =
+      genresList.some((g) => g === 'family' || g.includes('family drama') || g.includes('mythology')) &&
+      (epCount > 45 || (relYear > 0 && relYear < 2020) || /tv|serial|episode|daily|star|zee|colors|sony|sab/i.test(combinedText));
+
+    if (hasFamilyDailyPattern || epCount > 60 || (relYear > 0 && relYear < 2020)) {
       return true;
     }
   }
@@ -214,6 +227,9 @@ export function isIndianTvSerialRecord(row: SerialFilterCandidateRow): boolean {
 
 export function isEligibleForBackendHomeSuggestions(row: SerialFilterCandidateRow): boolean {
   if (isIndianTvSerialRecord(row)) return false;
+
+  const titleNorm = normalizeText(row.title || '');
+  const isWhitelistedOtt = matchesGenuineIndianOttTitle(titleNorm);
 
   let extra: Record<string, unknown> | null = null;
   if (typeof row.extra_json === 'string' && row.extra_json.trim().startsWith('{')) {
@@ -249,6 +265,7 @@ export function isEligibleForBackendHomeSuggestions(row: SerialFilterCandidateRo
     catLabel.includes('tollywood');
 
   if (isIndian) {
+    if (isWhitelistedOtt) return true;
     const effLang = origLang || mainLang;
     const relYear = Number(row.release_year || 0) || 0;
     return HINDI_LANGUAGES.has(effLang) && relYear >= 2020;
@@ -414,6 +431,33 @@ export async function fetchEligibleNonSerialCandidates(
   return clean;
 }
 
+export const FLAGSHIP_NETWORK_TITLES: Record<string, string[]> = {
+  collection_hbo: [
+    'game of thrones', 'house of the dragon', 'the last of us', 'chernobyl',
+    'succession', 'true detective', 'euphoria', 'the white lotus', 'westworld',
+    'band of brothers', 'the sopranos', 'the wire', 'the penguin', 'peacemaker',
+    'silicon valley', 'barry', 'the leftovers', 'boardwalk empire', 'watchmen',
+    'mare of easttown', 'big little lies', 'the pacific', 'curb your enthusiasm',
+    'rome', 'deadwood', 'six feet under',
+  ],
+  collection_paramount: [
+    'yellowstone', '1883', '1923', 'tulsa king', 'mayor of kingstown',
+    'lioness', 'special ops: lioness', 'halo', 'from', 'star trek: strange new worlds',
+    'landman', 'mobland', 'dexter', 'yellowjackets', 'south park', 'evil',
+    'seal team', 'lawmen: bass reeves', 'billy the kid', 'top gun: maverick',
+    'mission: impossible', 'a quiet place', 'interstellar', 'the godfather',
+  ],
+};
+
+export function getFlagshipNetworkRank(title: string | null | undefined, rowKey: string): number {
+  const cleanTitle = (title || '').trim().toLowerCase();
+  if (!cleanTitle) return -1;
+  const list = FLAGSHIP_NETWORK_TITLES[rowKey.toLowerCase()];
+  if (!list) return -1;
+  const idx = list.findIndex((t) => cleanTitle === t || (t.length >= 5 && cleanTitle.includes(t)));
+  return idx >= 0 ? list.length - idx : -1;
+}
+
 const BACKEND_ROW_ALIASES: Record<string, { aliases: string[]; exactTokens?: string[]; matchTitle?: boolean }> = {
   collection_hbo: { aliases: ['hbo', 'hbo max', 'home box office', 'hbo originals'], exactTokens: ['max'] },
   collection_marvel: { aliases: ['marvel', 'marvel studios', 'marvel entertainment', 'marvel television', 'mcu'] },
@@ -421,7 +465,7 @@ const BACKEND_ROW_ALIASES: Record<string, { aliases: string[]; exactTokens?: str
   collection_warner: { aliases: ['warner bros.', 'warner bros', 'warner brothers', 'warner bros. pictures', 'new line cinema', 'wb'] },
   collection_universal: { aliases: ['universal pictures', 'universal studios', 'universal television', 'universal'] },
   collection_sony: { aliases: ['sony pictures', 'sony pictures television', 'columbia pictures', 'tristar pictures', 'tristar', 'sony'] },
-  collection_paramount: { aliases: ['paramount pictures', 'paramount+', 'paramount plus', 'paramount television', 'paramount'] },
+  collection_paramount: { aliases: ['paramount pictures', 'paramount+', 'paramount plus', 'paramount network', 'paramount television', '101 studios', 'mtv entertainment studios', 'cbs studios', 'paramount'] },
   collection_disney: { aliases: ['disney', 'disney+', 'disney plus', 'disney+ hotstar', 'hotstar', 'walt disney', 'pixar', '20th century studios'] },
   collection_spiderman: { aliases: ['spider-man', 'spider man', 'spiderman'], matchTitle: true },
 };
@@ -530,6 +574,10 @@ export function matchesHomeRowKeyRecord(
   if (def.matchTitle && row.title) {
     const titleLower = row.title.toLowerCase();
     if (def.aliases.some((alias) => titleLower.includes(alias))) return true;
+  }
+
+  if (getFlagshipNetworkRank(row.title, key) >= 0) {
+    return true;
   }
 
   return false;

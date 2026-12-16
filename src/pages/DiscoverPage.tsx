@@ -11,6 +11,7 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { getResolvedTop10 } from '../utils/top10Rotation';
 import {
+  getFlagshipNetworkPriority,
   isAllowedInHomeAndSuggestions,
   isExcludedFromHomeRails,
   isHindiLanguageTitle,
@@ -131,7 +132,7 @@ function writeCachedSpotlights(items: ContentItem[]): void {
 let cachedSpotlights: ContentItem[] = typeof window !== 'undefined' ? readCachedSpotlights() : [];
 
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavigate }) => {
-  const { watchProgress, catalog, catalogLoading } = useApp();
+  const { watchProgress, catalog, homeRowItemIds, catalogLoading } = useApp();
   const activeCatalog = catalog || [];
   const [spotlights, setSpotlights] = useState<ContentItem[]>(() => cachedSpotlights);
   const [homeCuration, setHomeCuration] = useState<HomeCurationState | null>(() =>
@@ -773,37 +774,118 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     world_cinema: { categoryLabel: 'WORLD CINEMA', defaultTitle: 'International Movies & Series', route: 'search' },
   };
 
-  const candidatesByKey: Record<string, ContentItem[]> = {
-    latest_indian_series: latestIndianSeries,
-    latest_indian_movies: latestIndianMovies,
-    free: freeItems,
-    trending: trendingItems,
-    top_rated: topRated,
-    new_releases: newReleases,
-    movies_all: movieItems,
-    collection_spiderman: spidermanItems,
-    genre_action: actionItems,
-    series_all: seriesItems,
-    collection_marvel: marvelItems,
-    genre_thriller: thrillerItems,
-    collection_dc: dcItems,
-    genre_comedy: comedyItems,
-    genre_crime: crimeItems,
-    collection_warner: warnerBrosItems,
-    genre_scifi: sciFiItems,
-    genre_drama: dramaItems,
-    collection_hbo: hboItems,
-    collection_universal: universalItems,
-    genre_fantasy: fantasyItems,
-    genre_romance: romanceItems,
-    collection_sony: sonyItems,
-    genre_mystery: mysteryItems,
-    genre_horror: horrorItems,
-    collection_paramount: paramountItems,
-    collection_disney: disneyItems,
-    desi_indian: indianItems,
-    world_cinema: intlItems,
-  };
+  const candidatesByKey: Record<string, ContentItem[]> = React.useMemo(() => {
+    const catalogById = new Map<string, ContentItem>();
+    for (const c of activeCatalog) {
+      if (c && c.id) catalogById.set(c.id, c);
+    }
+
+    const baseMap: Record<string, ContentItem[]> = {
+      latest_indian_series: latestIndianSeries,
+      latest_indian_movies: latestIndianMovies,
+      free: freeItems,
+      trending: trendingItems,
+      top_rated: topRated,
+      new_releases: newReleases,
+      movies_all: movieItems,
+      collection_spiderman: spidermanItems,
+      genre_action: actionItems,
+      series_all: seriesItems,
+      collection_marvel: marvelItems,
+      genre_thriller: thrillerItems,
+      collection_dc: dcItems,
+      genre_comedy: comedyItems,
+      genre_crime: crimeItems,
+      collection_warner: warnerBrosItems,
+      genre_scifi: sciFiItems,
+      genre_drama: dramaItems,
+      collection_hbo: hboItems,
+      collection_universal: universalItems,
+      genre_fantasy: fantasyItems,
+      genre_romance: romanceItems,
+      collection_sony: sonyItems,
+      genre_mystery: mysteryItems,
+      genre_horror: horrorItems,
+      collection_paramount: paramountItems,
+      collection_disney: disneyItems,
+      desi_indian: indianItems,
+      world_cinema: intlItems,
+    };
+
+    const allRowKeys = Array.from(
+      new Set([...Object.keys(baseMap), ...Object.keys(homeRowItemIds || {}), ...(homeCuration?.rowOrder || [])])
+    );
+
+    const out: Record<string, ContentItem[]> = {};
+    for (const key of allRowKeys) {
+      const serverIds = Array.isArray(homeRowItemIds?.[key]) ? homeRowItemIds[key] : [];
+      const serverItems = serverIds
+        .map(id => catalogById.get(id))
+        .filter((it): it is ContentItem => Boolean(it && isAllowedInHomeAndSuggestions(it)));
+      const localList = (baseMap[key] || []).filter(it => Boolean(it && isAllowedInHomeAndSuggestions(it)));
+
+      // Preserve Admin row shuffle / pins cleanly while hydrating full up to 24 server-matched items
+      const rowCfg = homeCuration?.rows?.[key];
+      const mergedMap = new Map<string, ContentItem>();
+      const primarySource = rowCfg?.shuffleSeed || (rowCfg?.pinnedIds?.length ?? 0) > 0
+        ? [...localList, ...serverItems]
+        : [...serverItems, ...localList];
+
+      for (const it of primarySource) {
+        if (!mergedMap.has(it.id)) mergedMap.set(it.id, it);
+      }
+
+      let finalList = Array.from(mergedMap.values());
+      if (key === 'collection_hbo' || key === 'collection_paramount') {
+        const pinnedCount = Array.isArray(rowCfg?.pinnedIds) ? rowCfg!.pinnedIds.length : 0;
+        const head = pinnedCount > 0 ? finalList.slice(0, pinnedCount) : [];
+        const rest = pinnedCount > 0 ? finalList.slice(pinnedCount) : finalList;
+        rest.sort((a, b) => {
+          const pa = getFlagshipNetworkPriority(a, key);
+          const pb = getFlagshipNetworkPriority(b, key);
+          if (pb !== pa) return pb - pa;
+          return (Number(b.rating) || 0) - (Number(a.rating) || 0);
+        });
+        finalList = [...head, ...rest];
+      }
+      out[key] = finalList;
+    }
+
+    return out;
+  }, [
+    activeCatalog,
+    homeRowItemIds,
+    homeCuration,
+    latestIndianSeries,
+    latestIndianMovies,
+    freeItems,
+    trendingItems,
+    topRated,
+    newReleases,
+    movieItems,
+    seriesItems,
+    spidermanItems,
+    marvelItems,
+    dcItems,
+    warnerBrosItems,
+    hboItems,
+    universalItems,
+    sonyItems,
+    paramountItems,
+    disneyItems,
+    actionItems,
+    comedyItems,
+    thrillerItems,
+    crimeItems,
+    dramaItems,
+    sciFiItems,
+    romanceItems,
+    horrorItems,
+    fantasyItems,
+    mysteryItems,
+    indianItems,
+    intlItems,
+  ]);
 
   // Memoize final ordered & interleaved Home sections so unrelated state updates never re-run layout loops
   const interleavedSections = React.useMemo(() => {
@@ -814,7 +896,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     };
 
     const effectiveRowOrder = Array.from(
-      new Set([...(homeCuration?.rowOrder || []), ...DEFAULT_HOME_ROW_ORDER])
+      new Set([
+        ...(homeCuration?.rowOrder || []),
+        ...DEFAULT_HOME_ROW_ORDER,
+        ...Object.keys(homeCuration?.rows || {}),
+      ])
     ).filter(k => k !== 'hero' && k !== 'top10' && !isRowHidden(k));
 
     const resolvedTop10Pos =
@@ -843,7 +929,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         if (!item || !item.id || reservedBrandIds.has(item.id)) continue;
         reservedBrandIds.add(item.id);
         added++;
-        if (added >= 20) break;
+        if (added >= 24) break;
       }
     }
 
@@ -940,7 +1026,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         continue;
       }
 
-      const meta = rowMetaByKey[slotKey];
+      const rowCfg = homeCuration?.rows?.[slotKey];
+      const meta =
+        rowMetaByKey[slotKey] ||
+        (rowCfg
+          ? {
+              categoryLabel: 'CURATED COLLECTION',
+              defaultTitle: rowCfg.label || slotKey,
+              route: 'search',
+              seeAllParam: rowCfg.label || slotKey,
+            }
+          : null);
       if (!meta) continue;
       const isBrandRow = isBrandOrNetworkRowKey(slotKey);
       const deferBrandReserved =
@@ -951,7 +1047,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
         slotKey !== 'trending';
       const rowItems = takeUniqueForRow(
         candidatesByKey[slotKey] || [],
-        isBrandRow ? 20 : 24,
+        24,
         deferBrandReserved
       );
       if (rowItems.length === 0) continue;
@@ -1002,40 +1098,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
     return out;
   }, [
     homeCuration,
+    homeRowItemIds,
+    candidatesByKey,
     top10PositionIndex,
     inProgressItems,
     modernHomeCatalog,
     top10CuratedOverride,
     spotlights,
-    latestIndianSeries,
-    latestIndianMovies,
-    freeItems,
-    trendingItems,
-    topRated,
-    newReleases,
-    movieItems,
-    seriesItems,
-    spidermanItems,
-    marvelItems,
-    dcItems,
-    warnerBrosItems,
-    hboItems,
-    universalItems,
-    sonyItems,
-    paramountItems,
-    disneyItems,
-    actionItems,
-    comedyItems,
-    thrillerItems,
-    crimeItems,
-    dramaItems,
-    sciFiItems,
-    romanceItems,
-    horrorItems,
-    fantasyItems,
-    mysteryItems,
-    indianItems,
-    intlItems,
     onSelectItem,
     onNavigate,
   ]);

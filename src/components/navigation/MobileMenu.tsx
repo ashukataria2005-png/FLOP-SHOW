@@ -18,7 +18,13 @@ import {
   Facebook,
   Youtube,
   Twitter,
-  Linkedin
+  Linkedin,
+  Info,
+  Tag,
+  Mail,
+  Shield,
+  FileText,
+  RotateCcw
 } from 'lucide-react';
 
 import { ContentItem } from '../../types/content';
@@ -160,13 +166,19 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     onNavigate('search', trimmed ? `q:${encodeURIComponent(trimmed)}` : undefined);
   };
 
-  const navItems = [
+  const navItems: Array<{ id: string; label: string; icon: React.ComponentType<{ size?: number | string; color?: string }>; badge?: string }> = [
     { id: 'discover', label: 'Discover & Featured', icon: Compass },
     { id: 'search', label: 'Explore & Search', icon: Search },
     { id: 'plans', label: 'VIP Plans & Passes', icon: Zap, badge: 'HOT' },
     { id: 'library', label: 'My Library', icon: Bookmark },
     { id: 'bonus', label: 'Bonus & Promos', icon: Gift },
-    { id: 'profile', label: 'My Account & Watchlist', icon: UserIcon }
+    { id: 'profile', label: 'My Account & Watchlist', icon: UserIcon },
+    { id: 'about', label: 'About Us', icon: Info },
+    { id: 'pricing', label: 'Pricing', icon: Tag },
+    { id: 'contact', label: 'Contact Us', icon: Mail },
+    { id: 'privacy-policy', label: 'Privacy Policy', icon: Shield },
+    { id: 'terms', label: 'Terms & Conditions', icon: FileText },
+    { id: 'refund-policy', label: 'Refund & Cancellation Policy', icon: RotateCcw },
   ];
 
   const socialPlatforms = [

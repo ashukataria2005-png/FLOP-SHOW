@@ -1,7 +1,13 @@
 import { getAdapter } from '../db/adapter.js';
 import { bumpConfigRevision } from '../services/configRevisionService.js';
 import { getOrLoadCached } from '../services/responseCacheService.js';
-import { fetchEligibleNonSerialCandidates } from '../utils/contentFilters.js';
+import {
+  fetchEligibleNonSerialCandidates,
+  FLAGSHIP_NETWORK_TITLES,
+  getFlagshipNetworkRank,
+  isEligibleForBackendHomeSuggestions,
+  SQL_EXCLUDE_INDIAN_TV_SERIAL,
+} from '../utils/contentFilters.js';
 import { CANONICAL_TMDB_MAPPINGS } from '../utils/tmdbCatalogMap.js';
 
 export interface ContentRecord {
@@ -454,102 +460,339 @@ export const contentRepository = {
   },
 
   /**
-   * Builds a lightweight ~220-title Home Page bootstrap pool instead of shipping all 5,500+
-   * records on startup. Always preserves explicit curated/Hero/Top10/Trending IDs plus top
-   * eligible Hindi >=2020, International >=2016, Free, and Brand/Studio collection items.
+   * Builds a lightweight Home Page bootstrap pool AND per-row ID lists (up to 24 titles
+   * per enabled Admin "Rows & Shuffles" category) so every visible row stays populated
+   * with flagship series first and zero Indian TV serials.
    */
-  async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {
+  async listHomeBootstrapWithRows(
+    curation: {
+      rowOrder?: string[];
+      rows?: Record<string, { key: string; label?: string; pinnedIds?: string[]; hidden?: boolean; shuffleSeed?: number }>;
+      mainHeroId?: string | null;
+      heroCarouselIds?: string[];
+      top10Ids?: string[];
+      trendingTop3Ids?: string[];
+    } | null,
+    explicitIds: string[] = []
+  ): Promise<{ items: ContentRecord[]; rowItemIds: Record<string, string[]> }> {
+    const enabledRowKeys = Array.from(
+      new Set([
+        ...(Array.isArray(curation?.rowOrder) ? curation!.rowOrder! : []),
+        ...Object.keys(curation?.rows || {}),
+      ])
+    ).filter((k) => {
+      if (!k || k === 'hero') return false;
+      const cfg = curation?.rows?.[k];
+      return !cfg?.hidden;
+    });
+
     const cleanExplicit = Array.from(new Set(explicitIds.map(id => String(id || '').trim()).filter(Boolean)));
-    const cacheKey = `content:home_pool:${cleanExplicit.slice(0, 60).join(',')}`;
+    const cacheKey = `content:home_with_rows:${enabledRowKeys.join(',')}:${cleanExplicit.slice(0, 40).join(',')}`;
+
     return getOrLoadCached(cacheKey, async () => {
       const db = getAdapter();
       const publishedCond = `(c.status = 'PUBLISHED' OR c.status IS NULL OR c.status = 'ACTIVE' OR LOWER(c.status) = 'published' OR c.status = '')`;
+      const nonSerialSql = `(${publishedCond}) AND ${SQL_EXCLUDE_INDIAN_TV_SERIAL.replace(/\bcontent\.id\b/g, 'c.id').replace(/\bcategory_label\b/g, 'c.category_label')}
+        AND NOT EXISTS (
+          SELECT 1 FROM content_genres cg JOIN genres g ON cg.genre_id = g.id
+          WHERE cg.content_id = c.id AND LOWER(g.name) IN ('soap', 'reality', 'talk', 'news')
+        )
+        AND NOT (
+          c.type = 'SERIES'
+          AND (SELECT COUNT(*) FROM seasons s JOIN episodes e ON e.season_id = s.id WHERE s.content_id = c.id) > 60
+          AND (
+            LOWER(COALESCE(c.language, '')) IN ('hi','hindi','ta','tamil','te','telugu','ml','malayalam','kn','kannada','bn','bengali','mr','marathi','pa','punjabi','gu','gujarati')
+            OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"in"%'
+            OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"india"%'
+          )
+        )`;
       const baseCols = `
         c.id, c.type, c.title, c.slug, c.poster, c.backdrop, c.price, c.custom_price,
         c.language, c.release_year, c.status, c.featured, c.trending_position, c.display_priority,
         c.category_label, c.tagline, c.description, c.rating, c.is_hero, c.tmdb_id,
         mec.extra_json as mec_extra_json
       `;
+      const fameOrderSql = `(CASE WHEN COALESCE(c.release_year, 0) <= 2026 THEN 1 ELSE 0 END) DESC, (CASE WHEN c.backdrop IS NOT NULL AND c.backdrop != '' THEN 1 ELSE 0 END) DESC, (CASE WHEN COALESCE(c.featured, 0) = 1 THEN 20 ELSE 0 END + (CASE WHEN COALESCE(c.rating, 0) > 9.6 THEN 6.5 ELSE COALESCE(c.rating, 7.0) END) * 15) DESC, c.release_year DESC`;
 
-      const rowBuckets = await Promise.all([
-        // 1. Explicit curated / hero / featured / trending IDs
-        cleanExplicit.length > 0
-          ? db.query(
-              `SELECT ${baseCols} FROM content c
-               LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
-               WHERE ${publishedCond}
-                 AND (c.id IN (${cleanExplicit.map(() => '?').join(', ')}) OR c.is_hero = 1 OR c.trending_position IS NOT NULL OR c.featured = 1)
-               LIMIT 140;`,
-              cleanExplicit
-            ).catch(() => ({ rows: [] as any[] }))
-          : db.query(
-              `SELECT ${baseCols} FROM content c
-               LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
-               WHERE ${publishedCond}
-                 AND (c.is_hero = 1 OR c.trending_position IS NOT NULL OR c.featured = 1)
-               LIMIT 60;`
-            ).catch(() => ({ rows: [] as any[] })),
+      const rowRegexMap: Record<string, string> = {
+        collection_hbo: '(hbo|hbo max|home box office)',
+        collection_paramount: '(paramount|101 studios|mtv entertainment studios|cbs studios)',
+        collection_marvel: '(marvel|mcu)',
+        collection_dc: '(dc studios|dc entertainment|dc comics|dc universe)',
+        collection_warner: '(warner|new line cinema)',
+        collection_universal: '(universal pictures|universal studios|universal television)',
+        collection_sony: '(sony pictures|columbia pictures|tristar)',
+        collection_disney: '(disney|pixar|20th century)',
+        collection_spiderman: '(spider-man|spider-verse|spiderman)',
+        netflix: 'netflix',
+        'amazon prime': '(amazon|prime video)',
+        'prime video': '(amazon|prime video)',
+        'apple tv+': '(apple tv|apple original|apple studios)',
+        'apple tv': '(apple tv|apple original|apple studios)',
+      };
 
-        // 2. Top Hindi >= 2020 movies & series (prioritize 2023-2026)
-        db.query(
-          `SELECT ${baseCols} FROM content c
-           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
-           WHERE ${publishedCond}
-             AND c.release_year >= 2020
-             AND (LOWER(COALESCE(c.language, '')) IN ('hi', 'hindi')
-                  OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"originallanguage":"hi"%')
-           ORDER BY c.release_year DESC, c.rating DESC
-           LIMIT 90;`
-        ).catch(() => ({ rows: [] as any[] })),
+      const genreMap: Record<string, string[]> = {
+        genre_action: ['action'],
+        genre_thriller: ['thriller'],
+        genre_comedy: ['comedy'],
+        genre_crime: ['crime'],
+        genre_scifi: ['sci-fi', 'science fiction', 'sci fi'],
+        genre_drama: ['drama'],
+        genre_fantasy: ['fantasy', 'adventure'],
+        genre_romance: ['romance'],
+        genre_mystery: ['mystery'],
+        genre_horror: ['horror'],
+      };
 
-        // 3. Top modern International titles >= 2016
-        db.query(
-          `SELECT ${baseCols} FROM content c
-           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
-           WHERE ${publishedCond}
-             AND c.release_year >= 2016
-           ORDER BY c.rating DESC, c.release_year DESC
-           LIMIT 95;`
-        ).catch(() => ({ rows: [] as any[] })),
+      const queryForRow = async (rowKey: string): Promise<ContentRecord[]> => {
+        const keyLower = rowKey.toLowerCase();
+        const pinned = Array.isArray(curation?.rows?.[rowKey]?.pinnedIds) ? curation!.rows![rowKey].pinnedIds : [];
 
-        // 4. Free titles
-        db.query(
-          `SELECT ${baseCols} FROM content c
-           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
-           WHERE ${publishedCond} AND c.price = 0
-           ORDER BY c.release_year DESC, c.rating DESC
-           LIMIT 35;`
-        ).catch(() => ({ rows: [] as any[] })),
+        let sql = '';
+        let params: any[] = [];
 
-        // 5. Franchise / Brand / Network titles (HBO, Marvel, DC, Spider-Man, Disney, Warner, Paramount, Universal, Sony)
-        db.query(
-          `SELECT ${baseCols} FROM content c
-           LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
-           WHERE ${publishedCond}
-             AND (
-               LOWER(COALESCE(mec.extra_json, '')) ~ '(hbo|marvel|dc entertainment|dc studios|dc comics|spider-man|spider-verse|warner|universal|columbia|tristar|sony|paramount|disney|pixar)'
-               OR LOWER(c.title) LIKE '%spider-man%'
-               OR LOWER(c.title) LIKE '%avengers%'
-               OR LOWER(c.title) LIKE '%batman%'
-             )
-           ORDER BY c.rating DESC, c.release_year DESC
-           LIMIT 65;`
-        ).catch(() => ({ rows: [] as any[] })),
-      ]);
+        if (keyLower === 'latest_indian_series') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.type = 'SERIES'
+                   AND (c.release_year >= 2020 OR LOWER(c.title) IN ('mirzapur', 'sacred games', 'the family man', 'kota factory', 'delhi crime', 'gullak'))
+                   AND (LOWER(COALESCE(c.language, '')) IN ('hi','hindi') OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"originallanguage":"hi"%')
+                 ORDER BY c.release_year DESC, ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'latest_indian_movies' || keyLower === 'desi_indian') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.release_year >= 2020
+                   AND (LOWER(COALESCE(c.language, '')) IN ('hi','hindi') OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"originallanguage":"hi"%')
+                 ORDER BY c.release_year DESC, ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'free') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.price = 0
+                 ORDER BY ${fameOrderSql} LIMIT 36;`;
+        } else if (keyLower === 'trending') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND (c.trending_position IS NOT NULL OR c.release_year >= 2018)
+                 ORDER BY CASE WHEN c.trending_position IS NOT NULL THEN c.trending_position ELSE 99 END ASC, ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'top_rated') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND COALESCE(c.rating, 0) >= 7.8 AND COALESCE(c.rating, 0) <= 9.6 AND c.release_year >= 2016
+                 ORDER BY c.rating DESC, c.release_year DESC LIMIT 64;`;
+        } else if (keyLower === 'new_releases') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.release_year >= 2024
+                 ORDER BY c.release_year DESC, ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'movies_all') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.type = 'MOVIE' AND c.release_year >= 2016
+                 ORDER BY ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'series_all') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.type = 'SERIES' AND c.release_year >= 2016
+                 ORDER BY ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'world_cinema') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.release_year >= 2016
+                   AND LOWER(COALESCE(c.language, '')) NOT IN ('english', 'en', 'hindi', 'hi', '')
+                 ORDER BY ${fameOrderSql} LIMIT 64;`;
+        } else if (keyLower === 'top10') {
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.release_year >= 2018
+                 ORDER BY ${fameOrderSql} LIMIT 48;`;
+        } else if (genreMap[keyLower]) {
+          const gNames = genreMap[keyLower];
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND c.release_year >= 2016
+                   AND EXISTS (
+                     SELECT 1 FROM content_genres cg JOIN genres g ON cg.genre_id = g.id
+                     WHERE cg.content_id = c.id AND LOWER(g.name) IN (${gNames.map(() => '?').join(', ')})
+                   )
+                 ORDER BY ${fameOrderSql} LIMIT 64;`;
+          params = [...gNames];
+        } else {
+          const flagshipList = FLAGSHIP_NETWORK_TITLES[keyLower] || [];
+          const regexPattern = rowRegexMap[keyLower];
+          const labelKeyword = (curation?.rows?.[rowKey]?.label || rowKey)
+            .replace(/^collection_/i, '')
+            .replace(/[_-]+/g, ' ')
+            .replace(/\bcollection\b/gi, '')
+            .trim()
+            .toLowerCase();
 
-      const dedupedMap = new Map<string, ContentRecord>();
-      for (const bucket of rowBuckets) {
-        for (const r of (bucket.rows || []) as ContentRecord[]) {
-          if (r && r.id && !dedupedMap.has(r.id)) {
-            dedupedMap.set(r.id, r);
+          const matchConds: string[] = [];
+          const condParams: any[] = [];
+          if (regexPattern) {
+            matchConds.push(`LOWER(COALESCE(mec.extra_json, '')) ~ ?`);
+            condParams.push(regexPattern);
+          } else if (labelKeyword) {
+            const kw = `%${labelKeyword}%`;
+            matchConds.push(`(LOWER(COALESCE(mec.extra_json, '')) LIKE ? OR LOWER(c.title) LIKE ?)`);
+            condParams.push(kw, kw);
           }
-          if (dedupedMap.size >= 245) break;
+          if (keyLower === 'collection_spiderman') {
+            matchConds.push(`LOWER(c.title) LIKE '%spider-man%' OR LOWER(c.title) LIKE '%spider man%'`);
+          }
+          if (flagshipList.length > 0) {
+            matchConds.push(`LOWER(c.title) IN (${flagshipList.map(() => '?').join(', ')})`);
+            condParams.push(...flagshipList);
+          }
+          if (keyLower === 'korean' || keyLower === 'k-drama' || keyLower === 'kdrama') {
+            matchConds.push(`LOWER(COALESCE(c.language, '')) IN ('ko','korean') OR LOWER(COALESCE(mec.extra_json, '')) LIKE '%"kr"%'`);
+          }
+          if (keyLower === 'anime') {
+            matchConds.push(`EXISTS (SELECT 1 FROM content_genres cg JOIN genres g ON cg.genre_id = g.id WHERE cg.content_id = c.id AND LOWER(g.name) = 'anime')`);
+          }
+
+          if (matchConds.length === 0) return [];
+          sql = `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+                 WHERE ${nonSerialSql} AND (${matchConds.join(' OR ')})
+                 ORDER BY ${fameOrderSql} LIMIT 48;`;
+          params = condParams;
         }
-        if (dedupedMap.size >= 245) break;
+
+        const res = await db.query(sql, params).catch(() => ({ rows: [] as any[] }));
+        let rows = (res.rows || []) as ContentRecord[];
+
+        if (pinned.length > 0) {
+          const pinRes = await db
+            .query(
+              `SELECT ${baseCols} FROM content c LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+               WHERE ${publishedCond} AND c.id IN (${pinned.map(() => '?').join(', ')});`,
+              pinned
+            )
+            .catch(() => ({ rows: [] as any[] }));
+          const pinnedRows = (pinRes.rows || []) as ContentRecord[];
+          const pinMap = new Map(pinnedRows.map(r => [r.id, r]));
+          const orderedPinned = pinned.map(id => pinMap.get(id)).filter((r): r is ContentRecord => Boolean(r));
+          const seenPin = new Set(orderedPinned.map(r => r.id));
+          rows = [...orderedPinned, ...rows.filter(r => !seenPin.has(r.id))];
+        }
+
+        // Rank flagship network titles (Game of Thrones, House of the Dragon, Yellowstone, etc.) first
+        if (FLAGSHIP_NETWORK_TITLES[keyLower]) {
+          rows.sort((a, b) => {
+            const rankA = getFlagshipNetworkRank(a.title, keyLower);
+            const rankB = getFlagshipNetworkRank(b.title, keyLower);
+            if (rankB !== rankA) return rankB - rankA;
+            return (Number(b.rating || 0) - Number(a.rating || 0)) || (Number(b.release_year || 0) - Number(a.release_year || 0));
+          });
+        }
+
+        return rows;
+      };
+
+      const explicitBucketPromise = cleanExplicit.length > 0
+        ? db.query(
+            `SELECT ${baseCols} FROM content c
+             LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+             WHERE ${publishedCond}
+               AND (c.id IN (${cleanExplicit.map(() => '?').join(', ')}) OR c.is_hero = 1 OR c.trending_position IS NOT NULL OR c.featured = 1)
+             LIMIT 140;`,
+            cleanExplicit
+          ).catch(() => ({ rows: [] as any[] }))
+        : db.query(
+            `SELECT ${baseCols} FROM content c
+             LEFT JOIN metadata_enrichment_checklist mec ON mec.content_id = c.id
+             WHERE ${publishedCond}
+               AND (c.is_hero = 1 OR c.trending_position IS NOT NULL OR c.featured = 1)
+             LIMIT 60;`
+          ).catch(() => ({ rows: [] as any[] }));
+
+      // Run targeted per-row queries cleanly in parallel batches
+      const rowResultsEntries: Array<[string, ContentRecord[]]> = [];
+      const rowBatchSize = 8;
+      for (let i = 0; i < enabledRowKeys.length; i += rowBatchSize) {
+        const slice = enabledRowKeys.slice(i, i + rowBatchSize);
+        const batchOut = await Promise.all(
+          slice.map(async (rk): Promise<[string, ContentRecord[]]> => [rk, await queryForRow(rk)])
+        );
+        rowResultsEntries.push(...batchOut);
       }
 
-      return hydrateContentRecords(Array.from(dedupedMap.values()), { includeEpisodeCounts: false });
+      const explicitBucket = await explicitBucketPromise;
+      const candidateMap = new Map<string, ContentRecord>();
+      for (const r of (explicitBucket.rows || []) as ContentRecord[]) {
+        if (r && r.id && !candidateMap.has(r.id)) candidateMap.set(r.id, r);
+      }
+      for (const [, rows] of rowResultsEntries) {
+        for (const r of rows) {
+          if (r && r.id && !candidateMap.has(r.id)) candidateMap.set(r.id, r);
+        }
+      }
+
+      // Check episode counts ONLY for SERIES candidates in this small pool to exclude Indian daily soaps >60 eps
+      const seriesIds = Array.from(candidateMap.values())
+        .filter(r => r.type === 'SERIES')
+        .map(r => r.id);
+      const epCountMap = new Map<string, number>();
+      if (seriesIds.length > 0) {
+        const epRes = await db
+          .query(
+            `SELECT s.content_id, COUNT(e.id) AS episode_count
+             FROM seasons s
+             LEFT JOIN episodes e ON e.season_id = s.id
+             WHERE s.content_id IN (${seriesIds.map(() => '?').join(', ')})
+             GROUP BY s.content_id;`,
+            seriesIds
+          )
+          .catch(() => ({ rows: [] as any[] }));
+        for (const row of (epRes.rows || []) as Array<{ content_id: string; episode_count: number | string }>) {
+          epCountMap.set(String(row.content_id), Number(row.episode_count || 0));
+        }
+      }
+
+      const hydratedAll = await hydrateContentRecords(Array.from(candidateMap.values()), {
+        includeEpisodeCounts: false,
+      });
+      const hydratedById = new Map(hydratedAll.map(item => [item.id, item]));
+
+      const isRecordEligible = (rec: ContentRecord): boolean =>
+        isEligibleForBackendHomeSuggestions({
+          id: rec.id,
+          title: rec.title,
+          type: rec.type,
+          description: rec.description,
+          tagline: rec.tagline,
+          category_label: rec.category_label,
+          language: rec.language,
+          original_language: rec.originalLanguage,
+          origin_countries: rec.originCountries,
+          release_year: rec.release_year,
+          extra_json: (candidateMap.get(rec.id) as any)?.mec_extra_json || (rec as any).mec_extra_json || null,
+          genres: rec.genres,
+          episode_count: epCountMap.get(rec.id) ?? rec.episodesCount ?? 0,
+        });
+
+      const finalPoolMap = new Map<string, ContentRecord>();
+      for (const r of (explicitBucket.rows || []) as ContentRecord[]) {
+        const h = hydratedById.get(r.id);
+        if (h && isRecordEligible(h)) {
+          finalPoolMap.set(h.id, h);
+        }
+      }
+
+      const rowItemIds: Record<string, string[]> = {};
+      for (const [rk, rawRows] of rowResultsEntries) {
+        const pickedIds: string[] = [];
+        const seen = new Set<string>();
+        for (const rawRow of rawRows) {
+          if (seen.has(rawRow.id)) continue;
+          const h = hydratedById.get(rawRow.id);
+          if (!h || !isRecordEligible(h)) continue;
+          seen.add(h.id);
+          pickedIds.push(h.id);
+          if (!finalPoolMap.has(h.id)) finalPoolMap.set(h.id, h);
+          if (pickedIds.length >= 24) break;
+        }
+        rowItemIds[rk] = pickedIds;
+      }
+
+      return {
+        items: Array.from(finalPoolMap.values()),
+        rowItemIds,
+      };
     });
+  },
+
+  async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {
+    const res = await this.listHomeBootstrapWithRows(null, explicitIds);
+    return res.items;
   },
 
   async count(

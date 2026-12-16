@@ -95,6 +95,13 @@ function normalizeText(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9\s&]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function matchesGenuineIndianOttTitle(titleNorm: string): boolean {
+  if (!titleNorm) return false;
+  return GENUINE_INDIAN_OTT_WHITELIST.some(
+    (safe) => titleNorm === safe || titleNorm.startsWith(`${safe} `)
+  );
+}
+
 export function isHindiLanguageTitle(item: ContentItem | null | undefined): boolean {
   if (!item) return false;
   const origLang = (item.originalLanguage || '').trim().toLowerCase();
@@ -143,10 +150,6 @@ export function isIndianTvSerial(item: ContentItem | null | undefined): boolean 
   if (!item) return false;
 
   const titleNorm = normalizeText(item.title || '');
-  if (GENUINE_INDIAN_OTT_WHITELIST.some((safe) => titleNorm.includes(safe))) {
-    return false;
-  }
-
   const genresLower = (item.genres || []).map((g) => String(g || '').trim().toLowerCase());
   const categoriesLower = (item.categories || []).map((c) => String(c || '').trim().toLowerCase());
   const allTags = [...genresLower, ...categoriesLower];
@@ -169,23 +172,31 @@ export function isIndianTvSerial(item: ContentItem | null | undefined): boolean 
 
   // Indian TV / series checks beyond tags/networks
   const isIndian = isIndianOriginTitle(item);
+  const seasonEpSum = Array.isArray(item.seasons)
+    ? item.seasons.reduce((acc, s) => acc + (Array.isArray(s.episodes) ? s.episodes.length : 0), 0)
+    : 0;
+  const totalEpisodes = Math.max(
+    Number(item.extendedDetails?.episodeCount || 0) || 0,
+    Number(item.episodesCount || 0) || 0,
+    seasonEpSum
+  );
+
   if (item.type === 'series' && isIndian) {
-    if (
-      allTags.some((t) => t.includes('family drama') || t.includes('mythology')) &&
-      (SERIAL_NETWORK_OR_SHOW_PATTERN.test(combinedMeta) || /tv|serial|episode|daily/i.test(combinedMeta))
-    ) {
+    if (totalEpisodes > 60 || /\bcolors\b/i.test(studios)) {
       return true;
     }
+  }
 
-    const seasonEpSum = Array.isArray(item.seasons)
-      ? item.seasons.reduce((acc, s) => acc + (Array.isArray(s.episodes) ? s.episodes.length : 0), 0)
-      : 0;
-    const totalEpisodes = Math.max(
-      Number(item.extendedDetails?.episodeCount || 0) || 0,
-      seasonEpSum
-    );
+  if (matchesGenuineIndianOttTitle(titleNorm)) {
+    return false;
+  }
 
-    if (totalEpisodes > 50 || ((item.releaseYear || 0) > 0 && (item.releaseYear || 0) < 2018)) {
+  if (item.type === 'series' && isIndian) {
+    const hasFamilyDailyPattern =
+      allTags.some((t) => t === 'family' || t.includes('family drama') || t.includes('mythology')) &&
+      (totalEpisodes > 45 || ((item.releaseYear || 0) > 0 && (item.releaseYear || 0) < 2020) || /tv|serial|episode|daily|star|zee|colors|sony|sab/i.test(combinedMeta));
+
+    if (hasFamilyDailyPattern || totalEpisodes > 60 || ((item.releaseYear || 0) > 0 && (item.releaseYear || 0) < 2020)) {
       return true;
     }
   }
@@ -216,6 +227,9 @@ export function isAllowedInHomeAndSuggestions(
   }
 
   if (isIndianOriginTitle(item)) {
+    if (matchesGenuineIndianOttTitle(normalizeText(item.title || ''))) {
+      return true;
+    }
     return isHindiLanguageTitle(item) && (item.releaseYear || 0) >= 2020;
   }
 
@@ -286,8 +300,8 @@ const BRAND_ROW_ALIASES: Array<{ keys: string[]; aliases: string[]; exactTokens?
     aliases: ['sony pictures', 'sony pictures television', 'columbia pictures', 'tristar pictures', 'tristar', 'sony'],
   },
   {
-    keys: ['collection_paramount', 'paramount', 'paramount pictures', 'paramount pictures collection'],
-    aliases: ['paramount pictures', 'paramount+', 'paramount plus', 'paramount television', 'paramount'],
+    keys: ['collection_paramount', 'paramount', 'paramount+', 'paramount plus', 'paramount pictures', 'paramount pictures collection'],
+    aliases: ['paramount pictures', 'paramount+', 'paramount plus', 'paramount network', 'paramount television', '101 studios', 'mtv entertainment studios', 'cbs studios', 'paramount'],
   },
   {
     keys: ['collection_disney', 'disney', 'disney collection', 'disney+', 'disney plus', 'hotstar'],
@@ -378,6 +392,38 @@ function collectBrandMetadataStrings(item: ContentItem): string[] {
   return Array.from(new Set(bucket));
 }
 
+const FLAGSHIP_COLLECTION_TITLES: Record<string, string[]> = {
+  collection_hbo: [
+    'game of thrones', 'house of the dragon', 'the last of us', 'chernobyl',
+    'succession', 'true detective', 'euphoria', 'the white lotus', 'westworld',
+    'band of brothers', 'the sopranos', 'the wire', 'the penguin', 'peacemaker',
+    'silicon valley', 'barry', 'the leftovers', 'boardwalk empire', 'watchmen',
+    'mare of easttown', 'big little lies', 'the pacific', 'curb your enthusiasm',
+    'rome', 'deadwood', 'six feet under',
+  ],
+  collection_paramount: [
+    'yellowstone', '1883', '1923', 'tulsa king', 'mayor of kingstown',
+    'lioness', 'special ops: lioness', 'halo', 'from', 'star trek: strange new worlds',
+    'landman', 'mobland', 'dexter', 'yellowjackets', 'south park', 'evil',
+    'seal team', 'lawmen: bass reeves', 'billy the kid', 'top gun: maverick',
+    'mission: impossible', 'a quiet place', 'interstellar', 'the godfather',
+  ],
+};
+
+export function getFlagshipNetworkPriority(item: ContentItem | null | undefined, rowKeyOrLabel: string): number {
+  if (!item?.title) return -1;
+  const cleanTitle = item.title.trim().toLowerCase();
+  const key = (rowKeyOrLabel || '').trim().toLowerCase();
+  const normalizedKey =
+    key === 'hbo' || key === 'hbo max' || key === 'max' ? 'collection_hbo'
+    : key === 'paramount' || key === 'paramount+' || key === 'paramount plus' || key === 'paramount pictures' ? 'collection_paramount'
+    : key;
+  const list = FLAGSHIP_COLLECTION_TITLES[normalizedKey];
+  if (!list) return -1;
+  const idx = list.findIndex((t) => cleanTitle === t || (t.length >= 5 && cleanTitle.includes(t)));
+  return idx >= 0 ? list.length - idx : -1;
+}
+
 /**
  * Unified multi-field category, genre, network, studio & collection matcher shared
  * across DiscoverPage rails and Admin "Rows & Shuffles" preview/picker.
@@ -390,6 +436,8 @@ export function matchesCategoryOrNetworkRow(
 
   const key = (rowKeyOrLabel || '').trim().toLowerCase();
   if (!key || key === 'trending' || key === 'top10' || key === 'hero') return true;
+
+  if (getFlagshipNetworkPriority(item, key) >= 0) return true;
 
   // Standard genre rows preserve standard genres matching behavior
   const genreTargets = STANDARD_GENRE_MAP[key];

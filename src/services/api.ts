@@ -811,6 +811,7 @@ export const api = {
       heroCarouselIds: string[];
       spotlights: ContentItem[];
       curation: any;
+      rowItemIds?: Record<string, string[]>;
       items: ContentItem[];
     }> {
       const data = await request<{
@@ -820,6 +821,7 @@ export const api = {
         heroCarouselIds?: string[];
         spotlights?: any[];
         curation?: any;
+        rowItemIds?: Record<string, string[]>;
         items: any[];
       }>('/content/home');
       const hero = data.hero ? adaptDbContentToFrontend(data.hero) : null;
@@ -833,6 +835,7 @@ export const api = {
         heroCarouselIds: Array.isArray(data.heroCarouselIds) ? data.heroCarouselIds : [],
         spotlights: (data.spotlights || []).map(adaptDbContentToFrontend),
         curation: data.curation || null,
+        rowItemIds: data.rowItemIds && typeof data.rowItemIds === 'object' ? data.rowItemIds : {},
         items: (data.items || []).map(adaptDbContentToFrontend),
       };
     },

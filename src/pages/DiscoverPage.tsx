@@ -973,6 +973,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           items={uniqueContinue}
           onSelect={handleResumeContinueWatching}
           onSeeAll={() => onNavigate('library')}
+          priority={true}
         />
       );
     }
@@ -1019,6 +1020,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
               catalog={modernHomeCatalog}
               onSelect={onSelectItem}
               overrideItems={uniqueTop10}
+              priority={contentRows.length < 2}
             />
           );
         }
@@ -1059,6 +1061,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({ onSelectItem, onNavi
           items={rowItems}
           onSelect={onSelectItem}
           onSeeAll={() => onNavigate(meta.route || 'search', meta.seeAllParam)}
+          priority={contentRows.length < 2}
         />
       );
     }

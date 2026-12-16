@@ -38,6 +38,7 @@ const DetailsPage = lazyNamed(() => import('./pages/DetailsPage'), 'DetailsPage'
 const LibraryPage = lazyNamed(() => import('./pages/LibraryPage'), 'LibraryPage');
 const PlansPage = lazyNamed(() => import('./pages/PlansPage'), 'PlansPage');
 const ProfilePage = lazyNamed(() => import('./pages/ProfilePage'), 'ProfilePage');
+const PaymentHistoryPage = lazyNamed(() => import('./pages/PaymentHistoryPage'), 'PaymentHistoryPage');
 const BonusHubPage = lazyNamed(() => import('./pages/BonusHubPage'), 'BonusHubPage');
 const MediaPlayer = lazyNamed(() => import('./components/player/MediaPlayer'), 'MediaPlayer');
 const PlayerShowcase = lazyNamed(() => import('./components/player/PlayerShowcase'), 'PlayerShowcase');
@@ -259,6 +260,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/library' || cleanPath === '/watchlist') {
     return { tab: 'library' };
   }
+  if (cleanPath === '/payment-history' || cleanPath === '/payments') {
+    return { tab: 'payment-history' };
+  }
   if (cleanPath === '/wallet' || cleanPath === '/profile/wallet') {
     return { tab: 'profile', param: 'wallet' };
   }
@@ -396,6 +400,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/payment/cashfree/callback';
     case 'library':
       return '/library';
+    case 'payment-history':
+      return '/payment-history';
     case 'wallet':
       return '/profile/wallet';
     case 'details':
@@ -935,6 +941,9 @@ const AppContent: React.FC = () => {
             )}
             {currentTab === 'library' && (
               <LibraryPage onSelectItem={handleSelectItem} onNavigate={handleNavigate} />
+            )}
+            {currentTab === 'payment-history' && (
+              <PaymentHistoryPage onNavigate={handleNavigate} />
             )}
             {currentTab === 'player' && (
               <PlayerShowcase onBackToApp={() => handleNavigate('discover')} />

@@ -39,6 +39,13 @@ export interface CashfreeOrderRecord {
   payment_session_id: string | null;
   cf_order_id: string | null;
   cf_payment_id: string | null;
+  utr?: string | null;
+  payer_upi_id?: string | null;
+  customer_name?: string | null;
+  customer_email?: string | null;
+  customer_phone?: string | null;
+  admin_id?: string | null;
+  admin_note?: string | null;
   failure_reason: string | null;
   fulfilled_at: string | null;
   created_at: string;
@@ -71,17 +78,73 @@ async function ensureCashfreeOrdersTable(): Promise<void> {
       payment_session_id TEXT DEFAULT NULL,
       cf_order_id TEXT DEFAULT NULL,
       cf_payment_id TEXT DEFAULT NULL,
+      utr TEXT DEFAULT NULL,
+      payer_upi_id TEXT DEFAULT NULL,
+      customer_name TEXT DEFAULT NULL,
+      customer_email TEXT DEFAULT NULL,
+      customer_phone TEXT DEFAULT NULL,
+      admin_id TEXT DEFAULT NULL,
+      admin_note TEXT DEFAULT NULL,
       failure_reason TEXT DEFAULT NULL,
       fulfilled_at TEXT DEFAULT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
   `);
+  const migrations = [
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS utr TEXT DEFAULT NULL;`,
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS payer_upi_id TEXT DEFAULT NULL;`,
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS customer_name TEXT DEFAULT NULL;`,
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS customer_email TEXT DEFAULT NULL;`,
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS customer_phone TEXT DEFAULT NULL;`,
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS admin_id TEXT DEFAULT NULL;`,
+    `ALTER TABLE cashfree_orders ADD COLUMN IF NOT EXISTS admin_note TEXT DEFAULT NULL;`,
+  ];
+  for (const sql of migrations) {
+    await db.run(sql).catch(() => {});
+  }
   tableInitialized = true;
 }
 
 function getCashfreeBaseUrl(env: CashfreeEnvironment): string {
   return env === 'sandbox' ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg';
+}
+
+async function fetchCashfreePaymentDetails(
+  env: CashfreeEnvironment,
+  cfg: { appId: string; secretKey: string },
+  orderId: string
+): Promise<{ cfPaymentId: string | null; utr: string | null; payerUpiId: string | null }> {
+  try {
+    const res = await fetch(`${getCashfreeBaseUrl(env)}/orders/${encodeURIComponent(orderId)}/payments`, {
+      method: 'GET',
+      headers: {
+        'x-api-version': CASHFREE_API_VERSION,
+        'x-client-id': cfg.appId,
+        'x-client-secret': cfg.secretKey,
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return { cfPaymentId: null, utr: null, payerUpiId: null };
+    const list = (await res.json().catch(() => [])) as any;
+    const payments: any[] = Array.isArray(list) ? list : Array.isArray(list?.data) ? list.data : [];
+    if (payments.length === 0) return { cfPaymentId: null, utr: null, payerUpiId: null };
+    const target =
+      payments.find(p => String(p?.payment_status || '').toUpperCase() === 'SUCCESS') || payments[0];
+    const cfPaymentId = target?.cf_payment_id ? String(target.cf_payment_id).trim() : null;
+    const utr = target?.bank_reference ? String(target.bank_reference).trim() : null;
+    const payerUpiId =
+      target?.payment_method?.upi?.upi_id || target?.payment_method?.upi?.vpa
+        ? String(target.payment_method.upi.upi_id || target.payment_method.upi.vpa).trim()
+        : null;
+    return {
+      cfPaymentId: cfPaymentId || null,
+      utr: utr || null,
+      payerUpiId: payerUpiId || null,
+    };
+  } catch {
+    return { cfPaymentId: null, utr: null, payerUpiId: null };
+  }
 }
 
 function normalizePurpose(raw?: string | null): CashfreePurpose {
@@ -488,14 +551,16 @@ export const cashfreeService = {
     const orderId = `FS_${Date.now()}_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const now = new Date().toISOString();
     const amountPaise = Math.round(amountRupees * 100);
+    const customerName = (user.name || 'Flopshow User').trim().slice(0, 80);
+    const customerEmail = user.email && user.email.includes('@') ? user.email.trim() : 'support@flopshow.tv';
 
     const db = getAdapter();
     await db.run(
       `INSERT INTO cashfree_orders (
          order_id, user_id, purpose, item_id, plan_name, content_id,
          amount_rupees, amount_paise, promo_code, original_amount_rupees, discount_percent,
-         gateway, environment, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cashfree', ?, 'PENDING', ?, ?);`,
+         gateway, environment, status, customer_name, customer_email, customer_phone, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cashfree', ?, 'PENDING', ?, ?, ?, ?, ?);`,
       [
         orderId,
         user.id,
@@ -509,6 +574,9 @@ export const cashfreeService = {
         originalAmountRupees,
         discountPercentApplied,
         cfg.environment,
+        customerName,
+        customerEmail,
+        verifiedPhone,
         now,
         now,
       ]
@@ -527,9 +595,8 @@ export const cashfreeService = {
       order_currency: 'INR',
       customer_details: {
         customer_id: String(user.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'user_1',
-        customer_name: (user.name || 'Flopshow User').trim().slice(0, 80),
-        customer_email:
-          user.email && user.email.includes('@') ? user.email.trim() : 'support@flopshow.tv',
+        customer_name: customerName,
+        customer_email: customerEmail,
         customer_phone: verifiedPhone,
       },
       order_meta: {
@@ -539,17 +606,26 @@ export const cashfreeService = {
       order_note: `${purpose}:${planName || itemId || orderId}`.slice(0, 180),
     };
 
-    const cfRes = await fetch(cfEndpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': CASHFREE_API_VERSION,
-        'x-client-id': cfg.appId,
-        'x-client-secret': cfg.secretKey,
-      },
-      body: JSON.stringify(cfPayload),
-      signal: AbortSignal.timeout(12000),
-    });
+    let cfRes: globalThis.Response;
+    try {
+      cfRes = await fetch(cfEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-version': CASHFREE_API_VERSION,
+          'x-client-id': cfg.appId,
+          'x-client-secret': cfg.secretKey,
+        },
+        body: JSON.stringify(cfPayload),
+        signal: AbortSignal.timeout(12000),
+      });
+    } catch (netErr: any) {
+      await db.run(
+        `UPDATE cashfree_orders SET status = 'FAILED', failure_reason = ?, updated_at = ? WHERE order_id = ?;`,
+        [String(netErr?.message || 'Cashfree request network error').slice(0, 240), new Date().toISOString(), orderId]
+      ).catch(() => {});
+      throw netErr;
+    }
 
     const cfJson = (await cfRes.json().catch(() => ({}))) as any;
     if (!cfRes.ok || !cfJson?.payment_session_id) {
@@ -768,7 +844,14 @@ export const cashfreeService = {
 
   async fulfillPaidOrder(
     orderId: string,
-    cfDetails: { cfOrderId?: string | null; cfPaymentId?: string | null } = {}
+    cfDetails: {
+      cfOrderId?: string | null;
+      cfPaymentId?: string | null;
+      utr?: string | null;
+      payerUpiId?: string | null;
+      adminId?: string | null;
+      adminNote?: string | null;
+    } = {}
   ): Promise<{
     alreadyFulfilled: boolean;
     order: CashfreeOrderRecord;
@@ -788,6 +871,25 @@ export const cashfreeService = {
       }
 
       if (order.status === 'PAID' && order.fulfilled_at) {
+        if (cfDetails.cfOrderId || cfDetails.cfPaymentId || cfDetails.utr || cfDetails.payerUpiId) {
+          await txAdapter.run(
+            `UPDATE cashfree_orders
+             SET cf_order_id = COALESCE(cf_order_id, ?),
+                 cf_payment_id = COALESCE(cf_payment_id, ?),
+                 utr = COALESCE(utr, ?),
+                 payer_upi_id = COALESCE(payer_upi_id, ?),
+                 updated_at = ?
+             WHERE order_id = ?;`,
+            [
+              cfDetails.cfOrderId || null,
+              cfDetails.cfPaymentId || null,
+              cfDetails.utr || null,
+              cfDetails.payerUpiId || null,
+              now,
+              orderId,
+            ]
+          );
+        }
         const verified = await this.ensureOrderEntitlement(order, cfDetails, txAdapter);
         return {
           alreadyFulfilled: !verified.granted,
@@ -802,10 +904,25 @@ export const cashfreeService = {
          SET status = 'PAID',
              cf_order_id = COALESCE(?, cf_order_id),
              cf_payment_id = COALESCE(?, cf_payment_id),
+             utr = COALESCE(?, utr),
+             payer_upi_id = COALESCE(?, payer_upi_id),
+             admin_id = COALESCE(?, admin_id),
+             admin_note = COALESCE(?, admin_note),
+             failure_reason = NULL,
              fulfilled_at = COALESCE(fulfilled_at, ?),
              updated_at = ?
          WHERE order_id = ? AND status != 'PAID';`,
-        [cfDetails.cfOrderId || null, cfDetails.cfPaymentId || null, now, now, orderId]
+        [
+          cfDetails.cfOrderId || null,
+          cfDetails.cfPaymentId || null,
+          cfDetails.utr || null,
+          cfDetails.payerUpiId || null,
+          cfDetails.adminId || null,
+          cfDetails.adminNote || null,
+          now,
+          now,
+          orderId,
+        ]
       );
 
       if (updatedCount === 0) {
@@ -889,12 +1006,37 @@ export const cashfreeService = {
     }
 
     if (localOrder.status === 'PAID' && localOrder.fulfilled_at) {
+      let enrichedOrder = localOrder;
+      if (!localOrder.utr || !localOrder.payer_upi_id) {
+        const cfgForBackfill = await this.getConfig({ includeSecrets: true }).catch(() => null);
+        if (cfgForBackfill?.appId && cfgForBackfill?.secretKey) {
+          const envForBackfill = localOrder.environment || cfgForBackfill.environment;
+          const extra = await fetchCashfreePaymentDetails(envForBackfill, cfgForBackfill, orderId);
+          if (extra.utr || extra.payerUpiId || extra.cfPaymentId) {
+            await db.run(
+              `UPDATE cashfree_orders
+               SET cf_payment_id = COALESCE(cf_payment_id, ?),
+                   utr = COALESCE(utr, ?),
+                   payer_upi_id = COALESCE(payer_upi_id, ?),
+                   updated_at = ?
+               WHERE order_id = ?;`,
+              [extra.cfPaymentId, extra.utr, extra.payerUpiId, new Date().toISOString(), orderId]
+            ).catch(() => {});
+            enrichedOrder = {
+              ...localOrder,
+              cf_payment_id: localOrder.cf_payment_id || extra.cfPaymentId,
+              utr: localOrder.utr || extra.utr,
+              payer_upi_id: localOrder.payer_upi_id || extra.payerUpiId,
+            };
+          }
+        }
+      }
       return {
         success: true,
         status: 'PAID',
         alreadyFulfilled: true,
         message: 'Payment Successful — Access Activated!',
-        order: localOrder,
+        order: enrichedOrder,
       };
     }
 
@@ -902,8 +1044,9 @@ export const cashfreeService = {
     if (!cfg.appId || !cfg.secretKey) {
       throw new Error('Cashfree credentials missing on server.');
     }
+    const envToUse = localOrder.environment || cfg.environment;
 
-    const cfEndpoint = `${getCashfreeBaseUrl(localOrder.environment || cfg.environment)}/orders/${encodeURIComponent(orderId)}`;
+    const cfEndpoint = `${getCashfreeBaseUrl(envToUse)}/orders/${encodeURIComponent(orderId)}`;
     const cfRes = await fetch(cfEndpoint, {
       method: 'GET',
       headers: {
@@ -920,16 +1063,21 @@ export const cashfreeService = {
         cfRes.status,
         cfData,
         cfg.appId,
-        localOrder.environment || cfg.environment,
+        envToUse,
         `Failed to verify payment (HTTP ${cfRes.status}).`
       );
     }
 
     const orderStatus = String(cfData?.order_status || '').toUpperCase();
     if (orderStatus === 'PAID') {
+      const paymentDetails = await fetchCashfreePaymentDetails(envToUse, cfg, orderId);
       const fulfilled = await this.fulfillPaidOrder(orderId, {
         cfOrderId: cfData?.cf_order_id ? String(cfData.cf_order_id) : null,
-        cfPaymentId: cfData?.payment_completion_time ? String(cfData.cf_order_id || orderId) : null,
+        cfPaymentId:
+          paymentDetails.cfPaymentId ||
+          (cfData?.payment_completion_time ? String(cfData.cf_order_id || orderId) : null),
+        utr: paymentDetails.utr,
+        payerUpiId: paymentDetails.payerUpiId,
       });
       return {
         success: true,
@@ -1009,9 +1157,14 @@ export const cashfreeService = {
     const orderStatus = String(orderData?.order_status || '').toUpperCase();
 
     if (eventType === 'PAYMENT_SUCCESS_WEBHOOK' || orderStatus === 'PAID' || paymentStatus === 'SUCCESS') {
+      const rawUtr = paymentData?.bank_reference ? String(paymentData.bank_reference).trim() : null;
+      const rawUpiId =
+        paymentData?.payment_method?.upi?.upi_id || paymentData?.payment_method?.upi?.vpa || null;
       await this.fulfillPaidOrder(orderId, {
         cfOrderId: orderData?.cf_order_id ? String(orderData.cf_order_id) : null,
         cfPaymentId: paymentData?.cf_payment_id ? String(paymentData.cf_payment_id) : null,
+        utr: rawUtr || null,
+        payerUpiId: rawUpiId ? String(rawUpiId).trim() : null,
       });
       return { ok: true, handled: `paid:${orderId}` };
     }
@@ -1159,5 +1312,169 @@ export const cashfreeService = {
       alreadyActiveCount,
       orders: details,
     };
+  },
+
+  async listAdminOrders(status = 'ALL', limit = 150): Promise<CashfreeOrderRecord[]> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const upper = String(status || 'ALL').toUpperCase();
+    let whereClause = '';
+    const params: any[] = [];
+    if (upper === 'PENDING') {
+      whereClause = `WHERE o.status = 'PENDING'`;
+    } else if (upper === 'APPROVED' || upper === 'PAID') {
+      whereClause = `WHERE o.status = 'PAID'`;
+    } else if (upper === 'REJECTED' || upper === 'FAILED') {
+      whereClause = `WHERE o.status = 'FAILED'`;
+    }
+    params.push(safeLimit);
+
+    const { rows } = await db.query(
+      `SELECT o.*,
+              COALESCE(NULLIF(o.customer_name, ''), u.name) AS resolved_customer_name,
+              COALESCE(NULLIF(o.customer_email, ''), u.email) AS resolved_customer_email,
+              COALESCE(NULLIF(o.customer_phone, ''), u.phone) AS resolved_customer_phone
+       FROM cashfree_orders o
+       LEFT JOIN users u ON u.id = o.user_id
+       ${whereClause}
+       ORDER BY o.created_at DESC
+       LIMIT ?;`,
+      params
+    );
+
+    return (rows || []).map((r: any) => ({
+      ...r,
+      customer_name: r.resolved_customer_name || r.customer_name || null,
+      customer_email: r.resolved_customer_email || r.customer_email || null,
+      customer_phone: r.resolved_customer_phone || r.customer_phone || null,
+    }));
+  },
+
+  async getAdminOrderMetrics(): Promise<{
+    pendingCount: number;
+    pendingAmountPaise: number;
+    approvedCount: number;
+    approvedAmountPaise: number;
+    rejectedCount: number;
+    rejectedAmountPaise: number;
+  }> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const { rows } = await db.query(
+      `SELECT status, COUNT(*) AS cnt, COALESCE(SUM(amount_paise), 0) AS total_paise
+       FROM cashfree_orders
+       GROUP BY status;`
+    );
+    const out = {
+      pendingCount: 0,
+      pendingAmountPaise: 0,
+      approvedCount: 0,
+      approvedAmountPaise: 0,
+      rejectedCount: 0,
+      rejectedAmountPaise: 0,
+    };
+    for (const r of (rows || []) as Array<{ status: string; cnt: number | string; total_paise: number | string }>) {
+      const cnt = Number(r.cnt || 0);
+      const paise = Number(r.total_paise || 0);
+      if (r.status === 'PENDING') {
+        out.pendingCount += cnt;
+        out.pendingAmountPaise += paise;
+      } else if (r.status === 'PAID') {
+        out.approvedCount += cnt;
+        out.approvedAmountPaise += paise;
+      } else if (r.status === 'FAILED') {
+        out.rejectedCount += cnt;
+        out.rejectedAmountPaise += paise;
+      }
+    }
+    return out;
+  },
+
+  async adminApproveOrder(adminId: string, orderId: string, adminNote?: string): Promise<{
+    payment: CashfreeOrderRecord;
+    alreadyFulfilled: boolean;
+    message: string;
+  }> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const { rows } = await db.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+    const order = rows[0] as CashfreeOrderRecord | undefined;
+    if (!order) {
+      const err = new Error(`Order "${orderId}" not found.`);
+      (err as any).statusCode = 404;
+      throw err;
+    }
+    if (order.status === 'PAID' && order.fulfilled_at) {
+      const err = new Error('This automatic order is already paid and activated.');
+      (err as any).statusCode = 409;
+      throw err;
+    }
+    const noteText = (adminNote && adminNote.trim()) || 'Manually verified & approved by Admin';
+    const result = await this.fulfillPaidOrder(orderId, {
+      adminId,
+      adminNote: noteText,
+      cfPaymentId: order.cf_payment_id || `ADMIN_${Date.now()}`,
+    });
+    return {
+      payment: result.order,
+      alreadyFulfilled: result.alreadyFulfilled,
+      message: result.message || 'Automatic order approved and entitlement activated!',
+    };
+  },
+
+  async adminRejectOrder(adminId: string, orderId: string, adminNote?: string): Promise<CashfreeOrderRecord> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const { rows } = await db.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+    const order = rows[0] as CashfreeOrderRecord | undefined;
+    if (!order) {
+      const err = new Error(`Order "${orderId}" not found.`);
+      (err as any).statusCode = 404;
+      throw err;
+    }
+    if (order.status === 'PAID') {
+      const err = new Error('Cannot reject an already PAID Cashfree order.');
+      (err as any).statusCode = 409;
+      throw err;
+    }
+    const now = new Date().toISOString();
+    const noteText = (adminNote && adminNote.trim()) || 'Rejected by Admin';
+    await db.run(
+      `UPDATE cashfree_orders
+       SET status = 'FAILED',
+           admin_id = ?,
+           admin_note = ?,
+           failure_reason = ?,
+           updated_at = ?
+       WHERE order_id = ? AND status != 'PAID';`,
+      [adminId, noteText, noteText, now, orderId]
+    );
+    const { rows: updated } = await db.query(`SELECT * FROM cashfree_orders WHERE order_id = ?;`, [orderId]);
+    return (updated[0] as CashfreeOrderRecord) || order;
+  },
+
+  async listUserOrders(userId: string, limit = 100): Promise<CashfreeOrderRecord[]> {
+    await ensureCashfreeOrdersTable();
+    const db = getAdapter();
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const { rows } = await db.query(
+      `SELECT o.*,
+              COALESCE(NULLIF(o.customer_name, ''), u.name) AS resolved_customer_name,
+              COALESCE(NULLIF(o.customer_email, ''), u.email) AS resolved_customer_email,
+              COALESCE(NULLIF(o.customer_phone, ''), u.phone) AS resolved_customer_phone
+       FROM cashfree_orders o
+       LEFT JOIN users u ON u.id = o.user_id
+       WHERE o.user_id = ?
+       ORDER BY o.created_at DESC
+       LIMIT ?;`,
+      [userId, safeLimit]
+    );
+    return (rows || []).map((r: any) => ({
+      ...r,
+      customer_name: r.resolved_customer_name || r.customer_name || null,
+      customer_email: r.resolved_customer_email || r.customer_email || null,
+      customer_phone: r.resolved_customer_phone || r.customer_phone || null,
+    }));
   },
 };

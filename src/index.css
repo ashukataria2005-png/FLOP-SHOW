@@ -423,6 +423,22 @@ body::-webkit-scrollbar,
   animation: fadeIn 90ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* Solid non-blurred modal backdrop (safe for Android WebView & Autofill overlays) */
+.modal-backdrop-solid {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(9, 9, 11, 0.96);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: hidden;
+  touch-action: auto;
+  pointer-events: auto;
+  overscroll-behavior: contain;
+}
+
 .modal-dialog {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);

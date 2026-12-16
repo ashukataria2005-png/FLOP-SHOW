@@ -51,46 +51,52 @@ async function sendWithEtagAndRamCache<T>(
   res.json(payload);
 }
 
-// GET /api/content/home (Lightweight Home Bootstrap Payload: hero, spotlights, curation & ~220 slim card items)
-contentRouter.get('/home', async (req, res, next) => {
+// GET /api/content/home (Live direct-DB Home Bootstrap Payload: hero, spotlights, curation & fresh posters)
+contentRouter.get('/home', async (_req, res, next) => {
   try {
-    await sendWithEtagAndRamCache(req, res, 'home', async () => {
-      const [hero, spotlights, curation] = await Promise.all([
-        contentService.getHero(),
-        contentService.getSpotlights(),
-        homeCurationService.getConfig().catch(() => null),
-      ]);
+    const [hero, spotlights, curation] = await Promise.all([
+      contentService.getHero(),
+      contentService.getSpotlights(),
+      homeCurationService.getConfig().catch(() => null),
+    ]);
 
-      const explicitIds: string[] = [];
-      if (hero?.id) explicitIds.push(hero.id);
-      if (curation?.mainHeroId) explicitIds.push(curation.mainHeroId);
-      for (const id of curation?.heroCarouselIds ?? []) explicitIds.push(id);
-      for (const id of curation?.top10Ids ?? []) explicitIds.push(id);
-      for (const id of curation?.trendingTop3Ids ?? []) explicitIds.push(id);
-      if (curation?.rows) {
-        for (const row of Object.values(curation.rows)) {
-          if (Array.isArray((row as any)?.pinnedIds)) {
-            for (const pid of (row as any).pinnedIds) explicitIds.push(String(pid));
-          }
+    const explicitIds: string[] = [];
+    if (hero?.id) explicitIds.push(hero.id);
+    if (curation?.mainHeroId) explicitIds.push(curation.mainHeroId);
+    for (const id of curation?.heroCarouselIds ?? []) explicitIds.push(id);
+    for (const id of curation?.top10Ids ?? []) explicitIds.push(id);
+    for (const id of curation?.trendingTop3Ids ?? []) explicitIds.push(id);
+    if (curation?.rows) {
+      for (const row of Object.values(curation.rows)) {
+        if (Array.isArray((row as any)?.pinnedIds)) {
+          for (const pid of (row as any).pinnedIds) explicitIds.push(String(pid));
         }
       }
+    }
 
-      const { items: rawPool, rowItemIds } = await contentService.listHomeBootstrapWithRows(curation, explicitIds);
-      const slimItems = serializeSlimCardList(rawPool);
-      const slimHero = serializeSlimCardItem(hero, { includeShortTagline: true, heroBackdrop: true });
-      const slimSpotlights = serializeSlimCardList(spotlights, { includeShortTagline: true });
+    const { items: rawPool, rowItemIds } = await contentService.listHomeBootstrapWithRows(
+      curation,
+      explicitIds,
+      { bypassCache: true }
+    );
+    const slimItems = serializeSlimCardList(rawPool);
+    const slimHero = serializeSlimCardItem(hero, { includeShortTagline: true, heroBackdrop: true });
+    const slimSpotlights = serializeSlimCardList(spotlights, { includeShortTagline: true });
 
-      return {
-        revision: getConfigRevisionSync(),
-        hero: slimHero,
-        mainHeroId: curation?.mainHeroId || hero?.id || null,
-        heroCarouselIds: curation?.heroCarouselIds ?? curation?.rows?.hero?.pinnedIds ?? [],
-        spotlights: slimSpotlights,
-        curation,
-        rowItemIds,
-        count: slimItems.length,
-        items: slimItems,
-      };
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    res.json({
+      revision: getConfigRevisionSync(),
+      hero: slimHero,
+      mainHeroId: curation?.mainHeroId || hero?.id || null,
+      heroCarouselIds: curation?.heroCarouselIds ?? curation?.rows?.hero?.pinnedIds ?? [],
+      spotlights: slimSpotlights,
+      curation,
+      rowItemIds,
+      count: slimItems.length,
+      items: slimItems,
     });
   } catch (err) {
     next(err);

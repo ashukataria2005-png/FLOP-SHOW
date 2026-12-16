@@ -784,7 +784,7 @@ export const api = {
         curation?: any;
         rowItemIds?: Record<string, string[]>;
         items: any[];
-      }>('/content/home');
+      }>('/content/home', { cache: 'no-store' });
       const hero = data.hero ? adaptDbContentToFrontend(data.hero) : null;
       if (hero && hero.backdropUrl) {
         hero.backdropUrl = optimizeTmdbImageUrl(hero.backdropUrl, 'w1280');
@@ -1275,6 +1275,29 @@ export const api = {
       return request<{ count: number; requests: any[] }>(`/payments/my-requests?limit=${limit}`);
     },
 
+    async getMyHistory(limit = 100) {
+      return request<{
+        count: number;
+        history: Array<{
+          orderId: string;
+          itemTitle: string;
+          itemType: string;
+          amount: number;
+          amountPaise: number;
+          gateway: 'cashfree' | 'manual';
+          status: 'SUCCESS' | 'PENDING' | 'FAILED';
+          utr: string | null;
+          cfPaymentId: string | null;
+          customerName: string | null;
+          customerPhone: string | null;
+          payerUpiId: string | null;
+          failureReason: string | null;
+          createdAt: string;
+          paidAt: string | null;
+        }>;
+      }>(`/payments/my-history?limit=${limit}`);
+    },
+
     async getAdminMetrics() {
       return request<{
         pendingCount: number;
@@ -1286,7 +1309,7 @@ export const api = {
       }>('/payments/admin/metrics');
     },
 
-    async getAdminRequests(status = 'ALL', limit = 100) {
+    async getAdminRequests(status = 'ALL', limit = 150) {
       return request<{ count: number; requests: any[] }>(`/payments/admin/requests?status=${status}&limit=${limit}`);
     },
 

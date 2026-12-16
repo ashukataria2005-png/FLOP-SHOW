@@ -274,9 +274,10 @@ export const contentService = {
 
   async listHomeBootstrapWithRows(
     curation: Parameters<typeof contentRepository.listHomeBootstrapWithRows>[0],
-    explicitIds: string[] = []
+    explicitIds: string[] = [],
+    options: { bypassCache?: boolean } = {}
   ): Promise<{ items: ContentRecord[]; rowItemIds: Record<string, string[]> }> {
-    return contentRepository.listHomeBootstrapWithRows(curation, explicitIds);
+    return contentRepository.listHomeBootstrapWithRows(curation, explicitIds, options);
   },
 
   async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {

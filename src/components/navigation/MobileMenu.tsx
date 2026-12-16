@@ -24,7 +24,8 @@ import {
   Mail,
   Shield,
   FileText,
-  RotateCcw
+  RotateCcw,
+  Receipt
 } from 'lucide-react';
 
 import { ContentItem } from '../../types/content';
@@ -173,6 +174,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     { id: 'search', label: 'Explore & Search', icon: Search },
     { id: 'plans', label: 'VIP Plans & Passes', icon: Zap, badge: 'HOT' },
     { id: 'library', label: 'My Library', icon: Bookmark },
+    { id: 'payment-history', label: 'Payment History', icon: Receipt },
     { id: 'bonus', label: 'Bonus & Promos', icon: Gift },
     { id: 'profile', label: 'My Account & Watchlist', icon: UserIcon },
     { id: 'about', label: 'About Us', icon: Info },

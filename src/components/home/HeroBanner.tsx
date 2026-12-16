@@ -151,7 +151,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onViewDetai
               <img
                 src={heroImg}
                 alt={slide.title}
-                loading={slideIdx === 0 ? 'eager' : 'lazy'}
+                loading="eager"
+                fetchPriority={slideIdx === 0 ? 'high' : 'auto'}
                 decoding="async"
                 style={{
                   position: 'absolute',

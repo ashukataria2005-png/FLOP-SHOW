@@ -9,6 +9,7 @@ interface ContentSectionProps {
   items: ContentItem[];
   onSelect: (item: ContentItem) => void;
   onSeeAll?: () => void;
+  priority?: boolean;
 }
 
 export const ContentSection: React.FC<ContentSectionProps> = React.memo(({
@@ -16,7 +17,8 @@ export const ContentSection: React.FC<ContentSectionProps> = React.memo(({
   title,
   items,
   onSelect,
-  onSeeAll
+  onSeeAll,
+  priority = false
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const visibleItems = React.useMemo(() => items.slice(0, 24), [items]);
@@ -126,7 +128,7 @@ export const ContentSection: React.FC<ContentSectionProps> = React.memo(({
                 width: 'clamp(140px, 22vw, 190px)'
               }}
             >
-              <ContentCard item={item} onSelect={onSelect} />
+              <ContentCard item={item} onSelect={onSelect} priority={priority} />
             </div>
           ))}
         </div>

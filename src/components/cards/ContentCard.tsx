@@ -10,9 +10,10 @@ interface ContentCardProps {
   onSelect: (item: ContentItem) => void;
   width?: string | number;
   compact?: boolean;
+  priority?: boolean;
 }
 
-export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSelect, width, compact }) => {
+export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSelect, width, compact, priority = false }) => {
   const { isOwned, getProgress, monetizationMode, plansEnabled, prefetchItemDetails } = useApp();
   const owned = isOwned(item.id);
   const progress = getProgress(item.id);
@@ -51,7 +52,8 @@ export const ContentCard: React.FC<ContentCardProps> = React.memo(({ item, onSel
         <img
           src={optimizeTmdbImageUrl(item.posterUrl, 'w342')}
           alt={item.title}
-          loading="lazy"
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
           style={{
             width: '100%',

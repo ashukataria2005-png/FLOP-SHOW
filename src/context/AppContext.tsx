@@ -1317,6 +1317,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     let cancelled = false;
     let lastRunAt = 0;
+    let lastHomeSyncAt = Date.now();
 
     if (typeof document !== 'undefined' && !initialBundleScriptRef.current) {
       const runningScript = document.querySelector('script[type="module"][src*="/assets/index-"]');
@@ -1390,12 +1391,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
 
-      // Only pull full catalog/settings/curation when backend configRevision actually changed
-      if (!revisionChanged && !forceFullSync) {
+      const shouldRefreshLiveHome =
+        revisionChanged ||
+        (forceFullSync && now - lastHomeSyncAt >= 20_000) ||
+        now - lastHomeSyncAt >= 180_000;
+
+      // Only pull full catalog/settings/curation when backend revision changed or active screen sync is due
+      if (!shouldRefreshLiveHome) {
         void checkWebBundleUpdate();
-        return;
-      }
-      if (!revisionChanged) {
         return;
       }
 
@@ -1519,6 +1522,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       if (catRes.status === 'fulfilled' && catRes.value) {
+        lastHomeSyncAt = Date.now();
         const bootVal = catRes.value;
         const items = Array.isArray(bootVal) ? bootVal : (bootVal.items || []);
         const catalogSig = items

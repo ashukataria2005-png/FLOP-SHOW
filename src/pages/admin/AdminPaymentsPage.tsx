@@ -21,11 +21,13 @@ interface PaymentRequest {
   user_id: string;
   user_name: string | null;
   user_email: string | null;
+  customer_phone?: string | null;
   amount: number;
   upi_id_snapshot: string;
   utr: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
-  product_type?: 'MOVIE' | 'SERIES' | 'WATCH_PASS' | 'SUBSCRIPTION';
+  raw_status?: string;
+  product_type?: 'MOVIE' | 'SERIES' | 'WATCH_PASS' | 'SUBSCRIPTION' | 'WALLET_TOPUP';
   plan_id?: string | null;
   plan_name?: string | null;
   content_id?: string | null;
@@ -36,6 +38,12 @@ interface PaymentRequest {
   admin_note: string | null;
   submitted_at: string;
   processed_at: string | null;
+  gateway?: 'manual' | 'cashfree';
+  gateway_label?: string;
+  payer_upi_id?: string | null;
+  cf_order_id?: string | null;
+  cf_payment_id?: string | null;
+  failure_reason?: string | null;
 }
 
 const getPromoDetails = (p: PaymentRequest) => {
@@ -131,7 +139,8 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
   });
 
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
-  const [productTypeFilter, setProductTypeFilter] = useState<'ALL' | 'MOVIE' | 'SERIES' | 'WATCH_PASS' | 'SUBSCRIPTION'>('ALL');
+  const [productTypeFilter, setProductTypeFilter] = useState<'ALL' | 'MOVIE' | 'SERIES' | 'WATCH_PASS' | 'SUBSCRIPTION' | 'WALLET_TOPUP'>('ALL');
+  const [gatewayFilter, setGatewayFilter] = useState<'ALL' | 'cashfree' | 'manual'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedPayment, setSelectedPayment] = useState<PaymentRequest | null>(null);
   const [adminNote, setAdminNote] = useState<string>('');
@@ -144,7 +153,7 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
     try {
       setLoading(true);
       const [reqsRes, metricsRes, settingsRes] = await Promise.all([
-        api.payments.getAdminRequests(activeFilter, 100),
+        api.payments.getAdminRequests(activeFilter, 150),
         api.payments.getAdminMetrics(),
         api.payments.getAdminSettings().catch(() => null)
       ]);
@@ -227,8 +236,10 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
     }
   };
 
-  // Filter list by product type and search query
+  // Filter list by gateway, product type and search query
   const filteredRequests = requests.filter(r => {
+    const gw = r.gateway || (r.id.startsWith('FS_') ? 'cashfree' : 'manual');
+    if (gatewayFilter !== 'ALL' && gw !== gatewayFilter) return false;
     if (productTypeFilter !== 'ALL') {
       const type = r.product_type || 'MOVIE';
       if (type !== productTypeFilter) return false;
@@ -236,7 +247,10 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
     return (
-      r.utr.toLowerCase().includes(q) ||
+      (r.utr && r.utr.toLowerCase().includes(q)) ||
+      (r.cf_payment_id && r.cf_payment_id.toLowerCase().includes(q)) ||
+      (r.payer_upi_id && r.payer_upi_id.toLowerCase().includes(q)) ||
+      (r.customer_phone && r.customer_phone.toLowerCase().includes(q)) ||
       (r.user_name && r.user_name.toLowerCase().includes(q)) ||
       (r.user_email && r.user_email.toLowerCase().includes(q)) ||
       (r.plan_name && r.plan_name.toLowerCase().includes(q)) ||
@@ -553,17 +567,49 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
           </div>
         </div>
 
-        {/* Product Type Filter Chips */}
+        {/* Product Type & Gateway Filter Chips */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
           <span style={{ fontSize: '11.5px', color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '4px' }}>
-            Filter Product Type:
+            Gateway:
+          </span>
+          {[
+            { id: 'ALL', label: 'All Gateways' },
+            { id: 'cashfree', label: 'Automatic (Cashfree)' },
+            { id: 'manual', label: 'Manual UPI' }
+          ].map(g => {
+            const isSelected = gatewayFilter === g.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setGatewayFilter(g.id as any)}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  fontWeight: isSelected ? 800 : 600,
+                  backgroundColor: isSelected ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255, 255, 255, 0.03)',
+                  border: isSelected ? '1px solid #38BDF8' : '1px solid rgba(255, 255, 255, 0.08)',
+                  color: isSelected ? '#38BDF8' : '#9CA3AF',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                {g.label}
+              </button>
+            );
+          })}
+
+          <span style={{ fontSize: '11.5px', color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', marginLeft: '10px', marginRight: '4px' }}>
+            Product:
           </span>
           {[
             { id: 'ALL', label: 'All Types' },
             { id: 'MOVIE', label: 'Movies' },
             { id: 'SERIES', label: 'Series' },
             { id: 'WATCH_PASS', label: 'Watch Passes' },
-            { id: 'SUBSCRIPTION', label: 'VIP Subscriptions' }
+            { id: 'SUBSCRIPTION', label: 'VIP Subscriptions' },
+            { id: 'WALLET_TOPUP', label: 'Wallet' }
           ].map(pt => {
             const isSelected = productTypeFilter === pt.id;
             return (
@@ -639,12 +685,33 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                     onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.02)')}
                     onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
                   >
-                    {/* Request ID & Date */}
+                    {/* Request ID, Gateway & Date */}
                     <td style={{ padding: '14px 18px' }}>
-                      <div style={{ fontFamily: 'monospace', fontSize: '12px', fontWeight: 600, color: 'var(--brand-gold, #F5C518)' }}>
-                        {p.id}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontFamily: 'monospace', fontSize: '12px', fontWeight: 600, color: 'var(--brand-gold, #F5C518)' }}>
+                          {p.id}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            padding: '2px 7px',
+                            borderRadius: '9999px',
+                            backgroundColor: (p.gateway || (p.id.startsWith('FS_') ? 'cashfree' : 'manual')) === 'cashfree'
+                              ? 'rgba(56, 189, 248, 0.16)'
+                              : 'rgba(245, 197, 24, 0.16)',
+                            color: (p.gateway || (p.id.startsWith('FS_') ? 'cashfree' : 'manual')) === 'cashfree'
+                              ? '#38BDF8'
+                              : '#F5C518',
+                            border: (p.gateway || (p.id.startsWith('FS_') ? 'cashfree' : 'manual')) === 'cashfree'
+                              ? '1px solid rgba(56, 189, 248, 0.35)'
+                              : '1px solid rgba(245, 197, 24, 0.35)'
+                          }}
+                        >
+                          {(p.gateway || (p.id.startsWith('FS_') ? 'cashfree' : 'manual')) === 'cashfree' ? 'Automatic (Cashfree)' : 'Manual'}
+                        </span>
                       </div>
-                      <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '2px' }}>
+                      <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '3px' }}>
                         {new Date(p.submitted_at).toLocaleString('en-IN', {
                           day: 'numeric',
                           month: 'short',
@@ -660,6 +727,11 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                     <td style={{ padding: '14px 18px' }}>
                       <div style={{ fontWeight: 700, color: '#FFFFFF' }}>{p.user_name || 'Anonymous User'}</div>
                       <div style={{ fontSize: '11px', color: '#9CA3AF' }}>{p.user_email || p.user_id}</div>
+                      {p.customer_phone && (
+                        <div style={{ fontSize: '11px', color: '#CBD5E1', fontFamily: 'monospace', marginTop: '2px' }}>
+                          +91 {p.customer_phone}
+                        </div>
+                      )}
                     </td>
 
                     {/* Product / Plan */}
@@ -727,37 +799,53 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                       </div>
                     </td>
 
-                    {/* UTR */}
+                    {/* UTR / Gateway Ref */}
                     <td style={{ padding: '14px 18px' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                        <span
-                          style={{
-                            fontFamily: 'monospace',
-                            fontSize: '13px',
-                            fontWeight: 700,
-                            backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                            padding: '4px 8px',
-                            borderRadius: '6px',
-                            color: '#FFFFFF'
-                          }}
-                        >
-                          {p.utr}
-                        </span>
-                        <button
-                          onClick={() => handleCopy(p.utr, p.id)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            color: copiedUtr === p.id ? '#10B981' : '#9CA3AF',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center'
-                          }}
-                          title="Copy UTR"
-                        >
-                          {copiedUtr === p.id ? <Check size={14} /> : <Copy size={14} />}
-                        </button>
-                      </div>
+                      {(() => {
+                        const refCode = p.utr || p.cf_payment_id || '';
+                        return refCode ? (
+                          <div>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <span
+                                style={{
+                                  fontFamily: 'monospace',
+                                  fontSize: '13px',
+                                  fontWeight: 700,
+                                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                                  padding: '4px 8px',
+                                  borderRadius: '6px',
+                                  color: '#FFFFFF'
+                                }}
+                              >
+                                {refCode}
+                              </span>
+                              <button
+                                onClick={() => handleCopy(refCode, p.id)}
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  color: copiedUtr === p.id ? '#10B981' : '#9CA3AF',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center'
+                                }}
+                                title="Copy Reference"
+                              >
+                                {copiedUtr === p.id ? <Check size={14} /> : <Copy size={14} />}
+                              </button>
+                            </div>
+                            {p.payer_upi_id && (
+                              <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '3px', fontFamily: 'monospace' }}>
+                                UPI: {p.payer_upi_id}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '11.5px', color: '#9CA3AF', fontStyle: 'italic' }}>
+                            {p.gateway === 'cashfree' ? 'Awaiting Gateway UTR' : 'No UTR'}
+                          </span>
+                        );
+                      })()}
                     </td>
 
                     {/* Status */}
@@ -787,14 +875,20 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                             gap: '4px',
                             padding: '4px 10px',
                             borderRadius: '9999px',
-                            backgroundColor: p.admin_id === 'SYSTEM_AUTO' ? 'rgba(52, 211, 153, 0.2)' : 'rgba(16, 185, 129, 0.15)',
-                            color: p.admin_id === 'SYSTEM_AUTO' ? '#34D399' : '#10B981',
+                            backgroundColor: (p.admin_id === 'SYSTEM_AUTO' || p.admin_id === 'CASHFREE_AUTO')
+                              ? 'rgba(52, 211, 153, 0.2)'
+                              : 'rgba(16, 185, 129, 0.15)',
+                            color: (p.admin_id === 'SYSTEM_AUTO' || p.admin_id === 'CASHFREE_AUTO') ? '#34D399' : '#10B981',
                             fontSize: '11px',
                             fontWeight: 800
                           }}
                         >
                           <CheckCircle2 size={12} />
-                          {p.admin_id === 'SYSTEM_AUTO' ? 'AUTO APPROVED' : 'ADMIN VERIFIED'}
+                          {p.admin_id === 'CASHFREE_AUTO'
+                            ? 'SUCCESS (AUTO)'
+                            : p.admin_id === 'SYSTEM_AUTO'
+                              ? 'AUTO APPROVED'
+                              : 'ADMIN VERIFIED'}
                         </span>
                       )}
                       {p.status === 'REJECTED' && (
@@ -812,7 +906,7 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                           }}
                         >
                           <XCircle size={12} />
-                          REJECTED
+                          {p.gateway === 'cashfree' ? 'FAILED' : 'REJECTED'}
                         </span>
                       )}
                     </td>
@@ -824,15 +918,23 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                         style={{
                           padding: '6px 14px',
                           borderRadius: '8px',
-                          backgroundColor: p.status === 'PENDING' ? 'var(--brand-gold, #F5C518)' : 'rgba(255, 255, 255, 0.08)',
-                          color: p.status === 'PENDING' ? '#0E0E12' : '#FFFFFF',
+                          backgroundColor: (p.status === 'PENDING' || (p.gateway === 'cashfree' && p.status !== 'APPROVED'))
+                            ? 'var(--brand-gold, #F5C518)'
+                            : 'rgba(255, 255, 255, 0.08)',
+                          color: (p.status === 'PENDING' || (p.gateway === 'cashfree' && p.status !== 'APPROVED'))
+                            ? '#0E0E12'
+                            : '#FFFFFF',
                           fontWeight: 700,
                           fontSize: '12px',
                           border: 'none',
                           cursor: 'pointer'
                         }}
                       >
-                        {p.status === 'PENDING' ? 'Review & Verify' : 'View Details'}
+                        {p.status === 'PENDING'
+                          ? 'Review & Verify'
+                          : (p.gateway === 'cashfree' && p.status !== 'APPROVED')
+                            ? 'Approve Access'
+                            : 'View Details'}
                       </button>
                     </td>
                   </tr>
@@ -1002,7 +1104,7 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                   </div>
                 </div>
 
-                {/* UTR Highlight Box */}
+                {/* UTR / Gateway Ref Highlight Box */}
                 <div
                   style={{
                     backgroundColor: 'rgba(0, 0, 0, 0.4)',
@@ -1016,13 +1118,15 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                   }}
                 >
                   <div>
-                    <span style={{ fontSize: '11px', color: '#9CA3AF', display: 'block' }}>Submitted UTR / Ref Number</span>
+                    <span style={{ fontSize: '11px', color: '#9CA3AF', display: 'block' }}>
+                      {selectedPayment.gateway === 'cashfree' ? 'Bank UTR / Gateway Payment ID' : 'Submitted UTR / Ref Number'}
+                    </span>
                     <span style={{ fontFamily: 'monospace', fontSize: '16px', fontWeight: 800, color: '#FFFFFF' }}>
-                      {selectedPayment.utr}
+                      {selectedPayment.utr || selectedPayment.cf_payment_id || selectedPayment.id}
                     </span>
                   </div>
                   <button
-                    onClick={() => handleCopy(selectedPayment.utr, 'modal-utr')}
+                    onClick={() => handleCopy(selectedPayment.utr || selectedPayment.cf_payment_id || selectedPayment.id, 'modal-utr')}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -1043,8 +1147,23 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                 </div>
 
                 <div style={{ fontSize: '12px', color: '#9CA3AF' }}>
-                  Receiver UPI ID: <strong style={{ color: '#FFFFFF' }}>{selectedPayment.upi_id_snapshot}</strong>
+                  Gateway / Receiver: <strong style={{ color: '#FFFFFF' }}>{selectedPayment.upi_id_snapshot}</strong>
                 </div>
+                {selectedPayment.customer_phone && (
+                  <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '4px' }}>
+                    Customer Mobile: <strong style={{ color: '#FFFFFF', fontFamily: 'monospace' }}>+91 {selectedPayment.customer_phone}</strong>
+                  </div>
+                )}
+                {selectedPayment.payer_upi_id && (
+                  <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '4px' }}>
+                    Customer UPI ID: <strong style={{ color: '#FFFFFF', fontFamily: 'monospace' }}>{selectedPayment.payer_upi_id}</strong>
+                  </div>
+                )}
+                {selectedPayment.cf_payment_id && (
+                  <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '4px' }}>
+                    Cashfree Payment ID: <strong style={{ color: '#FFFFFF', fontFamily: 'monospace' }}>{selectedPayment.cf_payment_id}</strong>
+                  </div>
+                )}
                 <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '4px' }}>
                   Submitted: {new Date(selectedPayment.submitted_at).toLocaleString('en-IN')}
                 </div>
@@ -1063,7 +1182,7 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                   marginBottom: '20px'
                 }}
               >
-                <strong style={{ color: 'var(--brand-gold, #F5C518)' }}>Verification Checklist:</strong> Verify this UTR in your UPI app or bank statement. Approving will activate the user's {selectedPayment.product_type === 'SUBSCRIPTION' ? 'VIP subscription' : selectedPayment.product_type === 'WATCH_PASS' ? 'Watch Pass' : `${selectedPayment.product_type === 'SERIES' ? 'Series' : 'Movie'} entitlement`} immediately.
+                <strong style={{ color: 'var(--brand-gold, #F5C518)' }}>Verification Checklist:</strong> Verify the transaction in your Cashfree dashboard or bank app. Approving will immediately activate the user's {selectedPayment.product_type === 'SUBSCRIPTION' ? 'VIP subscription' : selectedPayment.product_type === 'WATCH_PASS' ? 'Watch Pass' : selectedPayment.product_type === 'WALLET_TOPUP' ? 'Wallet balance' : `${selectedPayment.product_type === 'SERIES' ? 'Series' : 'Movie'} entitlement`} without duplicating webhook credits.
               </div>
 
               {/* Admin Note Input */}
@@ -1073,10 +1192,10 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Verified in HDFC Bank app or UTR could not be verified"
+                  placeholder="e.g. Verified in Cashfree dashboard / HDFC app"
                   value={adminNote}
                   onChange={e => setAdminNote(e.target.value)}
-                  disabled={selectedPayment.status !== 'PENDING'}
+                  disabled={selectedPayment.status === 'APPROVED' || (selectedPayment.gateway !== 'cashfree' && selectedPayment.status !== 'PENDING')}
                   style={{
                     width: '100%',
                     padding: '10px 14px',
@@ -1090,30 +1209,32 @@ export const AdminPaymentsPage: React.FC<{ onNavigateTab: (tab: string) => void 
               </div>
 
               {/* Action Buttons */}
-              {selectedPayment.status === 'PENDING' ? (
+              {(selectedPayment.status === 'PENDING' || (selectedPayment.gateway === 'cashfree' && selectedPayment.status !== 'APPROVED')) ? (
                 <div style={{ display: 'flex', gap: '12px' }}>
-                  <button
-                    onClick={handleReject}
-                    disabled={actionLoading}
-                    style={{
-                      flex: 1,
-                      padding: '12px',
-                      borderRadius: '10px',
-                      backgroundColor: 'rgba(239, 68, 68, 0.15)',
-                      border: '1px solid rgba(239, 68, 68, 0.3)',
-                      color: '#EF4444',
-                      fontWeight: 700,
-                      fontSize: '14px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <XCircle size={16} />
-                    <span>Reject Payment</span>
-                  </button>
+                  {selectedPayment.status === 'PENDING' && (
+                    <button
+                      onClick={handleReject}
+                      disabled={actionLoading}
+                      style={{
+                        flex: 1,
+                        padding: '12px',
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                        border: '1px solid rgba(239, 68, 68, 0.3)',
+                        color: '#EF4444',
+                        fontWeight: 700,
+                        fontSize: '14px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px'
+                      }}
+                    >
+                      <XCircle size={16} />
+                      <span>Reject Payment</span>
+                    </button>
+                  )}
 
                   <button
                     onClick={handleApprove}

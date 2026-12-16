@@ -9,9 +9,10 @@ interface Top10RowProps {
   catalog: ContentItem[];
   onSelect: (item: ContentItem) => void;
   overrideItems?: ContentItem[];
+  priority?: boolean;
 }
 
-export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideItems }) => {
+export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideItems, priority = false }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
@@ -260,7 +261,8 @@ export const Top10Row: React.FC<Top10RowProps> = ({ catalog, onSelect, overrideI
                   <img
                     src={optimizeTmdbImageUrl(item.posterUrl, 'w342')}
                     alt={item.title}
-                    loading="lazy"
+                    loading={priority ? 'eager' : 'lazy'}
+                    fetchPriority={priority ? 'high' : 'auto'}
                     decoding="async"
                     style={{
                       width: '100%',

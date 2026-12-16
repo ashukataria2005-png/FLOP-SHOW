@@ -473,7 +473,8 @@ export const contentRepository = {
       top10Ids?: string[];
       trendingTop3Ids?: string[];
     } | null,
-    explicitIds: string[] = []
+    explicitIds: string[] = [],
+    options: { bypassCache?: boolean } = {}
   ): Promise<{ items: ContentRecord[]; rowItemIds: Record<string, string[]> }> {
     const enabledRowKeys = Array.from(
       new Set([
@@ -489,7 +490,7 @@ export const contentRepository = {
     const cleanExplicit = Array.from(new Set(explicitIds.map(id => String(id || '').trim()).filter(Boolean)));
     const cacheKey = `content:home_with_rows:${enabledRowKeys.join(',')}:${cleanExplicit.slice(0, 40).join(',')}`;
 
-    return getOrLoadCached(cacheKey, async () => {
+    const runQuery = async (): Promise<{ items: ContentRecord[]; rowItemIds: Record<string, string[]> }> => {
       const db = getAdapter();
       const publishedCond = `(c.status = 'PUBLISHED' OR c.status IS NULL OR c.status = 'ACTIVE' OR LOWER(c.status) = 'published' OR c.status = '')`;
       const nonSerialSql = `(${publishedCond}) AND ${SQL_EXCLUDE_INDIAN_TV_SERIAL.replace(/\bcontent\.id\b/g, 'c.id').replace(/\bcategory_label\b/g, 'c.category_label')}
@@ -787,7 +788,9 @@ export const contentRepository = {
         items: Array.from(finalPoolMap.values()),
         rowItemIds,
       };
-    });
+    };
+
+    return options.bypassCache ? runQuery() : getOrLoadCached(cacheKey, runQuery);
   },
 
   async listHomeBootstrapPool(explicitIds: string[] = []): Promise<ContentRecord[]> {

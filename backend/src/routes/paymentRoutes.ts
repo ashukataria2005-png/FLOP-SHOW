@@ -201,7 +201,7 @@ paymentRouter.post('/cashfree/webhook', async (req: Request, res: Response, next
   }
 });
 
-// Get authenticated user's payment requests
+// Get authenticated user's payment requests (legacy manual)
 paymentRouter.get('/my-requests', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
@@ -212,26 +212,176 @@ paymentRouter.get('/my-requests', requireAuth, async (req: AuthenticatedRequest,
   }
 });
 
-// ============================================================================
-// 3. ADMIN-ONLY VERIFICATION & SETTINGS ENDPOINTS
-// ============================================================================
-
-// Admin metrics
-paymentRouter.get('/admin/metrics', requireAuth, requirePermission('payments'), async (_req, res, next) => {
+// Unified User Payment History (Cashfree Automatic + Manual UPI, newest first)
+paymentRouter.get('/my-history', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
-    const metrics = await paymentRequestService.getMetrics();
-    res.json(metrics);
+    const limit = Math.min(Math.max(req.query.limit ? parseInt(req.query.limit as string, 10) : 100, 1), 200);
+    const userId = req.user!.id;
+
+    const [cfOrders, manualRequests, dbUser] = await Promise.all([
+      cashfreeService.listUserOrders(userId, limit),
+      paymentRequestService.getUserRequests(userId, limit),
+      userRepository.findById(userId).catch(() => null),
+    ]);
+
+    const formatPurposeLabel = (purpose: string, idOrContent?: string | null): string => {
+      if (purpose === 'vip_plan' || purpose === 'SUBSCRIPTION') return 'VIP Plan';
+      if (purpose === 'watch_pass' || purpose === 'WATCH_PASS') return 'Watch Pass';
+      if (purpose === 'wallet_topup' || purpose === 'WALLET_TOPUP') return 'Wallet Recharge';
+      if (purpose === 'SERIES' || String(idOrContent || '').includes('-tv-')) return 'Series';
+      return 'Movie';
+    };
+
+    const cfMapped = cfOrders.map(o => {
+      const normalizedStatus: 'SUCCESS' | 'PENDING' | 'FAILED' =
+        o.status === 'PAID' ? 'SUCCESS' : o.status === 'FAILED' ? 'FAILED' : 'PENDING';
+      return {
+        orderId: o.order_id,
+        itemTitle:
+          o.plan_name ||
+          (o.purpose === 'wallet_topup' ? 'Wallet Recharge' : o.item_id || 'Flopshow Pass'),
+        itemType: formatPurposeLabel(o.purpose, o.content_id || o.item_id),
+        amount: Number(o.amount_rupees || Math.round((o.amount_paise || 0) / 100)),
+        amountPaise: Number(o.amount_paise || 0),
+        gateway: 'cashfree' as const,
+        status: normalizedStatus,
+        utr: o.utr || null,
+        cfPaymentId: o.cf_payment_id || null,
+        customerName: o.customer_name || dbUser?.name || (req.user as any)?.name || null,
+        customerPhone: o.customer_phone || dbUser?.phone || (req.user as any)?.phone || null,
+        payerUpiId: o.payer_upi_id || null,
+        failureReason: o.failure_reason || null,
+        createdAt: o.created_at,
+        paidAt: o.fulfilled_at || null,
+      };
+    });
+
+    const manualMapped = manualRequests.map(r => {
+      const normalizedStatus: 'SUCCESS' | 'PENDING' | 'FAILED' =
+        r.status === 'APPROVED' ? 'SUCCESS' : r.status === 'REJECTED' ? 'FAILED' : 'PENDING';
+      return {
+        orderId: r.id,
+        itemTitle: r.plan_name || r.plan_id || 'Flopshow Access',
+        itemType: formatPurposeLabel(r.product_type || 'MOVIE', r.content_id),
+        amount: Math.round((Number(r.amount || 0)) / 100),
+        amountPaise: Number(r.amount || 0),
+        gateway: 'manual' as const,
+        status: normalizedStatus,
+        utr: r.utr || null,
+        cfPaymentId: null,
+        customerName: r.user_name || dbUser?.name || (req.user as any)?.name || null,
+        customerPhone: dbUser?.phone || (req.user as any)?.phone || null,
+        payerUpiId: null,
+        failureReason: r.status === 'REJECTED' ? (r.admin_note || 'Rejected') : null,
+        createdAt: r.submitted_at,
+        paidAt: r.status === 'APPROVED' ? r.processed_at || null : null,
+      };
+    });
+
+    const history = [...cfMapped, ...manualMapped]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, limit);
+
+    res.json({ count: history.length, history });
   } catch (err) {
     next(err);
   }
 });
 
-// Admin list all requests (filter by status: PENDING, APPROVED, REJECTED, ALL)
+// ============================================================================
+// 3. ADMIN-ONLY VERIFICATION & SETTINGS ENDPOINTS
+// ============================================================================
+
+// Admin metrics (combined Manual UPI + Automatic Cashfree orders)
+paymentRouter.get('/admin/metrics', requireAuth, requirePermission('payments'), async (_req, res, next) => {
+  try {
+    const [manualMetrics, cfMetrics] = await Promise.all([
+      paymentRequestService.getMetrics(),
+      cashfreeService.getAdminOrderMetrics(),
+    ]);
+    res.json({
+      pendingCount: (manualMetrics.pendingCount || 0) + (cfMetrics.pendingCount || 0),
+      pendingAmountPaise: (manualMetrics.pendingAmountPaise || 0) + (cfMetrics.pendingAmountPaise || 0),
+      approvedCount: (manualMetrics.approvedCount || 0) + (cfMetrics.approvedCount || 0),
+      approvedAmountPaise: (manualMetrics.approvedAmountPaise || 0) + (cfMetrics.approvedAmountPaise || 0),
+      rejectedCount: (manualMetrics.rejectedCount || 0) + (cfMetrics.rejectedCount || 0),
+      rejectedAmountPaise: (manualMetrics.rejectedAmountPaise || 0) + (cfMetrics.rejectedAmountPaise || 0),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin list all requests (unified Manual + Automatic Cashfree, filter by status: PENDING, APPROVED, REJECTED, ALL)
 paymentRouter.get('/admin/requests', requireAuth, requirePermission('payments'), async (req, res, next) => {
   try {
     const status = (req.query.status as string) || 'ALL';
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 100;
-    const requests = await paymentRequestService.getAllRequests(status, limit);
+    const limit = Math.min(Math.max(req.query.limit ? parseInt(req.query.limit as string, 10) : 150, 1), 500);
+    const [manualReqs, cfOrders] = await Promise.all([
+      paymentRequestService.getAllRequests(status, limit),
+      cashfreeService.listAdminOrders(status, limit),
+    ]);
+
+    const normalizedManual = manualReqs.map((r: any) => ({
+      ...r,
+      gateway: 'manual' as const,
+      gateway_label: 'Manual UPI',
+      raw_status: r.status,
+      customer_phone: r.customer_phone || null,
+      payer_upi_id: null,
+      cf_order_id: null,
+      cf_payment_id: null,
+      failure_reason: null,
+    }));
+
+    const normalizedCf = cfOrders.map((o) => {
+      const unifiedStatus: 'PENDING' | 'APPROVED' | 'REJECTED' =
+        o.status === 'PAID' ? 'APPROVED' : o.status === 'FAILED' ? 'REJECTED' : 'PENDING';
+      const productType =
+        o.purpose === 'vip_plan'
+          ? 'SUBSCRIPTION'
+          : o.purpose === 'watch_pass'
+            ? 'WATCH_PASS'
+            : o.purpose === 'wallet_topup'
+              ? 'WALLET_TOPUP'
+              : String(o.content_id || o.item_id || '').includes('-tv-')
+                ? 'SERIES'
+                : 'MOVIE';
+      return {
+        id: o.order_id,
+        user_id: o.user_id,
+        user_name: o.customer_name || null,
+        user_email: o.customer_email || null,
+        customer_phone: o.customer_phone || null,
+        amount: o.amount_paise,
+        upi_id_snapshot: 'Cashfree Automatic Gateway',
+        utr: o.utr || '',
+        status: unifiedStatus,
+        raw_status: o.status,
+        product_type: productType,
+        plan_id: o.item_id || null,
+        plan_name: o.plan_name || (o.purpose === 'wallet_topup' ? 'Wallet Recharge' : o.item_id),
+        content_id: o.content_id || null,
+        promo_code: o.promo_code || null,
+        original_amount: o.original_amount_rupees ? o.original_amount_rupees * 100 : null,
+        discount_percent: o.discount_percent ?? null,
+        admin_id: o.admin_id || (o.status === 'PAID' ? 'CASHFREE_AUTO' : null),
+        admin_note: o.admin_note || o.failure_reason || null,
+        submitted_at: o.created_at,
+        processed_at: o.fulfilled_at || (o.status === 'FAILED' ? o.updated_at : null),
+        gateway: 'cashfree' as const,
+        gateway_label: 'Automatic (Cashfree)',
+        payer_upi_id: o.payer_upi_id || null,
+        cf_order_id: o.cf_order_id || null,
+        cf_payment_id: o.cf_payment_id || null,
+        failure_reason: o.failure_reason || null,
+      };
+    });
+
+    const requests = [...normalizedCf, ...normalizedManual]
+      .sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime())
+      .slice(0, limit);
+
     res.json({ count: requests.length, requests });
   } catch (err) {
     next(err);
@@ -278,18 +428,21 @@ paymentRouter.post('/admin/settings', requireAuth, requireAnyPermission(['settin
   }
 });
 
-// Admin approve payment request and atomically credit wallet
+// Admin approve payment request and atomically activate entitlement (Manual UPI + Automatic Cashfree)
 paymentRouter.post('/admin/requests/:id/approve', requireAuth, requirePermission('payments'), async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const id = String(req.params.id);
-    const { adminNote } = req.body;
-    const result = await paymentRequestService.approvePayment(req.user!.id, id, adminNote);
+    const { adminNote } = req.body || {};
+    const isCashfreeOrder = id.startsWith('FS_');
+    const result = isCashfreeOrder
+      ? await cashfreeService.adminApproveOrder(req.user!.id, id, adminNote)
+      : await paymentRequestService.approvePayment(req.user!.id, id, adminNote);
     void recordAdminAuditLog({
       adminId: req.user!.id,
-      action: 'APPROVE_PAYMENT_REQUEST',
+      action: isCashfreeOrder ? 'APPROVE_CASHFREE_ORDER' : 'APPROVE_PAYMENT_REQUEST',
       targetType: 'payment_request',
       targetId: id,
-      details: { adminNote },
+      details: { adminNote, gateway: isCashfreeOrder ? 'cashfree' : 'manual' },
       req,
     });
     res.json({
@@ -301,23 +454,28 @@ paymentRouter.post('/admin/requests/:id/approve', requireAuth, requirePermission
   }
 });
 
-// Admin reject payment request
+// Admin reject payment request (Manual UPI + pending Automatic Cashfree)
 paymentRouter.post('/admin/requests/:id/reject', requireAuth, requirePermission('payments'), async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const id = String(req.params.id);
-    const { adminNote } = req.body;
-    const payment = await paymentRequestService.rejectPayment(req.user!.id, id, adminNote);
+    const { adminNote } = req.body || {};
+    const isCashfreeOrder = id.startsWith('FS_');
+    const payment = isCashfreeOrder
+      ? await cashfreeService.adminRejectOrder(req.user!.id, id, adminNote)
+      : await paymentRequestService.rejectPayment(req.user!.id, id, adminNote);
     void recordAdminAuditLog({
       adminId: req.user!.id,
-      action: 'REJECT_PAYMENT_REQUEST',
+      action: isCashfreeOrder ? 'REJECT_CASHFREE_ORDER' : 'REJECT_PAYMENT_REQUEST',
       targetType: 'payment_request',
       targetId: id,
-      details: { adminNote },
+      details: { adminNote, gateway: isCashfreeOrder ? 'cashfree' : 'manual' },
       req,
     });
     res.json({
       success: true,
-      message: 'Payment request rejected. Wallet balance unchanged.',
+      message: isCashfreeOrder
+        ? 'Automatic order marked as rejected/failed.'
+        : 'Payment request rejected. Wallet balance unchanged.',
       payment,
     });
   } catch (err) {

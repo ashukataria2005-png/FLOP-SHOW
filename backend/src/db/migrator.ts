@@ -1083,7 +1083,48 @@ async function runPostgresMigrations(): Promise<MigrationResult> {
       }
     }
 
-    return { applied: appliedNow, total: 20 };
+    // Apply incremental 026_revenue_customization_features for PostgreSQL if not already applied
+    const revCustVersion = '026_revenue_customization_features';
+    if (!appliedSet.has(revCustVersion)) {
+      console.log('[PostgreSQL] Applying migration: 026_revenue_customization_features...');
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS campaign_type TEXT DEFAULT 'general';
+          ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS active_days TEXT DEFAULT NULL;
+          ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS badge_label TEXT DEFAULT NULL;
+          ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS min_plan_category TEXT DEFAULT 'all';
+
+          CREATE TABLE IF NOT EXISTS content_requests (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            type TEXT NOT NULL DEFAULT 'movie',
+            language TEXT NOT NULL DEFAULT 'Hindi',
+            year_or_note TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            admin_note TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_content_requests_user_created ON content_requests(user_id, created_at);
+          CREATE INDEX IF NOT EXISTS idx_content_requests_status_created ON content_requests(status, created_at);
+
+          INSERT INTO schema_migrations (version, name, applied_at)
+          VALUES ('${revCustVersion}', '026_revenue_customization_features.sql', NOW()::TEXT)
+          ON CONFLICT (version) DO NOTHING;
+        `);
+        await client.query('COMMIT');
+        appliedNow.push('026_revenue_customization_features.sql');
+        console.log('✓ [PostgreSQL] Migration 026_revenue_customization_features applied.');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { applied: appliedNow, total: 21 };
   } finally {
     client.release();
     await pool.end();

@@ -28,6 +28,9 @@ export const PlanSelectionModal: React.FC = () => {
     catalog,
     defaultMoviePrice,
     defaultSeriesPrice,
+    watchPassPlans: liveContextPassPlans,
+    subscriptionPlans: liveContextVipPlans,
+    upgradeOfferStatus,
     refreshMonetizationConfig
   } = useApp();
 
@@ -101,19 +104,32 @@ export const PlanSelectionModal: React.FC = () => {
   const isSeries = item.type === 'series';
   const ownPrice = item.price || (isSeries ? defaultSeriesPrice : defaultMoviePrice);
 
-  // Watch pass plans metadata with live backend prices
+  const getPassMeta = (planId: string) =>
+    (backendPassPlans.length > 0 ? backendPassPlans : liveContextPassPlans).find(
+      p => p.plan === planId || p.id === planId
+    );
+
   const getPassPrice = (planId: string, defaultPrice: number) => {
-    const found = backendPassPlans.find(p => p.plan === planId || p.id === planId);
+    const found = getPassMeta(planId);
     return found?.priceRupees ?? defaultPrice;
   };
+
+  const activePassIds: Array<'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D'> = (() => {
+    const source = backendPassPlans.length > 0 ? backendPassPlans : liveContextPassPlans;
+    const ids = source
+      .map(p => (p.plan || p.id) as 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D')
+      .filter(id => id === 'PASS_24H' || id === 'PASS_3D' || id === 'PASS_7D' || id === 'PASS_15D');
+    return ids.length > 0 ? ids : ['PASS_24H', 'PASS_3D', 'PASS_7D'];
+  })();
 
   const passConfig = {
     PASS_24H: {
       id: 'PASS_24H' as const,
-      name: '24 Hours Pass',
-      durationLabel: '24 Hours',
+      name: getPassMeta('PASS_24H')?.name || '24 Hours Pass',
+      durationLabel: getPassMeta('PASS_24H')?.name || '24 Hours',
       price: getPassPrice('PASS_24H', 19),
-      badge: 'Quick Pass',
+      originalPrice: getPassMeta('PASS_24H')?.originalPriceRupees ?? null,
+      badge: getPassMeta('PASS_24H')?.badgeLabel || getPassMeta('PASS_24H')?.highlight || 'Quick Pass',
       features: [
         '24 Hours Full Catalog Access',
         'HD 720p Streaming',
@@ -123,10 +139,11 @@ export const PlanSelectionModal: React.FC = () => {
     },
     PASS_3D: {
       id: 'PASS_3D' as const,
-      name: '3 Days Pass',
-      durationLabel: '3 Days',
+      name: getPassMeta('PASS_3D')?.name || '3 Days Pass',
+      durationLabel: getPassMeta('PASS_3D')?.name || '3 Days',
       price: getPassPrice('PASS_3D', 29),
-      badge: 'Weekend Pass',
+      originalPrice: getPassMeta('PASS_3D')?.originalPriceRupees ?? null,
+      badge: getPassMeta('PASS_3D')?.badgeLabel || getPassMeta('PASS_3D')?.highlight || 'Weekend Pass',
       features: [
         '3 Days Full Catalog Access',
         'HD 720p Streaming',
@@ -136,10 +153,11 @@ export const PlanSelectionModal: React.FC = () => {
     },
     PASS_7D: {
       id: 'PASS_7D' as const,
-      name: '7 Days Pass',
-      durationLabel: '7 Days',
+      name: getPassMeta('PASS_7D')?.name || '7 Days Pass',
+      durationLabel: getPassMeta('PASS_7D')?.name || '7 Days',
       price: getPassPrice('PASS_7D', 44),
-      badge: 'Recommended',
+      originalPrice: getPassMeta('PASS_7D')?.originalPriceRupees ?? null,
+      badge: getPassMeta('PASS_7D')?.badgeLabel || getPassMeta('PASS_7D')?.highlight || 'Recommended',
       features: [
         '7 Days Full Catalog Access',
         'Full HD 1080p Streaming',
@@ -149,10 +167,11 @@ export const PlanSelectionModal: React.FC = () => {
     },
     PASS_15D: {
       id: 'PASS_15D' as const,
-      name: '15 Days Pass',
-      durationLabel: '15 Days',
+      name: getPassMeta('PASS_15D')?.name || '15 Days Pass',
+      durationLabel: getPassMeta('PASS_15D')?.name || '15 Days',
       price: getPassPrice('PASS_15D', 69),
-      badge: 'Best Value',
+      originalPrice: getPassMeta('PASS_15D')?.originalPriceRupees ?? null,
+      badge: getPassMeta('PASS_15D')?.badgeLabel || getPassMeta('PASS_15D')?.highlight || 'Best Value',
       features: [
         '15 Days Full Catalog Access',
         'Full HD 1080p Streaming',
@@ -163,18 +182,39 @@ export const PlanSelectionModal: React.FC = () => {
   };
 
   // VIP plans metadata with live backend prices
+  const getVipMeta = (planId: string) =>
+    (backendVipPlans.length > 0 ? backendVipPlans : liveContextVipPlans).find(
+      p => p.plan === planId || p.id === planId
+    );
+
   const getVipPrice = (planId: string, defaultPrice: number) => {
-    const found = backendVipPlans.find(p => p.plan === planId || p.id === planId);
-    return found?.priceRupees ?? defaultPrice;
+    const found = getVipMeta(planId);
+    const base = found?.priceRupees ?? defaultPrice;
+    if (upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === planId) {
+      return upgradeOfferStatus.finalVipPriceRupees;
+    }
+    return base;
+  };
+
+  const getVipOriginalPrice = (planId: string, defaultPrice: number): number | null => {
+    const found = getVipMeta(planId);
+    if (upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === planId) {
+      return upgradeOfferStatus.originalVipPriceRupees;
+    }
+    return found?.originalPriceRupees ?? (found?.priceRupees && found.priceRupees !== defaultPrice ? null : found?.originalPriceRupees ?? null);
   };
 
   const vipConfig = {
     MONTHLY: {
       id: 'MONTHLY' as const,
-      name: 'VIP Monthly',
-      durationLabel: '1 Month (30 Days)',
+      name: getVipMeta('MONTHLY')?.name || 'VIP Monthly',
+      durationLabel: getVipMeta('MONTHLY')?.name || '1 Month (30 Days)',
       price: getVipPrice('MONTHLY', 89),
-      badge: 'Standard VIP',
+      originalPrice: getVipOriginalPrice('MONTHLY', 89),
+      badge:
+        upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === 'MONTHLY'
+          ? `₹${upgradeOfferStatus.discountRupees} OFF APPLIED`
+          : getVipMeta('MONTHLY')?.badgeLabel || 'Standard VIP',
       features: [
         '30 Days Unlimited Catalog Access',
         'Full HD 1080p Ultra Streaming',
@@ -184,10 +224,14 @@ export const PlanSelectionModal: React.FC = () => {
     },
     '3_MONTHS': {
       id: '3_MONTHS' as const,
-      name: 'VIP 3 Months',
-      durationLabel: '3 Months (90 Days)',
+      name: getVipMeta('3_MONTHS')?.name || 'VIP 3 Months',
+      durationLabel: getVipMeta('3_MONTHS')?.name || '3 Months (90 Days)',
       price: getVipPrice('3_MONTHS', 189),
-      badge: 'Most Popular',
+      originalPrice: getVipOriginalPrice('3_MONTHS', 189),
+      badge:
+        upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === '3_MONTHS'
+          ? `₹${upgradeOfferStatus.discountRupees} OFF APPLIED`
+          : getVipMeta('3_MONTHS')?.badgeLabel || 'Most Popular',
       features: [
         '90 Days Unlimited VIP Access',
         'Full HD 1080p Ultra Streaming',
@@ -197,10 +241,14 @@ export const PlanSelectionModal: React.FC = () => {
     },
     YEARLY: {
       id: 'YEARLY' as const,
-      name: 'VIP 12 Months',
-      durationLabel: 'Full Year (365 Days)',
+      name: getVipMeta('YEARLY')?.name || 'VIP 12 Months',
+      durationLabel: getVipMeta('YEARLY')?.name || 'Full Year (365 Days)',
       price: getVipPrice('YEARLY', 449),
-      badge: 'Best Value (Save 58%)',
+      originalPrice: getVipOriginalPrice('YEARLY', 449),
+      badge:
+        upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === 'YEARLY'
+          ? `₹${upgradeOfferStatus.discountRupees} OFF APPLIED`
+          : getVipMeta('YEARLY')?.badgeLabel || 'Best Value (Save 58%)',
       features: [
         '365 Days Full VIP Catalog Access',
         'Full HD 1080p Ultra Streaming',
@@ -210,7 +258,10 @@ export const PlanSelectionModal: React.FC = () => {
     }
   };
 
-  const currentPass = passConfig[selectedPassPlan];
+  const resolvedPassPlanId = activePassIds.includes(selectedPassPlan)
+    ? selectedPassPlan
+    : activePassIds[activePassIds.length - 1] || 'PASS_7D';
+  const currentPass = passConfig[resolvedPassPlanId];
   const currentVip = vipConfig[selectedVipPlan];
 
   const rawBasePrice = activeTier === 'single'
@@ -237,7 +288,8 @@ export const PlanSelectionModal: React.FC = () => {
     try {
       setValidatingPromo(true);
       setPromoError(null);
-      const res = await api.promos.validate(cleanCode, rawBasePrice);
+      const promoCategory = activeTier === 'single' ? 'single_title' : activeTier === 'watch_pass' ? 'watch_pass' : 'vip';
+      const res = await api.promos.validate(cleanCode, rawBasePrice, promoCategory);
       if (res.valid) {
         setAppliedPromo({
           code: res.code,
@@ -689,7 +741,7 @@ export const PlanSelectionModal: React.FC = () => {
                   </div>
                   {activeTier === 'watch_pass' && (
                     <p style={{ fontSize: '11.5px', color: '#9CA3AF', margin: '2px 0 0' }}>
-                      Temporary catalog access without owning individual titles (24 Hours to 15 Days)
+                      Temporary catalog-wide access without buying individual titles
                     </p>
                   )}
                 </div>
@@ -724,9 +776,9 @@ export const PlanSelectionModal: React.FC = () => {
                     marginBottom: '16px'
                   }}
                 >
-                  {(['PASS_24H', 'PASS_3D', 'PASS_7D', 'PASS_15D'] as const).map(pId => {
+                  {activePassIds.map(pId => {
                     const plan = passConfig[pId];
-                    const isSelected = selectedPassPlan === pId;
+                    const isSelected = resolvedPassPlanId === pId;
                     return (
                       <div
                         key={pId}
@@ -787,6 +839,11 @@ export const PlanSelectionModal: React.FC = () => {
                         </div>
 
                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          {plan.originalPrice && plan.originalPrice > plan.price && (
+                            <del style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', lineHeight: 1 }}>
+                              ₹{plan.originalPrice}
+                            </del>
+                          )}
                           <span style={{ fontSize: '18px', fontWeight: 900, color: isSelected ? '#38BDF8' : '#FFFFFF' }}>
                             ₹{plan.price}
                           </span>
@@ -1033,6 +1090,11 @@ export const PlanSelectionModal: React.FC = () => {
                         </div>
 
                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          {plan.originalPrice && plan.originalPrice > plan.price && (
+                            <del style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', lineHeight: 1 }}>
+                              ₹{plan.originalPrice}
+                            </del>
+                          )}
                           <span style={{ fontSize: '19px', fontWeight: 900, color: isSelected ? '#C084FC' : '#FFFFFF' }}>
                             ₹{plan.price}
                           </span>

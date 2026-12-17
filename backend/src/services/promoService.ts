@@ -2,6 +2,9 @@ import { getAdapter } from '../db/adapter.js';
 import { purchaseRepository } from '../repositories/purchaseRepository.js';
 import crypto from 'crypto';
 
+export type PromoCampaignType = 'general' | 'weekend' | 'festival' | 'telegram';
+export type PromoMinPlanCategory = 'all' | 'single_title' | 'watch_pass' | 'vip';
+
 export interface PromoCodeRecord {
   id: string;
   code: string;
@@ -16,6 +19,10 @@ export interface PromoCodeRecord {
   discount_percent: number;
   max_uses: number | null;
   is_lifetime: boolean;
+  campaign_type: PromoCampaignType;
+  active_days: string[];
+  badge_label: string;
+  min_plan_category: PromoMinPlanCategory;
   created_at: string;
   updated_at: string;
   is_expired?: boolean;
@@ -47,6 +54,80 @@ export interface PromoRedemptionRecord {
   content_slug?: string;
 }
 
+const VALID_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+let promoColumnsEnsured = false;
+
+async function ensurePromoCampaignColumns(): Promise<void> {
+  if (promoColumnsEnsured) return;
+  const db = getAdapter();
+  const cols = [
+    `ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS campaign_type TEXT DEFAULT 'general';`,
+    `ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS active_days TEXT DEFAULT NULL;`,
+    `ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS badge_label TEXT DEFAULT NULL;`,
+    `ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS min_plan_category TEXT DEFAULT 'all';`,
+  ];
+  for (const sql of cols) {
+    try {
+      await db.run(sql);
+    } catch {
+      // ignore on SQLite if column exists
+    }
+  }
+  promoColumnsEnsured = true;
+}
+
+function normalizeActiveDays(raw: unknown): string[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    const clean = raw.trim();
+    if (clean.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(clean);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {
+        list = clean.split(',');
+      }
+    } else {
+      list = clean.split(',');
+    }
+  }
+  const normalized: string[] = [];
+  for (const item of list) {
+    const dayPrefix = String(item || '').trim().slice(0, 3).toLowerCase();
+    const matched = VALID_WEEKDAYS.find((d) => d.toLowerCase() === dayPrefix);
+    if (matched && !normalized.includes(matched)) {
+      normalized.push(matched);
+    }
+  }
+  return normalized;
+}
+
+function normalizeCampaignType(raw: unknown): PromoCampaignType {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'weekend' || s === 'festival' || s === 'telegram') return s;
+  return 'general';
+}
+
+function normalizeMinPlanCategory(raw: unknown): PromoMinPlanCategory {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'single_title' || s === 'watch_pass' || s === 'vip') return s;
+  return 'all';
+}
+
+function getCurrentIstWeekdayShort(): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      weekday: 'short',
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date());
+  } catch {
+    return VALID_WEEKDAYS[new Date().getDay()] || 'Mon';
+  }
+}
+
 function formatPromoRecord(promo: any, now: number): PromoCodeRecord {
   const isLifetime = Boolean(promo.is_lifetime);
   let isExpired = false;
@@ -74,6 +155,10 @@ function formatPromoRecord(promo: any, now: number): PromoCodeRecord {
     discount_percent: Number(promo.discount_percent || 0),
     max_uses: promo.max_uses !== null && promo.max_uses !== undefined && Number(promo.max_uses) > 0 ? Number(promo.max_uses) : null,
     is_lifetime: isLifetime,
+    campaign_type: normalizeCampaignType(promo.campaign_type),
+    active_days: normalizeActiveDays(promo.active_days),
+    badge_label: typeof promo.badge_label === 'string' ? promo.badge_label : '',
+    min_plan_category: normalizeMinPlanCategory(promo.min_plan_category),
     created_at: promo.created_at,
     updated_at: promo.updated_at,
     is_expired: isExpired,
@@ -86,6 +171,7 @@ export const promoService = {
    * Admin: List all promo codes (both public and private)
    */
   async getAllPromoCodesAdmin(): Promise<PromoCodeRecord[]> {
+    await ensurePromoCampaignColumns();
     const db = getAdapter();
     const { rows } = await db.query(
       `SELECT * FROM promo_codes ORDER BY created_at DESC;`
@@ -109,7 +195,12 @@ export const promoService = {
     discount_percent?: number;
     max_uses?: number | null;
     is_lifetime?: boolean | number;
+    campaign_type?: PromoCampaignType;
+    active_days?: string[] | string;
+    badge_label?: string;
+    min_plan_category?: PromoMinPlanCategory;
   }): Promise<PromoCodeRecord> {
+    await ensurePromoCampaignColumns();
     const db = getAdapter();
     const code = (params.code || '').trim().toUpperCase();
 
@@ -158,17 +249,25 @@ export const promoService = {
     const maxUses = params.max_uses && Number(params.max_uses) > 0 ? Number(params.max_uses) : null;
     const isLifetimeInt = isLifetime ? 1 : 0;
     const perkType = discountEnabled ? 'DISCOUNT' : 'FREE_CONTENT_PASS';
+    const campaignType = normalizeCampaignType(params.campaign_type);
+    const activeDaysList = normalizeActiveDays(params.active_days);
+    const activeDaysJson = activeDaysList.length > 0 ? JSON.stringify(activeDaysList) : null;
+    const badgeLabel = typeof params.badge_label === 'string' && params.badge_label.trim() ? params.badge_label.trim().slice(0, 48) : null;
+    const minPlanCategory = normalizeMinPlanCategory(params.min_plan_category);
 
     await db.run(
       `INSERT INTO promo_codes (
         id, code, description, validity_hours, status, perk_type,
         times_used, expires_at, visibility, discount_enabled,
-        discount_percent, max_uses, is_lifetime, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        discount_percent, max_uses, is_lifetime,
+        campaign_type, active_days, badge_label, min_plan_category,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id, code, desc, totalHours, perkType, calculatedExpiresAt,
         visibility, discountEnabled, discountPercent, maxUses,
-        isLifetimeInt, nowIso, nowIso
+        isLifetimeInt, campaignType, activeDaysJson, badgeLabel, minPlanCategory,
+        nowIso, nowIso
       ]
     );
 
@@ -191,7 +290,12 @@ export const promoService = {
     max_uses?: number | null;
     is_lifetime?: boolean | number;
     status?: 'ACTIVE' | 'DISABLED';
+    campaign_type?: PromoCampaignType;
+    active_days?: string[] | string | null;
+    badge_label?: string | null;
+    min_plan_category?: PromoMinPlanCategory;
   }): Promise<PromoCodeRecord> {
+    await ensurePromoCampaignColumns();
     const db = getAdapter();
 
     const { rows: existingRows } = await db.query(
@@ -256,6 +360,25 @@ export const promoService = {
       : current.max_uses;
     const isLifetimeInt = isLifetime ? 1 : 0;
     const perkType = discountEnabled ? 'DISCOUNT' : 'FREE_CONTENT_PASS';
+    const campaignType =
+      params.campaign_type !== undefined
+        ? normalizeCampaignType(params.campaign_type)
+        : normalizeCampaignType(current.campaign_type);
+    const activeDaysJson =
+      params.active_days !== undefined
+        ? (() => {
+            const list = normalizeActiveDays(params.active_days);
+            return list.length > 0 ? JSON.stringify(list) : null;
+          })()
+        : (current.active_days || null);
+    const badgeLabel =
+      params.badge_label !== undefined
+        ? (typeof params.badge_label === 'string' && params.badge_label.trim() ? params.badge_label.trim().slice(0, 48) : null)
+        : (current.badge_label || null);
+    const minPlanCategory =
+      params.min_plan_category !== undefined
+        ? normalizeMinPlanCategory(params.min_plan_category)
+        : normalizeMinPlanCategory(current.min_plan_category);
 
     await db.run(
       `UPDATE promo_codes SET
@@ -270,12 +393,17 @@ export const promoService = {
         discount_percent = ?,
         max_uses = ?,
         is_lifetime = ?,
+        campaign_type = ?,
+        active_days = ?,
+        badge_label = ?,
+        min_plan_category = ?,
         updated_at = ?
       WHERE id = ?;`,
       [
         newCode, desc, totalHours, status, perkType, calculatedExpiresAt,
         visibility, discountEnabled, discountPercent, maxUses,
-        isLifetimeInt, nowIso, id
+        isLifetimeInt, campaignType, activeDaysJson, badgeLabel, minPlanCategory,
+        nowIso, id
       ]
     );
 
@@ -319,6 +447,7 @@ export const promoService = {
     expiredPromos: PromoCodeRecord[];
     usedPromos: PromoRedemptionRecord[];
   }> {
+    await ensurePromoCampaignColumns();
     const db = getAdapter();
     const now = Date.now();
 
@@ -549,7 +678,12 @@ export const promoService = {
   /**
    * Checkout: Validate promo code and calculate discount
    */
-  async validatePromoForCheckout(userId: string | undefined, codeInput: string, originalAmountRupees: number): Promise<{
+  async validatePromoForCheckout(
+    userId: string | undefined,
+    codeInput: string,
+    originalAmountRupees: number,
+    planCategory?: PromoMinPlanCategory
+  ): Promise<{
     valid: boolean;
     code: string;
     description: string;
@@ -562,8 +696,11 @@ export const promoService = {
     timesUsed?: number;
     isLifetime?: boolean;
     perkType?: string;
+    campaignType?: PromoCampaignType;
+    badgeLabel?: string;
     message: string;
   }> {
+    await ensurePromoCampaignColumns();
     const code = (codeInput || '').trim().toUpperCase();
     if (!code) {
       throw new Error('Please enter a promo code.');
@@ -609,6 +746,24 @@ export const promoService = {
       throw new Error(`Promo code "${code}" has expired.`);
     }
 
+    // 4b. Weekend / Specific Active Days validation (Asia/Kolkata IST)
+    const activeDays = normalizeActiveDays(promo.active_days);
+    if (activeDays.length > 0) {
+      const todayShort = getCurrentIstWeekdayShort();
+      if (!activeDays.includes(todayShort)) {
+        throw new Error(
+          `Promo code "${code}" is only valid on ${activeDays.join(', ')} (Today is ${todayShort}).`
+        );
+      }
+    }
+
+    // 4c. Plan Category restriction if configured
+    const minPlanCat = normalizeMinPlanCategory(promo.min_plan_category);
+    if (minPlanCat !== 'all' && planCategory && planCategory !== 'all' && minPlanCat !== planCategory) {
+      const label = minPlanCat === 'vip' ? 'VIP Plans' : minPlanCat === 'watch_pass' ? 'Watch Passes' : 'Single Titles';
+      throw new Error(`Promo code "${code}" is valid only on ${label}.`);
+    }
+
     // 5. Calculate discount
     const isDiscount = Boolean(promo.discount_enabled);
     let discountPercent = isDiscount ? Math.min(100, Math.max(1, Number(promo.discount_percent || 0))) : 100;
@@ -629,6 +784,8 @@ export const promoService = {
       timesUsed: promo.times_used,
       isLifetime,
       perkType: promo.perk_type || (isDiscount ? 'DISCOUNT' : 'FREE_CONTENT_PASS'),
+      campaignType: normalizeCampaignType(promo.campaign_type),
+      badgeLabel: typeof promo.badge_label === 'string' ? promo.badge_label : '',
       message: isFreePass
         ? `Promo "${promo.code}" applied: 100% Free Access!`
         : `Promo "${promo.code}" applied: ${discountPercent}% discount! Save ₹${discountAmountRupees}.`

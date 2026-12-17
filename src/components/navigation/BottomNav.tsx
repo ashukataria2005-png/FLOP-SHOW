@@ -1,21 +1,61 @@
 import React from 'react';
-import { Menu, Compass, Crown, Bookmark, User } from 'lucide-react';
+import {
+  Menu,
+  Compass,
+  Home,
+  Search,
+  Film,
+  Tv,
+  Crown,
+  Bookmark,
+  User,
+  Gift,
+  Sparkles,
+  MessageSquarePlus,
+  Zap,
+  type LucideProps,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { BottomNavIconName, DEFAULT_BOTTOM_NAV } from '../../utils/customizationConfig';
 
 interface BottomNavProps {
   currentTab: string;
   onNavigate: (tab: string) => void;
 }
 
-export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) => {
-  const { plansEnabled, isMobileMenuOpen, toggleMobileMenu, closeMobileMenu } = useApp();
+const ICON_MAP: Record<BottomNavIconName, React.ComponentType<LucideProps>> = {
+  Menu,
+  Compass,
+  Home,
+  Search,
+  Film,
+  Tv,
+  Crown,
+  Bookmark,
+  User,
+  Gift,
+  Sparkles,
+  MessageSquarePlus,
+  Zap,
+};
 
-  const tabs = [
-    { id: 'discover', label: 'Discover', icon: Compass },
-    ...(plansEnabled ? [{ id: 'plans', label: 'All Plans', icon: Crown }] : []),
-    { id: 'library', label: 'My Library', icon: Bookmark },
-    { id: 'profile', label: 'Profile', icon: User }
-  ];
+export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) => {
+  const {
+    plansEnabled,
+    isMobileMenuOpen,
+    toggleMobileMenu,
+    closeMobileMenu,
+    bottomNavConfig,
+    openRequestModal,
+  } = useApp();
+
+  const items = (Array.isArray(bottomNavConfig) && bottomNavConfig.length > 0 ? bottomNavConfig : DEFAULT_BOTTOM_NAV)
+    .filter((item) => {
+      if (!item.visible) return false;
+      if (item.route === 'plans' && !plansEnabled) return false;
+      return true;
+    })
+    .sort((a, b) => a.order - b.order);
 
   return (
     <nav
@@ -37,75 +77,37 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
         zIndex: 100,
         paddingLeft: '4px',
         paddingRight: '4px',
-        touchAction: 'manipulation'
+        touchAction: 'manipulation',
       }}
     >
-      {/* Leftmost Hamburger Menu Button */}
-      <button
-        type="button"
-        onClick={toggleMobileMenu}
-        className="bottom-nav-hamburger-btn"
-        aria-label="Open navigation menu"
-        aria-expanded={isMobileMenuOpen}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '4px',
-          padding: '6px 2px',
-          flex: 1,
-          minWidth: 0,
-          maxWidth: '84px',
-          color: isMobileMenuOpen ? 'var(--brand-gold)' : 'var(--text-muted)',
-          transition: 'transform var(--transition-fast), color var(--transition-fast)',
-          userSelect: 'none',
-          touchAction: 'manipulation'
-        }}
-      >
-        <div
-          style={{
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'transform var(--transition-fast)'
-          }}
-        >
-          <Menu
-            size={21}
-            strokeWidth={isMobileMenuOpen ? 2.3 : 1.7}
-            style={{
-              color: isMobileMenuOpen ? 'var(--brand-gold)' : 'currentColor',
-              filter: isMobileMenuOpen ? 'drop-shadow(0 0 6px rgba(245, 166, 35, 0.4))' : 'none'
-            }}
-          />
-        </div>
-        <span
-          style={{
-            fontSize: '10.5px',
-            fontWeight: isMobileMenuOpen ? 700 : 500,
-            letterSpacing: '0.01em',
-            lineHeight: 1,
-            whiteSpace: 'nowrap'
-          }}
-        >
-          Menu
-        </span>
-      </button>
+      {items.map((item) => {
+        const Icon = ICON_MAP[item.icon] || Compass;
+        const isDrawer = item.type === 'drawer';
+        const isActive = isDrawer
+          ? isMobileMenuOpen
+          : !isMobileMenuOpen && currentTab === item.route;
 
-      {tabs.map(tab => {
-        const Icon = tab.icon;
-        const isActive = !isMobileMenuOpen && currentTab === tab.id;
+        const handleClick = () => {
+          if (isDrawer) {
+            toggleMobileMenu();
+            return;
+          }
+          if (isMobileMenuOpen) closeMobileMenu();
+          if (item.route === 'requests') {
+            openRequestModal();
+            return;
+          }
+          onNavigate(item.route.replace(/^\//, '') || 'discover');
+        };
 
         return (
           <button
             type="button"
-            key={tab.id}
-            onClick={() => {
-              if (isMobileMenuOpen) closeMobileMenu();
-              onNavigate(tab.id);
-            }}
+            key={item.id}
+            onClick={handleClick}
+            className={isDrawer ? 'bottom-nav-hamburger-btn' : undefined}
+            aria-label={isDrawer ? 'Open navigation menu' : item.label}
+            aria-expanded={isDrawer ? isMobileMenuOpen : undefined}
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -115,11 +117,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
               padding: '6px 2px',
               flex: 1,
               minWidth: 0,
-              maxWidth: '84px',
+              maxWidth: '92px',
               color: isActive ? 'var(--brand-gold)' : 'var(--text-muted)',
               transition: 'transform var(--transition-fast), color var(--transition-fast)',
               userSelect: 'none',
-              touchAction: 'manipulation'
+              touchAction: 'manipulation',
             }}
           >
             <div
@@ -128,7 +130,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                transition: 'transform var(--transition-fast)'
+                transition: 'transform var(--transition-fast)',
               }}
             >
               <Icon
@@ -136,7 +138,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
                 strokeWidth={isActive ? 2.3 : 1.7}
                 style={{
                   color: isActive ? 'var(--brand-gold)' : 'currentColor',
-                  filter: isActive ? 'drop-shadow(0 0 6px rgba(245, 166, 35, 0.4))' : 'none'
+                  filter: isActive ? 'drop-shadow(0 0 6px rgba(245, 166, 35, 0.4))' : 'none',
                 }}
               />
             </div>
@@ -146,10 +148,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
                 fontWeight: isActive ? 700 : 500,
                 letterSpacing: '0.01em',
                 lineHeight: 1,
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                maxWidth: '100%',
               }}
             >
-              {tab.label}
+              {item.label}
             </span>
           </button>
         );
@@ -165,4 +170,3 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onNavigate }) 
     </nav>
   );
 };
-

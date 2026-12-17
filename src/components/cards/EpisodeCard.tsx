@@ -7,6 +7,7 @@ interface EpisodeCardProps {
   episode: Episode;
   seriesPosterUrl?: string;
   isCurrent?: boolean;
+  isFreeEpisode?: boolean;
   progress?: WatchProgress;
   onPlay: (episode: Episode) => void;
 }
@@ -15,6 +16,7 @@ export const EpisodeCard: React.FC<EpisodeCardProps> = ({
   episode,
   seriesPosterUrl,
   isCurrent,
+  isFreeEpisode,
   progress,
   onPlay
 }) => {
@@ -182,6 +184,23 @@ export const EpisodeCard: React.FC<EpisodeCardProps> = ({
           <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-gold)' }}>
             EPISODE {episode.episodeNumber}
           </span>
+          {isFreeEpisode && (
+            <span
+              style={{
+                fontSize: '10px',
+                fontWeight: 900,
+                padding: '2px 7px',
+                borderRadius: '999px',
+                backgroundColor: 'rgba(16, 185, 129, 0.18)',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+                color: '#34D399',
+                letterSpacing: '0.05em',
+                textTransform: 'uppercase'
+              }}
+            >
+              FREE
+            </span>
+          )}
           {isCurrent && (
             <span
               style={{

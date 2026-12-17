@@ -142,7 +142,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     hasActiveWatchPass,
     entitlementLoading,
     plansEnabled,
-    openWatchPassModal,
     openAuthModal,
     isAuthenticated,
     showToast,
@@ -151,7 +150,12 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     adsConfig,
     watchPassPlans,
     currencySymbol,
-    syncPurchases
+    syncPurchases,
+    isEpisodeFree,
+    getFreeEpisodeCount,
+    detailsPageLayout,
+    upgradeOfferStatus,
+    openUpgradeOffer
   } = useApp();
 
   const [details, setDetails] = useState<ContentItem>(item);
@@ -436,6 +440,13 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const seasons = currentItem.seasons || [];
   const activeSeason = seasons.find(s => s.seasonNumber === selectedSeasonNumber) || seasons[0];
   const episodes = activeSeason?.episodes || [];
+  const allFlatEpisodes = useMemo(() => seasons.flatMap(s => s.episodes || []), [seasons]);
+  const freeEpisodesCount = getFreeEpisodeCount(currentItem);
+  const isEpUnlockedFree = (ep?: Episode) => {
+    if (!ep) return false;
+    const idx = allFlatEpisodes.findIndex(e => e.id === ep.id);
+    return idx >= 0 && isEpisodeFree(currentItem, idx);
+  };
   const owned = isOwned(currentItem.id) || serverOwned;
   const isInList = inMyList(currentItem.id);
 
@@ -1714,15 +1725,16 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       openAuthModal();
       return;
     }
-    if (canWatch) {
-      let targetEp = currentItem.type === 'series' ? defaultSeriesEpisode : undefined;
-      if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
-        const saved = getProgressRef.current(currentItem.id);
-        if (saved?.episodeId) {
-          const matched = currentItem.seasons.flatMap(s => s.episodes).find(e => e.id === saved.episodeId);
-          if (matched) targetEp = matched;
-        }
+    let targetEp = currentItem.type === 'series' ? defaultSeriesEpisode : undefined;
+    if (currentItem.type === 'series' && Array.isArray(currentItem.seasons)) {
+      const saved = getProgressRef.current(currentItem.id);
+      if (saved?.episodeId) {
+        const matched = currentItem.seasons.flatMap(s => s.episodes).find(e => e.id === saved.episodeId);
+        if (matched) targetEp = matched;
       }
+    }
+    const primaryAllowed = canWatch || isEpUnlockedFree(targetEp);
+    if (primaryAllowed) {
 
       setHasStartedPlayback(true);
       const customUrl = getCustomStreamUrlFor(targetEp);
@@ -1773,7 +1785,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       openAuthModal();
       return;
     }
-    if (canWatch) {
+    if (canWatch || isEpUnlockedFree(episode)) {
       setHasStartedPlayback(true);
       const customUrl = getCustomStreamUrlFor(episode);
       const hasDirectMedia = Boolean(customUrl) && isDirectMediaStreamUrl(customUrl);
@@ -2429,17 +2441,46 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         )}
       </div>
 
-      {/* CONTENT BODY BELOW HERO: Title, Metadata, Language Slider, Actions, Synopsis, and 3-Tab Section */}
-      <div
-        style={{
-          maxWidth: 'var(--max-width, 1400px)',
-          margin: '0 auto',
-          padding: '24px 20px 60px',
-          boxSizing: 'border-box'
-        }}
-      >
-        {/* Title and Category Tag */}
-        <div style={{ marginBottom: '14px' }}>
+      {/* CONTENT BODY BELOW HERO: Dynamic Admin-Ordered Sections */}
+      {(() => {
+        const sortedBlocks = [...(detailsPageLayout || [])].sort((a, b) => a.order - b.order);
+        const getBlock = (type: string) => sortedBlocks.find(b => b.type === type);
+        const isSectionVisible = (type: string) => {
+          const b = getBlock(type);
+          return b ? b.visible : true;
+        };
+        const getSectionOrder = (type: string, fallbackOrder: number) => getBlock(type)?.order ?? fallbackOrder;
+
+        const episodesBlock = getBlock('episodes_list');
+        const recsBlock = getBlock('recommendations');
+        const castBlock = getBlock('cast_info');
+        const showEpisodesTab = isSeries && isSectionVisible('episodes_list');
+        const showRecsTab = isSectionVisible('recommendations');
+        const showCastTab = isSectionVisible('cast_info');
+        const showAnyTab = showEpisodesTab || showRecsTab || showCastTab;
+        const tabsOrder = Math.min(
+          showEpisodesTab ? episodesBlock?.order ?? 6 : 999,
+          showRecsTab ? recsBlock?.order ?? 8 : 999,
+          showCastTab ? castBlock?.order ?? 7 : 999
+        );
+        const buyBannerBlock = getBlock('buy_banner');
+        const customBlocks = sortedBlocks.filter(b => (b.isCustom || b.type === 'custom') && b.visible);
+
+        return (
+          <div
+            style={{
+              maxWidth: 'var(--max-width, 1400px)',
+              margin: '0 auto',
+              padding: '24px 20px 60px',
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {isSectionVisible('title_meta') && (
+              <div style={{ order: getSectionOrder('title_meta', 2) }}>
+                {/* Title and Category Tag */}
+                <div style={{ marginBottom: '14px' }}>
           <h1
             style={{
               fontSize: 'clamp(28px, 4.8vw, 50px)',
@@ -2601,11 +2642,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             })}
           </div>
         </div>
+              </div>
+            )}
 
         {/* Action CTAs: Play / Download / Watch Pass / Trailer / My List */}
+        {isSectionVisible('action_buttons') && (
         <div
           className="details-actions-row"
           style={{
+            order: getSectionOrder('action_buttons', 3),
             display: 'flex',
             alignItems: 'center',
             gap: '14px',
@@ -2644,6 +2689,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 ? hasSavedProgress
                   ? 'Resume'
                   : 'Watch now'
+                : isSeries && freeEpisodesCount > 0
+                ? 'Watch Ep 1 Free'
                 : 'Subscribe to Watch'}
             </span>
           </button>
@@ -2714,7 +2761,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 </div>
               ) : (
                 <button
-                  onClick={() => openWatchPassModal(currentItem)}
+                  onClick={() => openPlanSelector(currentItem)}
                   className="btn btn-secondary btn-lg"
                   style={{
                     minWidth: '160px',
@@ -2726,8 +2773,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   <Zap size={17} />
                   <span>
                     {passStatus.isExpired
-                      ? 'Renew Watch Pass'
-                      : `Get Watch Pass (From ${currencySymbol}${
+                      ? 'Renew Watch Pass / Plans'
+                      : `Buy Watchpass (From ${currencySymbol}${
                           watchPassPlans.length > 0
                             ? Math.min(...watchPassPlans.map(p => Number(p.priceRupees) || 19))
                             : 19
@@ -2769,22 +2816,158 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             )}
           </button>
         </div>
+        )}
+
+        {/* VIP & Watch Pass Promo Banner (Feature #5 & #8) */}
+        {isSectionVisible('buy_banner') && plansEnabled && (!canWatch || upgradeOfferStatus?.eligible) && (
+          <div
+            style={{
+              order: buyBannerBlock?.order ?? 4,
+              marginBottom: '22px',
+              padding: '14px 16px',
+              borderRadius: '14px',
+              background: upgradeOfferStatus?.eligible
+                ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(245, 197, 24, 0.1))'
+                : 'rgba(245, 197, 24, 0.08)',
+              border: upgradeOfferStatus?.eligible
+                ? '1px solid rgba(16, 185, 129, 0.4)'
+                : '1px solid rgba(245, 197, 24, 0.25)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#FFFFFF' }}>
+                {upgradeOfferStatus?.eligible
+                  ? `${upgradeOfferStatus.headlineText} — Only ${currencySymbol}${upgradeOfferStatus.finalVipPriceRupees}!`
+                  : buyBannerBlock?.heading || 'Unlock All Movies & Series with a Watch Pass or VIP Plan'}
+              </div>
+              <div style={{ fontSize: '12px', color: '#D1D5DB', marginTop: '2px' }}>
+                {upgradeOfferStatus?.eligible
+                  ? `₹${upgradeOfferStatus.discountRupees} deducted from ${upgradeOfferStatus.purchaseTitle || 'your recent purchase'}. Compare vs ${upgradeOfferStatus.comparisonPassName}!`
+                  : isSeries && freeEpisodesCount > 0 && !canWatch
+                  ? `First ${freeEpisodesCount} episode(s) play FREE — unlock full series & all catalog anytime.`
+                  : 'Compare Single Title, Short Passes & VIP Plans in one tap.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (upgradeOfferStatus?.eligible ? openUpgradeOffer() : openPlanSelector(currentItem))}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '10px',
+                border: 'none',
+                backgroundColor: upgradeOfferStatus?.eligible ? '#34D399' : '#F5C518',
+                color: '#0E0E12',
+                fontSize: '12px',
+                fontWeight: 900,
+                cursor: 'pointer',
+              }}
+            >
+              {upgradeOfferStatus?.eligible ? 'Claim Discount' : 'See All Plans'}
+            </button>
+          </div>
+        )}
+
+        {/* Custom Admin Blocks */}
+        {customBlocks.map(cb => (
+          <div
+            key={cb.id}
+            style={{
+              order: cb.order,
+              marginBottom: '22px',
+              padding: '14px 16px',
+              borderRadius: '14px',
+              backgroundColor: 'rgba(255, 255, 255, 0.04)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              {cb.heading && (
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>{cb.heading}</div>
+              )}
+              {cb.bodyText && (
+                <div style={{ fontSize: '12.5px', color: '#D1D5DB', marginTop: '3px' }}>{cb.bodyText}</div>
+              )}
+            </div>
+            {cb.buttonLabel && cb.buttonUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (cb.buttonUrl === '/plans') {
+                    openPlanSelector(currentItem);
+                  } else if (cb.buttonUrl?.startsWith('http')) {
+                    window.open(cb.buttonUrl, '_blank', 'noopener,noreferrer');
+                  } else if (cb.buttonUrl) {
+                    window.history.pushState(null, '', cb.buttonUrl);
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                  }
+                }}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  backgroundColor: 'var(--brand-gold, #F5C518)',
+                  color: '#0E0E12',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {cb.buttonLabel}
+              </button>
+            )}
+          </div>
+        ))}
 
         {/* Synopsis & About Summary */}
-        <p
-          style={{
-            fontSize: 'clamp(14.5px, 2vw, 16px)',
-            color: 'rgba(255, 255, 255, 0.88)',
-            lineHeight: 1.65,
-            maxWidth: '840px',
-            margin: '0 0 36px'
-          }}
-        >
-          {currentItem.description || currentItem.about}
-        </p>
+        {isSectionVisible('synopsis') && (
+        <div style={{ order: getSectionOrder('synopsis', 5), marginBottom: '32px' }}>
+          {getBlock('synopsis')?.heading && (
+            <h3 style={{ fontSize: '13px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', margin: '0 0 8px' }}>
+              {getBlock('synopsis')?.heading}
+            </h3>
+          )}
+          <p
+            style={{
+              fontSize: 'clamp(14.5px, 2vw, 16px)',
+              color: 'rgba(255, 255, 255, 0.88)',
+              lineHeight: 1.65,
+              maxWidth: '840px',
+              margin: 0
+            }}
+          >
+            {currentItem.description || currentItem.about}
+          </p>
+        </div>
+        )}
 
         {/* TASK 4 & 5: THREE-TAB SECTION: [EPISODES] | [MORE LIKE THIS] | [MORE DETAILS] */}
-        <div style={{ marginTop: '20px' }}>
+        {showAnyTab && (() => {
+          const resolvedTab: TabType =
+            activeTab === 'episodes' && !showEpisodesTab
+              ? showRecsTab
+                ? 'more-like-this'
+                : 'more-details'
+              : activeTab === 'more-like-this' && !showRecsTab
+              ? showEpisodesTab
+                ? 'episodes'
+                : 'more-details'
+              : activeTab === 'more-details' && !showCastTab
+              ? showEpisodesTab
+                ? 'episodes'
+                : 'more-like-this'
+              : activeTab;
+          return (
+        <div style={{ order: tabsOrder, marginTop: '8px' }}>
           {/* Tab Bar Selector */}
           <div
             style={{
@@ -2800,7 +2983,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             className="no-scrollbar scrollbar-none"
           >
             {/* Tab 1: Episodes (visible for series) */}
-            {isSeries && (
+            {showEpisodesTab && (
               <button
                 type="button"
                 onClick={() => setActiveTab('episodes')}
@@ -2811,15 +2994,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   border: 'none',
                   fontSize: '17px',
                   fontWeight: 800,
-                  color: activeTab === 'episodes' ? '#FFFFFF' : '#9CA3AF',
+                  color: resolvedTab === 'episodes' ? '#FFFFFF' : '#9CA3AF',
                   cursor: 'pointer',
                   letterSpacing: '0.01em',
                   transition: 'color 0.2s ease',
                   whiteSpace: 'nowrap'
                 }}
               >
-                <span>Episodes</span>
-                {activeTab === 'episodes' && (
+                <span>{episodesBlock?.heading || 'Episodes'}</span>
+                {resolvedTab === 'episodes' && (
                   <div
                     style={{
                       position: 'absolute',
@@ -2836,6 +3019,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             )}
 
             {/* Tab 2: More Like This */}
+            {showRecsTab && (
             <button
               type="button"
               onClick={() => setActiveTab('more-like-this')}
@@ -2846,15 +3030,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 border: 'none',
                 fontSize: '17px',
                 fontWeight: 800,
-                color: activeTab === 'more-like-this' ? '#FFFFFF' : '#9CA3AF',
+                color: resolvedTab === 'more-like-this' ? '#FFFFFF' : '#9CA3AF',
                 cursor: 'pointer',
                 letterSpacing: '0.01em',
                 transition: 'color 0.2s ease',
                 whiteSpace: 'nowrap'
               }}
             >
-              <span>More Like This</span>
-              {activeTab === 'more-like-this' && (
+              <span>{recsBlock?.heading || 'More Like This'}</span>
+              {resolvedTab === 'more-like-this' && (
                 <div
                   style={{
                     position: 'absolute',
@@ -2868,8 +3052,10 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 />
               )}
             </button>
+            )}
 
             {/* Tab 3: More Details */}
+            {showCastTab && (
             <button
               type="button"
               onClick={() => setActiveTab('more-details')}
@@ -2880,15 +3066,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 border: 'none',
                 fontSize: '17px',
                 fontWeight: 800,
-                color: activeTab === 'more-details' ? '#FFFFFF' : '#9CA3AF',
+                color: resolvedTab === 'more-details' ? '#FFFFFF' : '#9CA3AF',
                 cursor: 'pointer',
                 letterSpacing: '0.01em',
                 transition: 'color 0.2s ease',
                 whiteSpace: 'nowrap'
               }}
             >
-              <span>More Details</span>
-              {activeTab === 'more-details' && (
+              <span>{castBlock?.heading || 'More Details'}</span>
+              {resolvedTab === 'more-details' && (
                 <div
                   style={{
                     position: 'absolute',
@@ -2902,10 +3088,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 />
               )}
             </button>
+            )}
           </div>
 
           {/* TAB 1: EPISODES LISTING */}
-          {activeTab === 'episodes' && isSeries && (
+          {resolvedTab === 'episodes' && showEpisodesTab && (
             <div>
               {/* Season Selection and Header */}
               <div
@@ -3002,6 +3189,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                       episode={ep}
                       seriesPosterUrl={currentItem.posterUrl}
                       isCurrent={activeEpisode?.id === ep.id}
+                      isFreeEpisode={Boolean(isSeries && !isFreeItem && isEpUnlockedFree(ep))}
                       progress={getProgress(currentItem.id, ep.id)}
                       onPlay={handlePlayEpisode}
                     />
@@ -3026,7 +3214,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           )}
 
           {/* TAB 2: MORE LIKE THIS (Compact Posters on Mobile) */}
-          {activeTab === 'more-like-this' && (
+          {resolvedTab === 'more-like-this' && showRecsTab && (
             <div>
               <div className="details-more-like-this-grid">
                 {relatedTitles.map(rec => (
@@ -3077,7 +3265,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           )}
 
           {/* TAB 3: MORE DETAILS (Complete Metadata & TMDB Extended Specs) */}
-          {activeTab === 'more-details' && (() => {
+          {resolvedTab === 'more-details' && showCastTab && (() => {
             const ext = currentItem.extendedDetails;
             const mergedGenres = Array.from(
               new Set([...(currentItem.genres || []), ...(ext?.genres || [])].filter(Boolean))
@@ -3334,7 +3522,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             );
           })()}
         </div>
-      </div>
+          );
+        })()}
+          </div>
+        );
+      })()}
 
       <style>{`
         @media (max-width: 640px) {

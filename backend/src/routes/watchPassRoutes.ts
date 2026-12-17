@@ -5,6 +5,7 @@ import { paymentRequestRepository } from '../repositories/paymentRequestReposito
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
 import { adminService } from '../services/adminService.js';
+import { planCatalogService } from '../services/planCatalogService.js';
 
 export const watchPassRouter = Router();
 
@@ -169,15 +170,36 @@ watchPassRouter.post('/admin/reject', requireAuth, requirePermission('payments')
 // Admin: update plan prices
 watchPassRouter.post('/admin/plans', requireAuth, requireAnyPermission(['monetization', 'settings', 'payments']), async (req: AuthenticatedRequest, res: Response, next) => {
   try {
-    const { price24h, price3d, price7d, price30d } = req.body;
+    const { price24h, price3d, price7d, price15d, price30d } = req.body;
 
     const updates: Record<string, string> = {};
-    if (price24h !== undefined) updates['watch_pass_price_24h'] = String(Math.max(1, parseInt(price24h, 10)));
-    if (price3d !== undefined) updates['watch_pass_price_3d'] = String(Math.max(1, parseInt(price3d, 10)));
-    if (price7d !== undefined) updates['watch_pass_price_7d'] = String(Math.max(1, parseInt(price7d, 10)));
+    const syncMap: Partial<Record<string, number>> = {};
+    if (price24h !== undefined) {
+      const val = Math.max(1, parseInt(price24h, 10));
+      updates['watch_pass_price_24h'] = String(val);
+      syncMap.PASS_24H = val;
+    }
+    if (price3d !== undefined) {
+      const val = Math.max(1, parseInt(price3d, 10));
+      updates['watch_pass_price_3d'] = String(val);
+      syncMap.PASS_3D = val;
+    }
+    if (price7d !== undefined) {
+      const val = Math.max(1, parseInt(price7d, 10));
+      updates['watch_pass_price_7d'] = String(val);
+      syncMap.PASS_7D = val;
+    }
+    if (price15d !== undefined) {
+      const val = Math.max(1, parseInt(price15d, 10));
+      updates['watch_pass_price_15d'] = String(val);
+      syncMap.PASS_15D = val;
+    }
     if (price30d !== undefined) updates['watch_pass_price_30d'] = String(Math.max(1, parseInt(price30d, 10)));
 
     await adminService.updateSettings(updates);
+    if (Object.keys(syncMap).length > 0) {
+      await planCatalogService.syncPricesIntoCatalog(syncMap);
+    }
     const plans = await watchPassService.getPlans();
 
     res.json({

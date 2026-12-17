@@ -47,6 +47,9 @@ import {
   SUPPORTED_BATCH_GENRES,
 } from '../services/bulkImporterService.js';
 import { cashfreeService, sanitizeCashfreeCredential } from '../services/cashfreeService.js';
+import { planCatalogService } from '../services/planCatalogService.js';
+import { customizationConfigService } from '../services/customizationConfigService.js';
+import { contentRequestsService } from '../services/contentRequestsService.js';
 
 export const adminRouter = Router();
 
@@ -927,6 +930,212 @@ adminRouter.put('/footer-settings', requireAnyPermission(['settings', 'catalog']
       success: true,
       message: 'Footer settings saved successfully.',
       footerConfig,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Full Plans Manager (Features #1 & #2)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/plans-manager', requireAnyPermission(['monetization', 'payments', 'settings']), async (_req, res, next) => {
+  try {
+    const plans = await planCatalogService.getAllPlans({ includeInactive: true });
+    res.json({ success: true, plans });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/plans-manager', requireAnyPermission(['monetization', 'payments', 'settings']), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const rawPlans = req.body?.plans ?? req.body;
+    if (!Array.isArray(rawPlans)) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'plans array is required.' } });
+      return;
+    }
+    const plans = await planCatalogService.savePlansCatalog(rawPlans);
+    res.json({
+      success: true,
+      message: 'All plan prices, tags, names, and visibility saved live!',
+      plans,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Free Episodes Manager (Feature #3)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/free-episodes', requireAnyPermission(['catalog', 'settings', 'monetization']), async (_req, res, next) => {
+  try {
+    const configData = await customizationConfigService.getFreeEpisodesConfig();
+    res.json({ success: true, config: configData });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/free-episodes', requireAnyPermission(['catalog', 'settings', 'monetization']), async (req, res, next) => {
+  try {
+    const payload = req.body?.config ?? req.body;
+    const configData = await customizationConfigService.saveFreeEpisodesConfig(payload);
+    res.json({
+      success: true,
+      message: 'Free episodes rules saved successfully.',
+      config: configData,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Details Page Layout Manager (Feature #5)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/details-layout', requireAnyPermission(['settings', 'catalog']), async (_req, res, next) => {
+  try {
+    const layout = await customizationConfigService.getDetailsLayout();
+    res.json({ success: true, layout });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/details-layout', requireAnyPermission(['settings', 'catalog']), async (req, res, next) => {
+  try {
+    const rawLayout = req.body?.layout ?? req.body;
+    if (!Array.isArray(rawLayout)) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'layout array is required.' } });
+      return;
+    }
+    const layout = await customizationConfigService.saveDetailsLayout(rawLayout);
+    res.json({
+      success: true,
+      message: 'Details Page layout saved successfully.',
+      layout,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Bottom Navbar Manager (Feature #6)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/bottom-nav', requireAnyPermission(['settings', 'catalog']), async (_req, res, next) => {
+  try {
+    const items = await customizationConfigService.getBottomNavConfig();
+    res.json({ success: true, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/bottom-nav', requireAnyPermission(['settings', 'catalog']), async (req, res, next) => {
+  try {
+    const rawItems = req.body?.items ?? req.body;
+    if (!Array.isArray(rawItems)) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'items array is required.' } });
+      return;
+    }
+    const items = await customizationConfigService.saveBottomNavConfig(rawItems);
+    res.json({
+      success: true,
+      message: 'Bottom navigation bar configuration saved live!',
+      items,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Startup Splash Banner Config (Feature #7)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/splash-banner', requireAnyPermission(['settings', 'catalog']), async (_req, res, next) => {
+  try {
+    const splashConfig = await customizationConfigService.getResolvedStartupSplash();
+    res.json({ success: true, config: splashConfig });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/splash-banner', requireAnyPermission(['settings', 'catalog']), async (req, res, next) => {
+  try {
+    const payload = req.body?.config ?? req.body;
+    await customizationConfigService.saveStartupSplashConfig(payload);
+    const resolved = await customizationConfigService.getResolvedStartupSplash();
+    res.json({
+      success: true,
+      message: 'Startup splash banner saved successfully.',
+      config: resolved,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Single-Title -> Monthly VIP Upgrade Offer Config (Feature #8)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/upgrade-offer', requireAnyPermission(['monetization', 'settings', 'payments']), async (_req, res, next) => {
+  try {
+    const offerConfig = await customizationConfigService.getUpgradeOfferConfig();
+    res.json({ success: true, config: offerConfig });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/upgrade-offer', requireAnyPermission(['monetization', 'settings', 'payments']), async (req, res, next) => {
+  try {
+    const payload = req.body?.config ?? req.body;
+    const offerConfig = await customizationConfigService.saveUpgradeOfferConfig(payload);
+    res.json({
+      success: true,
+      message: 'Upgrade discount offer saved successfully.',
+      config: offerConfig,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// User Movie / Web Series Content Requests Queue (Feature #10)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/requests', requireAnyPermission(['catalog', 'users', 'settings']), async (req, res, next) => {
+  try {
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const data = await contentRequestsService.listAdminRequests(status);
+    res.json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.patch('/requests/:id', requireAnyPermission(['catalog', 'users', 'settings']), async (req, res, next) => {
+  try {
+    const id = param(req.params.id);
+    const statusRaw = String(req.body?.status || '').trim().toLowerCase();
+    if (!['pending', 'added', 'rejected'].includes(statusRaw)) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Status must be pending, added, or rejected.' } });
+      return;
+    }
+    const adminNote = typeof req.body?.adminNote === 'string' ? req.body.adminNote : req.body?.admin_note;
+    const updated = await contentRequestsService.updateRequestStatus(
+      id,
+      statusRaw as 'pending' | 'added' | 'rejected',
+      adminNote
+    );
+    res.json({
+      success: true,
+      message: `Request marked as ${statusRaw.toUpperCase()}.`,
+      request: updated,
     });
   } catch (err) {
     next(err);

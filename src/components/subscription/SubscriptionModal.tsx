@@ -28,6 +28,7 @@ export const SubscriptionModal: React.FC = () => {
     subscriptionTargetPlan,
     subscriptionTargetStep,
     cashfreeEnabled,
+    upgradeOfferStatus,
     user
   } = useApp();
 
@@ -56,7 +57,16 @@ export const SubscriptionModal: React.FC = () => {
   const [qrLoading, setQrLoading] = useState<boolean>(false);
 
   // Safe fallback plans guaranteeing non-null selectedPlan and numbers
-  const fallbackPlans = [
+  const fallbackPlans: Array<{
+    id: 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY';
+    name: string;
+    durationDays: number;
+    priceRupees: number;
+    originalPriceRupees?: number | null;
+    badgeLabel?: string;
+    badgeColor?: string;
+    description: string;
+  }> = [
     { id: 'MONTHLY' as const, name: 'Monthly Plan', durationDays: 30, priceRupees: 89, description: '30 days full catalog access with HD & 1080p playback.' },
     { id: '3_MONTHS' as const, name: '3 Months Plan', durationDays: 90, priceRupees: 189, description: '90 days full catalog access with HD & 1080p playback. Great quarterly value!' },
     { id: 'YEARLY' as const, name: '12 Months / Full Year', durationDays: 365, priceRupees: 449, description: 'Best value! 365 days of unlimited movies and webseries across all devices.' }
@@ -70,6 +80,13 @@ export const SubscriptionModal: React.FC = () => {
     || plans.find(p => p.id === 'MONTHLY')
     || plans[0]
     || fallbackPlans[0];
+
+  const isUpgradeOfferApplied = Boolean(
+    upgradeOfferStatus?.eligible && selectedPlan.id === upgradeOfferStatus.targetPlanId
+  );
+  const effectiveSelectedPrice = isUpgradeOfferApplied && upgradeOfferStatus
+    ? upgradeOfferStatus.finalVipPriceRupees
+    : selectedPlan.priceRupees;
 
   // Scroll lock managed centrally in AppContext when activeModal !== null
 
@@ -97,7 +114,7 @@ export const SubscriptionModal: React.FC = () => {
     if (step === 'pay' && selectedPlan && !isAutoGatewayActive) {
       const upi = upiConfig?.upiId || 'flopshow@upi';
       const merchant = upiConfig?.merchantName || 'FLOPSHOW';
-      let price = Number(selectedPlan.priceRupees) || 149;
+      let price = Number(effectiveSelectedPrice) || 89;
 
       const storedPromo = sessionStorage.getItem('flops_applied_promo');
       if (storedPromo) {
@@ -126,7 +143,7 @@ export const SubscriptionModal: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [step, upiConfig?.upiId, upiConfig?.merchantName, selectedPlan?.priceRupees, selectedPlanId]);
+  }, [step, upiConfig?.upiId, upiConfig?.merchantName, effectiveSelectedPrice, selectedPlanId]);
 
   if (activeModal !== 'subscription') return null;
 
@@ -349,7 +366,16 @@ export const SubscriptionModal: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {plans.map(plan => {
                     const isSelected = selectedPlanId === plan.id;
-                    const badgeText = plan.id === '3_MONTHS' ? 'BEST VALUE' : plan.id === 'YEARLY' ? 'FULL YEAR' : null;
+                    const hasUpgradeForThis = Boolean(upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === plan.id);
+                    const displayPrice = hasUpgradeForThis && upgradeOfferStatus
+                      ? upgradeOfferStatus.finalVipPriceRupees
+                      : plan.priceRupees;
+                    const strikePrice = hasUpgradeForThis && upgradeOfferStatus
+                      ? upgradeOfferStatus.originalVipPriceRupees
+                      : (plan.originalPriceRupees && plan.originalPriceRupees > plan.priceRupees ? plan.originalPriceRupees : null);
+                    const badgeText = hasUpgradeForThis && upgradeOfferStatus
+                      ? `₹${upgradeOfferStatus.discountRupees} OFF UPGRADE`
+                      : (plan.badgeLabel || (plan.id === '3_MONTHS' ? 'BEST VALUE' : plan.id === 'YEARLY' ? 'FULL YEAR' : null));
 
                     return (
                       <div
@@ -411,8 +437,13 @@ export const SubscriptionModal: React.FC = () => {
                         </div>
 
                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          {strikePrice && (
+                            <del style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', lineHeight: 1 }}>
+                              ₹{strikePrice}
+                            </del>
+                          )}
                           <div style={{ fontSize: '18px', fontWeight: 800, color: isSelected ? 'var(--brand-gold)' : '#FFFFFF' }}>
-                            ₹{plan.priceRupees}
+                            ₹{displayPrice}
                           </div>
                           <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
                             /{plan.durationDays === 7 ? 'week' : plan.durationDays === 365 ? 'year' : plan.durationDays === 90 ? '3 months' : 'month'}
@@ -473,7 +504,7 @@ export const SubscriptionModal: React.FC = () => {
               >
                 <Crown size={17} />
                 <span>
-                  Continue with {selectedPlan.name} • ₹{selectedPlan.priceRupees}
+                  Continue with {selectedPlan.name} • ₹{effectiveSelectedPrice}
                 </span>
               </button>
             </div>
@@ -500,8 +531,14 @@ export const SubscriptionModal: React.FC = () => {
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Payable Amount:</div>
+                  {isUpgradeOfferApplied && upgradeOfferStatus && (
+                    <div style={{ fontSize: '11px', color: '#34D399', fontWeight: 700 }}>
+                      <del style={{ color: '#9CA3AF', marginRight: '5px' }}>₹{upgradeOfferStatus.originalVipPriceRupees}</del>
+                      ₹{upgradeOfferStatus.discountRupees} Upgrade Credit Applied!
+                    </div>
+                  )}
                   <div style={{ fontSize: '17px', fontWeight: 800, color: 'var(--brand-gold)' }}>
-                    ₹{selectedPlan.priceRupees}
+                    ₹{effectiveSelectedPrice}
                   </div>
                 </div>
               </div>
@@ -530,14 +567,18 @@ export const SubscriptionModal: React.FC = () => {
                   )}
 
                   {(() => {
-                    let cfPrice = Number(selectedPlan.priceRupees) || 149;
+                    let cfPrice = Number(effectiveSelectedPrice) || 89;
                     let cfPromo: string | null = null;
                     try {
                       const stored = sessionStorage.getItem('flops_applied_promo');
                       if (stored) {
                         const parsed = JSON.parse(stored);
-                        if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0) cfPrice = parsed.finalPrice;
                         if (parsed?.code) cfPromo = parsed.code;
+                        if (parsed && typeof parsed.discountPercent === 'number' && parsed.discountPercent > 0) {
+                          cfPrice = Math.max(0, Math.round(cfPrice - (cfPrice * parsed.discountPercent) / 100));
+                        } else if (parsed && typeof parsed.finalPrice === 'number' && parsed.finalPrice >= 0 && !isUpgradeOfferApplied) {
+                          cfPrice = parsed.finalPrice;
+                        }
                       }
                     } catch {}
                     return (

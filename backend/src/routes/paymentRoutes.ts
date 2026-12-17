@@ -7,6 +7,7 @@ import { recordAdminAuditLog } from '../services/auditLogService.js';
 import { userRepository } from '../repositories/userRepository.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
+import { customizationConfigService } from '../services/customizationConfigService.js';
 
 export const paymentRouter = Router();
 
@@ -17,6 +18,17 @@ paymentRouter.get('/config', async (_req, res, next) => {
   try {
     const config = await paymentRequestService.getPublicPaymentConfig();
     res.json(config);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Check authenticated user's Single-Title -> Monthly VIP Upgrade Offer eligibility & authoritative discount
+paymentRouter.get('/upgrade-offer', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const offer = await customizationConfigService.getUpgradeOfferForUser(req.user!.id);
+    res.json({ success: true, offer });
   } catch (err) {
     next(err);
   }

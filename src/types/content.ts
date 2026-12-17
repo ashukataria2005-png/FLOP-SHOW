@@ -67,6 +67,7 @@ export interface ContentItem {
   tmdb_id?: string;
   trendingPosition?: number; // 1 = Trending #1
   displayPriority?: number;
+  freeEpisodesLimit?: number;
   seasons?: Season[]; // present if series
   status?: 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED';
   ageRating?: string;

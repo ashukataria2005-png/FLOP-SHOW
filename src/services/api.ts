@@ -1,6 +1,20 @@
 /// <reference types="vite/client" />
 import { ContentItem, Season, Episode } from '../types/content';
 import { FooterConfig, DEFAULT_FOOTER_CONFIG, normalizeFooterConfig } from '../types/footer';
+import {
+  ManagedPlanItem,
+  FreeEpisodesConfig,
+  DetailsLayoutBlock,
+  BottomNavItemConfig,
+  StartupSplashConfig,
+  UpgradeOfferConfig,
+  UpgradeOfferUserStatus,
+  DEFAULT_FREE_EPISODES_CONFIG,
+  DEFAULT_DETAILS_LAYOUT,
+  DEFAULT_BOTTOM_NAV,
+  DEFAULT_STARTUP_SPLASH,
+  DEFAULT_UPGRADE_OFFER,
+} from '../utils/customizationConfig';
 import { resolveMediaUrl } from '../utils/mediaUrl';
 import { optimizeTmdbImageUrl } from '../utils/tmdbImage';
 import {
@@ -659,6 +673,10 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
     status: (item.status || 'PUBLISHED') as 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED',
     ageRating: item.age_rating || item.ageRating || undefined,
     extendedDetails: item.extendedDetails || null,
+    freeEpisodesLimit:
+      item.freeEpisodesLimit !== undefined && item.freeEpisodesLimit !== null
+        ? Number(item.freeEpisodesLimit)
+        : undefined,
   };
 }
 
@@ -987,6 +1005,12 @@ export const api = {
       cashfreeEnabled?: boolean;
       cashfreeEnvironment?: 'production' | 'sandbox';
       footerConfig?: FooterConfig;
+      freeEpisodesConfig?: FreeEpisodesConfig;
+      detailsPageLayout?: DetailsLayoutBlock[];
+      bottomNavConfig?: BottomNavItemConfig[];
+      startupSplashConfig?: StartupSplashConfig;
+      upgradeOfferConfig?: UpgradeOfferConfig;
+      plansCatalog?: ManagedPlanItem[];
     }> {
       const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
@@ -1004,6 +1028,12 @@ export const api = {
           cashfreeEnabled: Boolean(data?.cashfreeEnabled),
           cashfreeEnvironment: data?.cashfreeEnvironment === 'sandbox' ? 'sandbox' : 'production',
           footerConfig: data?.footerConfig ? normalizeFooterConfig(data.footerConfig) : DEFAULT_FOOTER_CONFIG,
+          freeEpisodesConfig: data?.freeEpisodesConfig || DEFAULT_FREE_EPISODES_CONFIG,
+          detailsPageLayout: Array.isArray(data?.detailsPageLayout) && data.detailsPageLayout.length > 0 ? data.detailsPageLayout : DEFAULT_DETAILS_LAYOUT,
+          bottomNavConfig: Array.isArray(data?.bottomNavConfig) && data.bottomNavConfig.length > 0 ? data.bottomNavConfig : DEFAULT_BOTTOM_NAV,
+          startupSplashConfig: data?.startupSplashConfig ? { ...DEFAULT_STARTUP_SPLASH, ...data.startupSplashConfig } : DEFAULT_STARTUP_SPLASH,
+          upgradeOfferConfig: data?.upgradeOfferConfig ? { ...DEFAULT_UPGRADE_OFFER, ...data.upgradeOfferConfig } : DEFAULT_UPGRADE_OFFER,
+          plansCatalog: Array.isArray(data?.plansCatalog) ? data.plansCatalog : undefined,
         };
       } catch {
         return {
@@ -1015,6 +1045,11 @@ export const api = {
           cashfreeEnabled: false,
           cashfreeEnvironment: 'production',
           footerConfig: DEFAULT_FOOTER_CONFIG,
+          freeEpisodesConfig: DEFAULT_FREE_EPISODES_CONFIG,
+          detailsPageLayout: DEFAULT_DETAILS_LAYOUT,
+          bottomNavConfig: DEFAULT_BOTTOM_NAV,
+          startupSplashConfig: DEFAULT_STARTUP_SPLASH,
+          upgradeOfferConfig: DEFAULT_UPGRADE_OFFER,
         };
       }
     },
@@ -1077,8 +1112,12 @@ export const api = {
     },
 
     async getDetails(idOrSlug: string): Promise<ContentItem> {
-      const data = await request<{ item: any }>(`/content/${idOrSlug}`);
-      return adaptDbContentToFrontend(data.item);
+      const data = await request<{ item: any; freeEpisodesLimit?: number }>(`/content/${idOrSlug}`);
+      const adapted = adaptDbContentToFrontend(data.item);
+      if (data?.freeEpisodesLimit !== undefined) {
+        adapted.freeEpisodesLimit = Number(data.freeEpisodesLimit);
+      }
+      return adapted;
     },
 
     async searchPaginated(
@@ -1433,6 +1472,10 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ adminNote })
       });
+    },
+
+    async getUpgradeOffer() {
+      return request<{ success: boolean; offer: UpgradeOfferUserStatus }>('/payments/upgrade-offer');
     }
   },
 
@@ -3269,6 +3312,108 @@ export const api = {
           method: 'DELETE'
         });
       }
+    },
+
+    async getPlansManager() {
+      return request<{ success: boolean; plans: ManagedPlanItem[] }>('/admin/plans-manager');
+    },
+
+    async updatePlansManager(plans: ManagedPlanItem[]) {
+      return request<{ success: boolean; message: string; plans: ManagedPlanItem[] }>('/admin/plans-manager', {
+        method: 'PUT',
+        body: JSON.stringify({ plans }),
+      });
+    },
+
+    async getFreeEpisodes() {
+      return request<{ success: boolean; config: FreeEpisodesConfig }>('/admin/free-episodes');
+    },
+
+    async updateFreeEpisodes(config: FreeEpisodesConfig) {
+      return request<{ success: boolean; message: string; config: FreeEpisodesConfig }>('/admin/free-episodes', {
+        method: 'PUT',
+        body: JSON.stringify({ config }),
+      });
+    },
+
+    async getDetailsLayout() {
+      return request<{ success: boolean; layout: DetailsLayoutBlock[] }>('/admin/details-layout');
+    },
+
+    async updateDetailsLayout(layout: DetailsLayoutBlock[]) {
+      return request<{ success: boolean; message: string; layout: DetailsLayoutBlock[] }>('/admin/details-layout', {
+        method: 'PUT',
+        body: JSON.stringify({ layout }),
+      });
+    },
+
+    async getBottomNav() {
+      return request<{ success: boolean; items: BottomNavItemConfig[] }>('/admin/bottom-nav');
+    },
+
+    async updateBottomNav(items: BottomNavItemConfig[]) {
+      return request<{ success: boolean; message: string; items: BottomNavItemConfig[] }>('/admin/bottom-nav', {
+        method: 'PUT',
+        body: JSON.stringify({ items }),
+      });
+    },
+
+    async getSplashBanner() {
+      return request<{ success: boolean; config: StartupSplashConfig }>('/admin/splash-banner');
+    },
+
+    async updateSplashBanner(config: StartupSplashConfig) {
+      return request<{ success: boolean; message: string; config: StartupSplashConfig }>('/admin/splash-banner', {
+        method: 'PUT',
+        body: JSON.stringify({ config }),
+      });
+    },
+
+    async getUpgradeOffer() {
+      return request<{ success: boolean; config: UpgradeOfferConfig }>('/admin/upgrade-offer');
+    },
+
+    async updateUpgradeOffer(config: UpgradeOfferConfig) {
+      return request<{ success: boolean; message: string; config: UpgradeOfferConfig }>('/admin/upgrade-offer', {
+        method: 'PUT',
+        body: JSON.stringify({ config }),
+      });
+    },
+
+    contentRequests: {
+      async list(status?: 'ALL' | 'pending' | 'added' | 'rejected') {
+        const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+        return request<{
+          success: boolean;
+          requests: Array<{
+            id: string;
+            user_id: string;
+            user_name?: string | null;
+            user_email?: string | null;
+            user_phone?: string | null;
+            title: string;
+            type: 'MOVIE' | 'SERIES';
+            language: string;
+            year_or_note?: string | null;
+            status: 'pending' | 'added' | 'rejected';
+            admin_note?: string | null;
+            created_at: string;
+            updated_at: string;
+          }>;
+          counts: { total: number; pending: number; added: number; rejected: number };
+        }>(`/admin/requests${qs}`);
+      },
+
+      async updateStatus(id: string, status: 'pending' | 'added' | 'rejected', adminNote?: string) {
+        return request<{
+          success: boolean;
+          message: string;
+          request: any;
+        }>(`/admin/requests/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status, adminNote }),
+        });
+      },
     }
   },
 
@@ -3693,6 +3838,10 @@ export const api = {
       discount_percent?: number;
       max_uses?: number | null;
       is_lifetime?: boolean;
+      campaign_type?: 'general' | 'weekend' | 'festival' | 'telegram';
+      active_days?: string[] | null;
+      badge_label?: string | null;
+      min_plan_category?: 'all' | 'single_title' | 'watch_pass' | 'vip';
     }) {
       return request<{
         success: boolean;
@@ -3716,6 +3865,10 @@ export const api = {
       max_uses?: number | null;
       is_lifetime?: boolean;
       status?: 'ACTIVE' | 'DISABLED';
+      campaign_type?: 'general' | 'weekend' | 'festival' | 'telegram';
+      active_days?: string[] | null;
+      badge_label?: string | null;
+      min_plan_category?: 'all' | 'single_title' | 'watch_pass' | 'vip';
     }) {
       return request<{
         success: boolean;
@@ -3727,7 +3880,7 @@ export const api = {
       });
     },
 
-    async validate(code: string, amount?: number) {
+    async validate(code: string, amount?: number, planCategory?: 'single_title' | 'watch_pass' | 'vip' | 'all') {
       return request<{
         success: boolean;
         valid: boolean;
@@ -3742,10 +3895,12 @@ export const api = {
         timesUsed?: number;
         isLifetime?: boolean;
         perkType?: string;
+        campaignType?: string;
+        badgeLabel?: string | null;
         message: string;
       }>('/promos/validate', {
         method: 'POST',
-        body: JSON.stringify({ code, amount: amount || 0 })
+        body: JSON.stringify({ code, amount: amount || 0, planCategory })
       });
     },
 
@@ -3793,6 +3948,53 @@ export const api = {
         }>;
       }>(`/promos/admin/redemptions?limit=${limit}`);
     }
+  },
+
+  requests: {
+    async submit(payload: {
+      title: string;
+      type: 'MOVIE' | 'SERIES';
+      language?: string;
+      yearOrNote?: string;
+    }) {
+      return request<{
+        success: boolean;
+        message: string;
+        request: {
+          id: string;
+          user_id: string;
+          title: string;
+          type: 'MOVIE' | 'SERIES';
+          language: string;
+          year_or_note?: string | null;
+          status: 'pending' | 'added' | 'rejected';
+          admin_note?: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+      }>('/requests', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async getMine() {
+      return request<{
+        success: boolean;
+        requests: Array<{
+          id: string;
+          user_id: string;
+          title: string;
+          type: 'MOVIE' | 'SERIES';
+          language: string;
+          year_or_note?: string | null;
+          status: 'pending' | 'added' | 'rejected';
+          admin_note?: string | null;
+          created_at: string;
+          updated_at: string;
+        }>;
+      }>('/requests/mine');
+    },
   },
 
   logs: {

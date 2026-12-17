@@ -10,6 +10,9 @@ import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { WatchPassModal } from './components/watchpass/WatchPassModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
+import { StartupSplashOverlay } from './components/common/StartupSplashOverlay';
+import { UpgradeOfferModal } from './components/common/UpgradeOfferModal';
+import { RequestContentModal } from './components/common/RequestContentModal';
 import { Footer } from './components/common/Footer';
 import { ContentItem } from './types/content';
 import { CheckCircle2, AlertCircle, Info, Crown, RefreshCw, X } from 'lucide-react';
@@ -84,6 +87,11 @@ const AdminBulkImporterPage = lazyNamed(() => import('./pages/admin/AdminBulkImp
 const AdminTelegramBotPage = lazyNamed(() => import('./pages/admin/AdminTelegramBotPage'), 'AdminTelegramBotPage');
 const AdminHomeCurationPage = lazyNamed(() => import('./pages/admin/AdminHomeCurationPage'), 'AdminHomeCurationPage');
 const AdminTrendingTop3Page = lazyNamed(() => import('./pages/admin/AdminTrendingTop3Page'), 'AdminTrendingTop3Page');
+const AdminFreeEpisodesPage = lazyNamed(() => import('./pages/admin/AdminFreeEpisodesPage'), 'AdminFreeEpisodesPage');
+const AdminDetailsLayoutPage = lazyNamed(() => import('./pages/admin/AdminDetailsLayoutPage'), 'AdminDetailsLayoutPage');
+const AdminBottomNavPage = lazyNamed(() => import('./pages/admin/AdminBottomNavPage'), 'AdminBottomNavPage');
+const AdminSplashBannerPage = lazyNamed(() => import('./pages/admin/AdminSplashBannerPage'), 'AdminSplashBannerPage');
+const AdminContentRequestsPage = lazyNamed(() => import('./pages/admin/AdminContentRequestsPage'), 'AdminContentRequestsPage');
 
 const RouteFallback: React.FC = () => (
   <div style={{ minHeight: '60vh', backgroundColor: '#07070A', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -213,6 +221,21 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/admin/footer') {
     return { tab: 'admin-footer' };
   }
+  if (cleanPath === '/admin/free-episodes') {
+    return { tab: 'admin-free-episodes' };
+  }
+  if (cleanPath === '/admin/details-layout') {
+    return { tab: 'admin-details-layout' };
+  }
+  if (cleanPath === '/admin/bottom-nav') {
+    return { tab: 'admin-bottom-nav' };
+  }
+  if (cleanPath === '/admin/splash-banner') {
+    return { tab: 'admin-splash-banner' };
+  }
+  if (cleanPath === '/admin/content-requests' || cleanPath === '/admin/requests') {
+    return { tab: 'admin-content-requests' };
+  }
   if (cleanPath === '/admin/administrators' || cleanPath === '/admin/team') {
     return { tab: 'admin-administrators' };
   }
@@ -263,6 +286,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   }
   if (cleanPath === '/library' || cleanPath === '/watchlist') {
     return { tab: 'library' };
+  }
+  if (cleanPath === '/requests') {
+    return { tab: 'requests' };
   }
   if (cleanPath === '/payment-history' || cleanPath === '/payments') {
     return { tab: 'payment-history' };
@@ -374,6 +400,16 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/socials';
     case 'admin-footer':
       return '/admin/footer';
+    case 'admin-free-episodes':
+      return '/admin/free-episodes';
+    case 'admin-details-layout':
+      return '/admin/details-layout';
+    case 'admin-bottom-nav':
+      return '/admin/bottom-nav';
+    case 'admin-splash-banner':
+      return '/admin/splash-banner';
+    case 'admin-content-requests':
+      return '/admin/content-requests';
     case 'admin-reset':
       return '/admin/reset';
     case 'admin-administrators':
@@ -439,6 +475,7 @@ const AppContent: React.FC = () => {
     playNextEpisode,
     playPrevEpisode,
     closeAllOverlays,
+    openRequestModal,
     updateAvailable,
     applyAppUpdate,
     dismissUpdatePrompt
@@ -620,6 +657,10 @@ const AppContent: React.FC = () => {
   }, [catalog, activeMediaSource]);
 
   const handleNavigate = (tab: string, param?: string) => {
+    if (tab === 'requests') {
+      openRequestModal();
+      return;
+    }
     if (tab === 'details' && !param) return;
     if (tab === 'details' && param) {
       const decoded = decodeURIComponent(param);
@@ -683,6 +724,14 @@ const AppContent: React.FC = () => {
       window.history.replaceState(null, '', nextUrl);
     }
   };
+
+  useEffect(() => {
+    if (currentTab === 'requests' && isAuthenticated) {
+      openRequestModal();
+      setCurrentTab('discover');
+      window.history.replaceState(null, '', '/');
+    }
+  }, [currentTab, isAuthenticated]);
 
   // ── Auth gate: show full-page login for unauthenticated visitors ──────────
   // This runs AFTER the admin branch so the /admin login flow is unaffected.
@@ -768,6 +817,11 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-footer' && (
             <AdminFooterPage onNavigateTab={handleNavigate} />
           )}
+          {currentTab === 'admin-free-episodes' && <AdminFreeEpisodesPage />}
+          {currentTab === 'admin-details-layout' && <AdminDetailsLayoutPage />}
+          {currentTab === 'admin-bottom-nav' && <AdminBottomNavPage />}
+          {currentTab === 'admin-splash-banner' && <AdminSplashBannerPage />}
+          {currentTab === 'admin-content-requests' && <AdminContentRequestsPage />}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-bulk-importer' && (
@@ -785,7 +839,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
           </AdminLayout>
@@ -1001,10 +1055,13 @@ const AppContent: React.FC = () => {
       <BottomNav currentTab={selectedItem ? '' : currentTab} onNavigate={handleNavigate} />
 
       {/* Overlays & Modals */}
+      <StartupSplashOverlay onNavigate={handleNavigate} />
       <PlanSelectionModal />
       <PurchaseModal />
       <SubscriptionModal />
       <WatchPassModal />
+      <UpgradeOfferModal />
+      <RequestContentModal />
       <AuthModal />
 
       {/* Real Media Player (HTML5, local uploads, direct URLs, YouTube trailers) */}

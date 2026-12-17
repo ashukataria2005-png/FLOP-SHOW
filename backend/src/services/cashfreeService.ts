@@ -10,6 +10,7 @@ import { watchPassRepository, WatchPassPlan } from '../repositories/watchPassRep
 import { purchaseRepository } from '../repositories/purchaseRepository.js';
 import { walletRepository } from '../repositories/walletRepository.js';
 import { userRepository } from '../repositories/userRepository.js';
+import { customizationConfigService } from './customizationConfigService.js';
 
 export type CashfreeEnvironment = 'production' | 'sandbox';
 export type CashfreePurpose = 'vip_plan' | 'watch_pass' | 'single_title' | 'wallet_topup';
@@ -473,14 +474,28 @@ export const cashfreeService = {
     let planName: string | null = null;
     let finalContentId: string | null = null;
     let amountRupees = 0;
+    let promoCategory: 'single_title' | 'watch_pass' | 'vip' | 'all' = 'all';
 
     if (purpose === 'vip_plan') {
+      promoCategory = 'vip';
       const subPlan = ((input.planId || 'MONTHLY').trim() || 'MONTHLY') as SubscriptionPlan;
       const planCfg = await subscriptionService.getPlanConfig(subPlan);
       itemId = subPlan;
       planName = planCfg.name;
       amountRupees = planCfg.priceRupees;
+
+      // Authoritative Server-Side Upgrade Discount Check (Single-Title -> VIP)
+      if (subPlan === 'MONTHLY' || subPlan === '3_MONTHS' || subPlan === 'YEARLY') {
+        const upgradeOffer = await customizationConfigService
+          .getUpgradeOfferForUser(user.id, subPlan)
+          .catch(() => null);
+        if (upgradeOffer?.eligible && upgradeOffer.discountRupees > 0) {
+          amountRupees = upgradeOffer.finalVipPriceRupees;
+          planName = `${planCfg.name} (Upgrade Offer -₹${upgradeOffer.discountRupees})`;
+        }
+      }
     } else if (purpose === 'watch_pass') {
+      promoCategory = 'watch_pass';
       const passPlan = ((input.planId || 'PASS_7D').trim() || 'PASS_7D') as WatchPassPlan;
       const planCfg = await watchPassService.getPlanConfig(passPlan);
       itemId = passPlan;
@@ -502,6 +517,7 @@ export const cashfreeService = {
       amountRupees = parsed;
     } else {
       // single_title
+      promoCategory = 'single_title';
       const cid = (input.contentId || input.planId || '').trim();
       if (!cid) {
         const err = new Error('Content ID is required for single-title purchase.');
@@ -534,7 +550,7 @@ export const cashfreeService = {
     let discountPercentApplied: number | null = null;
 
     if (purpose !== 'wallet_topup' && input.promoCode && input.promoCode.trim()) {
-      const promoRes = await promoService.validatePromoForCheckout(user.id, input.promoCode.trim(), originalAmountRupees);
+      const promoRes = await promoService.validatePromoForCheckout(user.id, input.promoCode.trim(), originalAmountRupees, promoCategory);
       if (promoRes.valid && promoRes.discountAmountRupees > 0) {
         amountRupees = promoRes.finalAmountRupees;
         appliedPromoCode = promoRes.code;

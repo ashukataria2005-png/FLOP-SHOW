@@ -80,28 +80,6 @@ const DEFAULT_PLANS: WatchPassPlanTemplate[] = [
       '2 Devices',
       '1 Tablet + 1 TV'
     ]
-  },
-  {
-    id: 'PASS_15D',
-    plan: 'PASS_15D',
-    name: '15 Days Pass',
-    durationLabel: '15 Days',
-    durationDays: 15,
-    priceRupees: 69,
-    maxResolution: '1080p',
-    downloadAllowed: true,
-    maxDevices: 3,
-    allowedDevicesLabel: '3 Devices (2 Tablets + 1 TV)',
-    allowedDeviceTypes: ['Tablet', 'Tablet', 'TV'],
-    highlight: 'Best Value',
-    description: '',
-    benefits: [
-      '15 Days Access',
-      'Full HD 1080p',
-      'Download Available',
-      '3 Devices',
-      '2 Tablets + 1 TV'
-    ]
   }
 ];
 
@@ -143,7 +121,7 @@ export const WatchPassModal: React.FC = () => {
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
   const [qrLoading, setQrLoading] = useState<boolean>(false);
 
-  const selectedPlan = plans.find(p => p.plan === selectedPlanId) || plans[2] || DEFAULT_PLANS[2];
+  const selectedPlan = plans.find(p => p.plan === selectedPlanId) || plans[plans.length - 1] || DEFAULT_PLANS[2];
 
   useEffect(() => {
     if (activeModal === 'watchpass') {
@@ -429,9 +407,9 @@ export const WatchPassModal: React.FC = () => {
                               Recommended
                             </span>
                           )}
-                          {p.highlight && !p.popular && (
+                          {(p.badgeLabel || (p.highlight && !p.popular)) && (
                             <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 8px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.1)', color: '#D1D5DB' }}>
-                              {p.highlight}
+                              {p.badgeLabel || p.highlight}
                             </span>
                           )}
                         </div>
@@ -442,6 +420,11 @@ export const WatchPassModal: React.FC = () => {
                     </div>
 
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      {p.originalPriceRupees && p.originalPriceRupees > p.priceRupees && (
+                        <del style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', lineHeight: 1 }}>
+                          ₹{p.originalPriceRupees}
+                        </del>
+                      )}
                       <div style={{ fontSize: '20px', fontWeight: 900, color: '#FFFFFF' }}>
                         ₹{p.priceRupees}
                       </div>

@@ -7,6 +7,7 @@ import { subscriptionService } from './subscriptionService.js';
 import { watchPassService } from './watchPassService.js';
 import { getAdapter } from '../db/adapter.js';
 import { adminService } from './adminService.js';
+import { customizationConfigService } from './customizationConfigService.js';
 import { parseYouTubeUrl, isValidMediaUrl } from '../utils/mediaUrl.js';
 
 export interface MediaPlayableResponse {
@@ -356,7 +357,13 @@ export const mediaService = {
     // 6. Otherwise -> access denied
     const epSettings = await adminService.getSettings().catch(() => ({} as Record<string, string>));
     const epPlansDisabled = epSettings.plans_enabled === 'false';
-    const isFree = episode.price === 0 || epPlansDisabled;
+    const isFreeBySetting = await customizationConfigService.isEpisodeUnlockedForFree(
+      { id: episode.content_id, type: 'SERIES' },
+      Number(episode.season_number || 1),
+      Number(episode.episode_number || 1),
+      episode.id
+    ).catch(() => false);
+    const isFree = episode.price === 0 || epPlansDisabled || isFreeBySetting;
     const isAdmin = userRole === 'ADMIN';
     const isOwned = isAdmin || (userId ? await purchaseRepository.isOwned(userId, episode.content_id) : false);
     const hasActivePass = userId ? await watchPassService.hasActivePass(userId) : false;

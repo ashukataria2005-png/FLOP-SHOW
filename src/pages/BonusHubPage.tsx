@@ -43,6 +43,9 @@ interface PromoCodeItem {
   max_uses?: number | null;
   is_lifetime?: boolean | number;
   is_claimed?: boolean;
+  campaign_type?: 'general' | 'weekend' | 'festival' | 'telegram';
+  active_days?: string[] | null;
+  badge_label?: string | null;
 }
 
 interface PromoRedemptionItem {
@@ -82,11 +85,30 @@ const PASS_DISCOUNT_OPTIONS = [
   { id: 'PASS_24H', name: '24 Hours Pass', duration: '1 Day Full Access', basePrice: 19, badge: 'Daily' },
   { id: 'PASS_3D', name: '3 Days Pass', duration: '3 Days Full Access', basePrice: 29, badge: 'Weekend' },
   { id: 'PASS_7D', name: '7 Days Pass', duration: '7 Days Full Access', basePrice: 49, badge: 'Popular' },
-  { id: 'PASS_15D', name: '15 Days Pass', duration: '15 Days Full Access', basePrice: 89, badge: 'Super Pass' },
 ];
 
 export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayContent }) => {
-  const { isAuthenticated, openAuthModal, showToast, user, catalog } = useApp();
+  const { isAuthenticated, openAuthModal, showToast, user, catalog, watchPassPlans, subscriptionPlans } = useApp();
+
+  const liveVipOptions = subscriptionPlans && subscriptionPlans.length > 0
+    ? subscriptionPlans.filter(p => p.id !== 'WEEKLY').map(p => ({
+        id: p.id,
+        name: p.name,
+        duration: `${p.durationDays} Days Access`,
+        basePrice: p.priceRupees,
+        badge: p.badgeLabel || (p.id === '3_MONTHS' ? 'Best Value' : p.id === 'YEARLY' ? 'Max Savings' : 'Popular'),
+      }))
+    : VIP_DISCOUNT_OPTIONS;
+
+  const livePassOptions = watchPassPlans && watchPassPlans.length > 0
+    ? watchPassPlans.map(p => ({
+        id: p.plan,
+        name: p.name,
+        duration: `${p.durationDays} Days Full Access`,
+        basePrice: p.priceRupees,
+        badge: p.badgeLabel || p.highlight || '',
+      }))
+    : PASS_DISCOUNT_OPTIONS;
   const [activeTab, setActiveTab] = useState<'active' | 'expired' | 'history'>('active');
 
   const [loading, setLoading] = useState(true);
@@ -186,9 +208,9 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
   const selectableCatalog = catalogTitles.length > 0 ? catalogTitles : (catalog || []);
   const chosenDiscountTitle = selectableCatalog.find(c => c.id === selectedDiscountTitleId) || selectableCatalog[0] || null;
   const currentBasePrice = discountTargetType === 'vip'
-    ? (VIP_DISCOUNT_OPTIONS.find(p => p.id === selectedDiscountPlan)?.basePrice || 89)
+    ? (liveVipOptions.find(p => p.id === selectedDiscountPlan)?.basePrice || 89)
     : discountTargetType === 'watch_pass'
-      ? (PASS_DISCOUNT_OPTIONS.find(p => p.id === selectedDiscountPlan)?.basePrice || 49)
+      ? (livePassOptions.find(p => p.id === selectedDiscountPlan)?.basePrice || 49)
       : (chosenDiscountTitle?.price && chosenDiscountTitle.price > 0 ? chosenDiscountTitle.price : (chosenDiscountTitle?.type === 'series' ? 35 : 30));
 
   const currentDiscountPercent = validatedDiscountPromo?.discountPercent || 0;
@@ -574,6 +596,35 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
                             }}
                           >
                             {item.discount_percent}% OFF
+                          </span>
+                        )}
+                        {(item.badge_label || (item.campaign_type && item.campaign_type !== 'general')) && (
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              padding: '2px 6px',
+                              borderRadius: '6px',
+                              backgroundColor: 'rgba(168, 85, 247, 0.2)',
+                              color: '#D8B4FE',
+                              textTransform: 'uppercase'
+                            }}
+                          >
+                            {item.badge_label || item.campaign_type}
+                          </span>
+                        )}
+                        {Array.isArray(item.active_days) && item.active_days.length > 0 && (
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              padding: '2px 6px',
+                              borderRadius: '6px',
+                              backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                              color: '#7DD3FC'
+                            }}
+                          >
+                            {item.active_days.join(', ')}
                           </span>
                         )}
                       </div>
@@ -1395,7 +1446,7 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
 
                 {discountTargetType === 'vip' && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
-                    {VIP_DISCOUNT_OPTIONS.map(opt => {
+                    {liveVipOptions.map(opt => {
                       const isSelected = selectedDiscountPlan === opt.id;
                       const optSaved = Math.round((opt.basePrice * currentDiscountPercent) / 100);
                       const optFinal = Math.max(1, opt.basePrice - optSaved);
@@ -1453,7 +1504,7 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
 
                 {discountTargetType === 'watch_pass' && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px' }}>
-                    {PASS_DISCOUNT_OPTIONS.map(opt => {
+                    {livePassOptions.map(opt => {
                       const isSelected = selectedDiscountPlan === opt.id;
                       const optSaved = Math.round((opt.basePrice * currentDiscountPercent) / 100);
                       const optFinal = Math.max(1, opt.basePrice - optSaved);

@@ -19,6 +19,8 @@ import { watchPassRouter } from './routes/watchPassRoutes.js';
 import { sourcesRouter } from './routes/sourcesRoutes.js';
 import { moonflixProxyRouter } from './routes/moonflixProxyRoutes.js';
 import { promoRouter } from './routes/promoRoutes.js';
+import { contentRequestsRouter } from './routes/contentRequestsRoutes.js';
+import { planCatalogService } from './services/planCatalogService.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { authRateLimiter } from './middlewares/rateLimitMiddleware.js';
 import {
@@ -310,11 +312,13 @@ export function createServer(): Express {
         return;
       }
       const payload = await getOrLoadCached(`http:rev-${rev}:public:plans`, async () => {
-        const [plans, watchPassPlans] = await Promise.all([
+        const [plans, watchPassPlans, catalogPlans] = await Promise.all([
           subscriptionService.getPlans(),
           watchPassService.getPlans(),
+          planCatalogService.getAllPlans({ includeInactive: false }),
         ]);
-        return { plans, vipPlans: plans, watchPassPlans };
+        const singleTitlePlans = catalogPlans.filter((p) => p.category === 'single_title');
+        return { plans, vipPlans: plans, watchPassPlans, singleTitlePlans, plansCatalog: catalogPlans };
       });
       res.setHeader('ETag', etag);
       res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
@@ -376,6 +380,7 @@ export function createServer(): Express {
   app.use('/api/sources/moonflix', moonflixProxyRouter);
   app.use('/api/sources', sourcesRouter);
   app.use('/api/promos', promoRouter);
+  app.use('/api/requests', contentRequestsRouter);
 
   // Native Android OTA version check endpoint (reads apk-version.json or falls back cleanly)
   app.get('/api/app/version', async (_req: Request, res: Response) => {

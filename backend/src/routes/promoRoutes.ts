@@ -42,9 +42,9 @@ promoRouter.post('/redeem', requireAuth, async (req: AuthenticatedRequest, res, 
  */
 promoRouter.post('/validate', optionalAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { code, amount } = req.body;
+    const { code, amount, planCategory } = req.body;
     const originalAmount = Math.max(0, Number(amount || 0));
-    const result = await promoService.validatePromoForCheckout(req.user?.id, code, originalAmount);
+    const result = await promoService.validatePromoForCheckout(req.user?.id, code, originalAmount, planCategory);
     res.json({ success: true, ...result });
   } catch (err) {
     next(err);
@@ -99,9 +99,10 @@ promoRouter.post(['/admin/create', '/admin'], requireAuth, requirePermission('pr
       discount_percent,
       max_uses,
       is_lifetime,
-      reward_type,
-      bonus_coins,
-      pass_plan
+      campaign_type,
+      active_days,
+      badge_label,
+      min_plan_category
     } = req.body;
 
     const promo = await promoService.createPromoCodeAdmin({
@@ -114,7 +115,11 @@ promoRouter.post(['/admin/create', '/admin'], requireAuth, requirePermission('pr
       discount_enabled,
       discount_percent,
       max_uses,
-      is_lifetime
+      is_lifetime,
+      campaign_type,
+      active_days,
+      badge_label,
+      min_plan_category
     });
     res.status(201).json({ success: true, message: 'Promo code created successfully.', promo });
   } catch (err) {
@@ -140,7 +145,11 @@ promoRouter.put(['/admin/:id', '/:id'], requireAuth, requirePermission('promos')
       discount_percent,
       max_uses,
       is_lifetime,
-      status
+      status,
+      campaign_type,
+      active_days,
+      badge_label,
+      min_plan_category
     } = req.body;
 
     const promo = await promoService.updatePromoCodeAdmin(promoId, {
@@ -154,7 +163,11 @@ promoRouter.put(['/admin/:id', '/:id'], requireAuth, requirePermission('promos')
       discount_percent,
       max_uses,
       is_lifetime,
-      status
+      status,
+      campaign_type,
+      active_days,
+      badge_label,
+      min_plan_category
     });
 
     res.json({ success: true, message: `Promo code "${promo.code}" updated successfully.`, promo });

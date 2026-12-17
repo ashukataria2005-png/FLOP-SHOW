@@ -23,6 +23,7 @@ import {
   saveSourceEngineConfig,
 } from '../services/sourceEngineService.js';
 import { streamingServersService } from '../services/streamingServersService.js';
+import { customizationConfigService } from '../services/customizationConfigService.js';
 import {
   RemoteStreamConfig,
   StreamFeatureFlags,
@@ -35,7 +36,8 @@ export const sourcesRouter = Router();
 async function enforceCatalogEntitlementIfApplicable(
   rawId: string,
   userId?: string,
-  userRole?: string
+  userRole?: string,
+  episodeMeta?: { season?: number; episode?: number; episodeId?: string }
 ): Promise<ContentRecord | null> {
   const content = await contentRepository.findByIdOrSlug(rawId);
   if (!content) return null;
@@ -45,6 +47,20 @@ async function enforceCatalogEntitlementIfApplicable(
   const isAdmin = userRole === 'ADMIN';
   const isFree = Number(content.price) === 0 || plansDisabled;
   if (isAdmin || isFree) return content;
+
+  // Check Admin-configured Free Episodes rule cleanly before paying checks
+  if (
+    content.type === 'SERIES' &&
+    episodeMeta &&
+    (await customizationConfigService.isEpisodeUnlockedForFree(
+      content,
+      Math.max(1, Math.trunc(Number(episodeMeta.season) || 1)),
+      Math.max(1, Math.trunc(Number(episodeMeta.episode) || 1)),
+      episodeMeta.episodeId
+    ))
+  ) {
+    return content;
+  }
 
   const isOwned = userId ? await purchaseRepository.isOwned(userId, content.id) : false;
   if (isOwned) return content;
@@ -108,7 +124,12 @@ sourcesRouter.post(
       const content = await enforceCatalogEntitlementIfApplicable(
         rawContentId,
         req.user!.id,
-        req.user!.role
+        req.user!.role,
+        {
+          season: typeof body.season === 'number' || typeof body.season === 'string' ? Number(body.season) : undefined,
+          episode: typeof body.episode === 'number' || typeof body.episode === 'string' ? Number(body.episode) : undefined,
+          episodeId: typeof body.episodeId === 'string' ? body.episodeId : undefined,
+        }
       );
       if (!content) {
         res.status(404).json({

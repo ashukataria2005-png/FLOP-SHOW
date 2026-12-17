@@ -32,7 +32,11 @@ import {
   Share2,
   Send,
   LayoutTemplate,
-  Server
+  Server,
+  Unlock,
+  LayoutList,
+  Navigation,
+  MessageSquarePlus
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -102,6 +106,8 @@ const navGroups: NavGroup[] = [
       { id: 'admin-bulk-importer', label: 'Bulk Importer & Enricher', icon: Sparkles, permission: 'catalog' },
       { id: 'admin-tmdb-directory', label: 'TMDB ID Directory', icon: Sparkles, permission: 'catalog' },
       { id: 'admin-free-content', label: 'Free Content Manager', icon: Gift, permission: 'catalog' },
+      { id: 'admin-free-episodes', label: 'Free Episodes', icon: Unlock, permission: 'catalog' },
+      { id: 'admin-content-requests', label: 'Content Requests', icon: MessageSquarePlus, permission: 'catalog' },
       { id: 'admin-quick-add', label: 'Quick Add / Auto Import', icon: Sparkles, permission: 'catalog' },
       { id: 'admin-ingestion', label: 'Auto Metadata Ingestion', icon: RotateCcw, permission: 'catalog' },
       { id: 'admin-genres', label: 'Genres & Categories', icon: Tag, permission: 'genres' }
@@ -195,6 +201,9 @@ const navGroups: NavGroup[] = [
       { id: 'admin-settings', label: 'General Settings', icon: Sliders, permission: 'settings' },
       { id: 'admin-servers', label: 'Streaming Servers', icon: Server, permission: 'settings' },
       { id: 'admin-socials', label: 'Socials & Community', icon: Share2, permission: 'socials' },
+      { id: 'admin-details-layout', label: 'Details Layout', icon: LayoutList, permission: 'settings' },
+      { id: 'admin-bottom-nav', label: 'Bottom Navbar', icon: Navigation, permission: 'settings' },
+      { id: 'admin-splash-banner', label: 'Startup Splash', icon: Sparkles, permission: 'settings' },
       { id: 'admin-footer', label: 'Footer', icon: LayoutTemplate, permission: 'settings' }
     ]
   },

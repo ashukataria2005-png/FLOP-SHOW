@@ -3,7 +3,11 @@ import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { ContentItem } from '../../types/content';
 import {
-  Zap,
+  DEFAULT_UPGRADE_OFFER,
+  ManagedPlanItem,
+  UpgradeOfferConfig,
+} from '../../utils/customizationConfig';
+import {
   Crown,
   Film,
   Save,
@@ -11,7 +15,12 @@ import {
   RefreshCw,
   Search,
   CheckCircle2,
-  Trash2
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
+  Sparkles,
 } from 'lucide-react';
 
 interface AdminPlansPricingPageProps {
@@ -19,27 +28,19 @@ interface AdminPlansPricingPageProps {
 }
 
 export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () => {
-  const { showToast, refreshMonetizationConfig, refreshCatalog } = useApp();
+  const { showToast, refreshMonetizationConfig } = useApp();
 
   // Loading States
   const [loading, setLoading] = useState(true);
-  const [savingPasses, setSavingPasses] = useState(false);
-  const [savingVip, setSavingVip] = useState(false);
-  const [savingDefaults, setSavingDefaults] = useState(false);
+  const [savingAllPlans, setSavingAllPlans] = useState(false);
+  const [savingUpgradeOffer, setSavingUpgradeOffer] = useState(false);
   const [savingOverride, setSavingOverride] = useState(false);
 
-  // Section A: Watch Pass Prices (in ₹)
-  const [price24h, setPrice24h] = useState<number>(19);
-  const [price3d, setPrice3d] = useState<number>(29);
-  const [price7d, setPrice7d] = useState<number>(44);
-  const [price15d, setPrice15d] = useState<number>(69);
+  // Full 9-Plan Catalog Manager (Features #1 & #2)
+  const [managedPlans, setManagedPlans] = useState<ManagedPlanItem[]>([]);
+  const [upgradeOffer, setUpgradeOffer] = useState<UpgradeOfferConfig>(DEFAULT_UPGRADE_OFFER);
 
-  // Section B: VIP Subscription Plan Prices (in ₹)
-  const [monthlyVipPrice, setMonthlyVipPrice] = useState<number>(89);
-  const [threeMonthsVipPrice, setThreeMonthsVipPrice] = useState<number>(189);
-  const [yearlyVipPrice, setYearlyVipPrice] = useState<number>(449);
-
-  // Section C: Global Defaults for Single Title Access (in ₹)
+  // Legacy summary metrics for Single Title Overrides comparison
   const [defaultMoviePrice, setDefaultMoviePrice] = useState<number>(30);
   const [defaultSeriesPrice, setDefaultSeriesPrice] = useState<number>(35);
 
@@ -52,42 +53,25 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
   const loadAllPricingData = async () => {
     try {
       setLoading(true);
-      const [watchPassRes, subRes, monRes, catalogRes] = await Promise.all([
-        api.watchPasses.getPlans().catch(() => null),
-        api.subscriptions.getPlans().catch(() => null),
-        api.monetization.getAdminConfig().catch(() => null),
+      const [plansRes, offerRes, catalogRes] = await Promise.all([
+        api.admin.getPlansManager().catch(() => null),
+        api.admin.getUpgradeOffer().catch(() => null),
         api.content.list({ limit: 1000 }).catch(() => [])
       ]);
 
-      // 1. Populate Watch Pass prices
-      if (watchPassRes?.plans) {
-        for (const p of watchPassRes.plans) {
-          if (p.plan === 'PASS_24H') setPrice24h(p.priceRupees);
-          if (p.plan === 'PASS_3D') setPrice3d(p.priceRupees);
-          if (p.plan === 'PASS_7D') setPrice7d(p.priceRupees);
-          if (p.plan === 'PASS_15D') setPrice15d(p.priceRupees);
-        }
+      if (plansRes?.plans && Array.isArray(plansRes.plans)) {
+        const sorted = [...plansRes.plans].sort((a, b) => a.priority - b.priority);
+        setManagedPlans(sorted);
+        const sm = sorted.find(p => p.id === 'SINGLE_MOVIE');
+        const ss = sorted.find(p => p.id === 'SINGLE_SERIES');
+        if (sm) setDefaultMoviePrice(sm.priceRupees);
+        if (ss) setDefaultSeriesPrice(ss.priceRupees);
       }
 
-      // 2. Populate VIP prices
-      if (subRes?.plans) {
-        for (const p of subRes.plans) {
-          if (p.id === 'MONTHLY') setMonthlyVipPrice(p.priceRupees);
-          if (p.id === '3_MONTHS') setThreeMonthsVipPrice(p.priceRupees);
-          if (p.id === 'YEARLY') setYearlyVipPrice(p.priceRupees);
-        }
+      if (offerRes?.config) {
+        setUpgradeOffer({ ...DEFAULT_UPGRADE_OFFER, ...offerRes.config });
       }
 
-      // 3. Populate Global defaults
-      if (monRes?.config) {
-        if (monRes.config.defaultMoviePrice) setDefaultMoviePrice(monRes.config.defaultMoviePrice);
-        if (monRes.config.defaultSeriesPrice) setDefaultSeriesPrice(monRes.config.defaultSeriesPrice);
-        if (monRes.config.monthlyPrice) setMonthlyVipPrice(monRes.config.monthlyPrice);
-        if (monRes.config.threeMonthsPrice) setThreeMonthsVipPrice(monRes.config.threeMonthsPrice);
-        if (monRes.config.yearlyPrice) setYearlyVipPrice(monRes.config.yearlyPrice);
-      }
-
-      // 4. Populate catalog
       if (Array.isArray(catalogRes)) {
         setCatalog(catalogRes);
       }
@@ -98,73 +82,67 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
     }
   };
 
+  const updateManagedPlan = (id: string, patch: Partial<ManagedPlanItem>) => {
+    setManagedPlans(prev => prev.map(p => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
+  const moveManagedPlan = (index: number, direction: -1 | 1) => {
+    const nextIdx = index + direction;
+    if (nextIdx < 0 || nextIdx >= managedPlans.length) return;
+    const copy = [...managedPlans];
+    [copy[index], copy[nextIdx]] = [copy[nextIdx], copy[index]];
+    setManagedPlans(copy.map((p, i) => ({ ...p, priority: i + 1 })));
+  };
+
+  const handleSaveAllPlans = async () => {
+    try {
+      setSavingAllPlans(true);
+      const reindexed = managedPlans.map((p, idx) => ({
+        ...p,
+        priority: idx + 1,
+        priceRupees: Math.max(0, Math.round(Number(p.priceRupees) || 0)),
+        originalPriceRupees:
+          p.originalPriceRupees !== null && p.originalPriceRupees !== undefined && Number(p.originalPriceRupees) > 0
+            ? Math.round(Number(p.originalPriceRupees))
+            : null,
+        durationDays: Math.max(1, Math.round(Number(p.durationDays) || 1)),
+      }));
+      const res = await api.admin.updatePlansManager(reindexed);
+      if (Array.isArray(res?.plans)) {
+        setManagedPlans([...res.plans].sort((a, b) => a.priority - b.priority));
+        const sm = res.plans.find(p => p.id === 'SINGLE_MOVIE');
+        const ss = res.plans.find(p => p.id === 'SINGLE_SERIES');
+        if (sm) setDefaultMoviePrice(sm.priceRupees);
+        if (ss) setDefaultSeriesPrice(ss.priceRupees);
+      }
+      await refreshMonetizationConfig();
+      showToast(res?.message || 'All plans saved live!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save plan catalog.', 'error');
+    } finally {
+      setSavingAllPlans(false);
+    }
+  };
+
+  const handleSaveUpgradeOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setSavingUpgradeOffer(true);
+      const res = await api.admin.updateUpgradeOffer(upgradeOffer);
+      if (res?.config) {
+        setUpgradeOffer({ ...DEFAULT_UPGRADE_OFFER, ...res.config });
+      }
+      showToast(res?.message || 'Upgrade discount offer saved live!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save upgrade offer.', 'error');
+    } finally {
+      setSavingUpgradeOffer(false);
+    }
+  };
+
   useEffect(() => {
     loadAllPricingData();
   }, []);
-
-  // Save Watch Pass Prices
-  const handleSaveWatchPassPrices = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingPasses(true);
-    try {
-      const res = await api.watchPasses.adminUpdatePlans({
-        price24h: Number(price24h),
-        price3d: Number(price3d),
-        price7d: Number(price7d),
-        price15d: Number(price15d)
-      });
-      if (res?.success) {
-        showToast('Watch Pass prices updated successfully!', 'success');
-        refreshMonetizationConfig();
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to update Watch Pass prices.', 'error');
-    } finally {
-      setSavingPasses(false);
-    }
-  };
-
-  // Save VIP Subscription Plan Prices
-  const handleSaveVipPrices = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingVip(true);
-    try {
-      const res = await api.monetization.updateAdminConfig({
-        monthlyPrice: Number(monthlyVipPrice),
-        threeMonthsPrice: Number(threeMonthsVipPrice),
-        yearlyPrice: Number(yearlyVipPrice)
-      });
-      if (res?.success) {
-        showToast('VIP Plan prices updated successfully!', 'success');
-        refreshMonetizationConfig();
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to update VIP Plan prices.', 'error');
-    } finally {
-      setSavingVip(false);
-    }
-  };
-
-  // Save Global Single Title Default Prices
-  const handleSaveDefaults = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingDefaults(true);
-    try {
-      const res = await api.monetization.updateAdminConfig({
-        defaultMoviePrice: Number(defaultMoviePrice),
-        defaultSeriesPrice: Number(defaultSeriesPrice)
-      });
-      if (res?.success) {
-        showToast('Default Single Title prices updated successfully!', 'success');
-        void refreshMonetizationConfig();
-        void refreshCatalog();
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to update default prices.', 'error');
-    } finally {
-      setSavingDefaults(false);
-    }
-  };
 
   // Apply or Update Custom Title Price Override
   const handleApplyCustomOverride = async (e: React.FormEvent) => {
@@ -303,473 +281,313 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
         </button>
       </div>
 
-      {/* SECTION A: WATCH PASS PLANS PRICING */}
-      <div
-        style={{
-          backgroundColor: 'var(--bg-surface, #12121A)',
-          borderRadius: '16px',
-          border: '1px solid rgba(245, 197, 24, 0.25)',
-          padding: '24px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '20px'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '10px',
-                backgroundColor: 'rgba(245, 197, 24, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--brand-gold, #F5C518)'
-              }}
-            >
-              <Zap size={20} />
+      {/* SECTION A: FULL 9-PLAN CATALOG MANAGER (SINGLE TITLE, WATCH PASSES & VIP PLANS) */}
+      <div className="rounded-2xl border border-amber-500/25 bg-[#12121a] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+              <Crown className="w-5 h-5" />
             </div>
             <div>
-              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-                Section A: Watch Pass Plans Pricing
+              <h2 className="text-lg font-extrabold text-white">
+                Section A: Full Plan Manager (All 9 Tiers — Prices, Badges, Visibility & Order)
               </h2>
-              <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '2px 0 0' }}>
-                Set catalog-wide temporary access prices for all 4 Watch Pass duration tiers.
+              <p className="text-xs text-white/55">
+                Edit names, descriptions, live price, strike-through price, validity days, custom badges, priority order, or hide/unhide optional tiers (15 Days Pass is hidden by default).
               </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={handleSaveAllPlans}
+            disabled={savingAllPlans}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs transition-colors disabled:opacity-60 flex-shrink-0"
+          >
+            {savingAllPlans ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>{savingAllPlans ? 'Saving Plans...' : 'Save All Plans Live'}</span>
+          </button>
         </div>
 
-        <form onSubmit={handleSaveWatchPassPrices}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: '16px',
-              marginBottom: '20px'
-            }}
+        <div className="space-y-3">
+          {managedPlans.map((plan, idx) => (
+            <div
+              key={plan.id}
+              className={`rounded-2xl border p-4 transition-colors ${
+                plan.isActive
+                  ? 'border-white/15 bg-black/35'
+                  : 'border-white/5 bg-black/20 opacity-65'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-bold text-amber-400">
+                    #{idx + 1}
+                  </span>
+                  <span className="text-sm font-extrabold text-white">{plan.id}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[10px] font-bold uppercase">
+                    {plan.category.replace('_', ' ')}
+                  </span>
+                  {plan.id === 'PASS_15D' && (
+                    <span className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[10px] font-bold">
+                      Optional Tier (Hidden by Default)
+                    </span>
+                  )}
+                  {plan.badgeLabel && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[10px] font-bold">
+                      {plan.badgeLabel}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 self-end sm:self-center">
+                  <button
+                    type="button"
+                    onClick={() => moveManagedPlan(idx, -1)}
+                    disabled={idx === 0}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/75 disabled:opacity-30"
+                    title="Move Up"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveManagedPlan(idx, 1)}
+                    disabled={idx === managedPlans.length - 1}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/75 disabled:opacity-30"
+                    title="Move Down"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateManagedPlan(plan.id, { isActive: !plan.isActive })}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                      plan.isActive
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-white/5 border-white/10 text-white/50'
+                    }`}
+                  >
+                    {plan.isActive ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    {plan.isActive ? 'Visible' : 'Hidden'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                <div className="lg:col-span-2">
+                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Display Name</label>
+                  <input
+                    type="text"
+                    value={plan.name}
+                    onChange={e => updateManagedPlan(plan.id, { name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-bold text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Live Price (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={plan.priceRupees}
+                    onChange={e => updateManagedPlan(plan.id, { priceRupees: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-extrabold text-amber-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Strike Price (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={plan.originalPriceRupees ?? ''}
+                    placeholder="None"
+                    onChange={e => {
+                      const val = e.target.value.trim();
+                      updateManagedPlan(plan.id, { originalPriceRupees: val ? Number(val) : null });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white/80"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Duration (Days)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={plan.durationDays}
+                    onChange={e => {
+                      const d = Math.max(1, Number(e.target.value) || 1);
+                      updateManagedPlan(plan.id, {
+                        durationDays: d,
+                        durationLabel: d === 1 ? '24 Hours' : `${d} Days`,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Badge &amp; Color</label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={plan.badgeLabel || ''}
+                      placeholder="e.g. BEST VALUE"
+                      onChange={e => updateManagedPlan(plan.id, { badgeLabel: e.target.value })}
+                      className="w-2/3 px-2.5 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+                    />
+                    <select
+                      value={plan.badgeColor || 'amber'}
+                      onChange={e => updateManagedPlan(plan.id, { badgeColor: e.target.value })}
+                      className="w-1/3 px-1.5 py-2 rounded-lg bg-black/50 border border-white/15 text-[11px] text-white"
+                    >
+                      <option value="amber">Gold</option>
+                      <option value="emerald">Green</option>
+                      <option value="purple">Purple</option>
+                      <option value="rose">Red</option>
+                      <option value="blue">Blue</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="sm:col-span-2 lg:col-span-6">
+                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Plan Description</label>
+                  <input
+                    type="text"
+                    value={plan.description}
+                    onChange={e => updateManagedPlan(plan.id, { description: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white/85"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* SECTION B: SINGLE-TITLE -> MONTHLY VIP UPGRADE DISCOUNT OFFER */}
+      <div className="rounded-2xl border border-purple-500/25 bg-[#12121a] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-extrabold text-white">
+                Section B: Single-Title to Monthly VIP Upgrade Offer
+              </h2>
+              <p className="text-xs text-white/55">
+                Automatically deduct the amount paid for a Single Movie/Series from Monthly VIP checkout inside the offer window.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setUpgradeOffer(prev => ({ ...prev, enabled: !prev.enabled }))}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold border ${
+              upgradeOffer.enabled
+                ? 'bg-emerald-500 text-black border-emerald-400'
+                : 'bg-white/5 text-white/60 border-white/15'
+            }`}
           >
-            {/* 24 Hours */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>24 Hours Pass</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(245, 197, 24, 0.15)', color: 'var(--brand-gold, #F5C518)' }}>
-                  1 Day • 720p
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: 'var(--brand-gold, #F5C518)', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={price24h}
-                    onChange={e => setPrice24h(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
+            {upgradeOffer.enabled ? 'OFFER ENABLED' : 'OFFER DISABLED'}
+          </button>
+        </div>
 
-            {/* 3 Days */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>3 Days Pass</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(245, 197, 24, 0.15)', color: 'var(--brand-gold, #F5C518)' }}>
-                  3 Days • 720p
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: 'var(--brand-gold, #F5C518)', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={price3d}
-                    onChange={e => setPrice3d(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
+        <form onSubmit={handleSaveUpgradeOffer} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Target VIP Plan</label>
+              <select
+                value={upgradeOffer.targetPlanId}
+                onChange={e => setUpgradeOffer(prev => ({ ...prev, targetPlanId: e.target.value as any }))}
+                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+              >
+                <option value="MONTHLY">Monthly VIP</option>
+                <option value="3_MONTHS">3 Months VIP</option>
+                <option value="YEARLY">Yearly VIP</option>
+              </select>
             </div>
-
-            {/* 7 Days */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(245, 197, 24, 0.3)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>7 Days Pass</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'var(--brand-gold, #F5C518)', color: '#000000' }}>
-                  RECOMMENDED
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: 'var(--brand-gold, #F5C518)', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={price7d}
-                    onChange={e => setPrice7d(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Side-by-Side Comparison Pass</label>
+              <select
+                value={upgradeOffer.comparisonPassId}
+                onChange={e => setUpgradeOffer(prev => ({ ...prev, comparisonPassId: e.target.value as any }))}
+                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+              >
+                <option value="PASS_7D">7 Days Pass</option>
+                <option value="PASS_3D">3 Days Pass</option>
+                <option value="PASS_24H">24 Hours Pass</option>
+                <option value="PASS_15D">15 Days Pass</option>
+              </select>
             </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Discount Calculation Mode</label>
+              <select
+                value={upgradeOffer.discountMode}
+                onChange={e => setUpgradeOffer(prev => ({ ...prev, discountMode: e.target.value as any }))}
+                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+              >
+                <option value="deduct_purchase_amount">Deduct Single-Title Amount Paid</option>
+                <option value="fixed_discount">Fixed Rupee Discount</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">
+                {upgradeOffer.discountMode === 'fixed_discount' ? 'Fixed Discount (₹)' : 'Fallback Discount (₹)'}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  value={upgradeOffer.discountAmount}
+                  onChange={e => setUpgradeOffer(prev => ({ ...prev, discountAmount: Math.max(1, Number(e.target.value) || 30) }))}
+                  className="w-1/2 px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs font-bold text-white"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={upgradeOffer.offerDurationHours}
+                  onChange={e => setUpgradeOffer(prev => ({ ...prev, offerDurationHours: Math.max(1, Number(e.target.value) || 48) }))}
+                  title="Offer Window (Hours)"
+                  className="w-1/2 px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                />
+              </div>
+              <div className="text-[10px] text-white/40 mt-1">Left: Discount ₹ • Right: Expiry Hours</div>
+            </div>
+          </div>
 
-            {/* 15 Days */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>15 Days Pass</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(245, 197, 24, 0.15)', color: 'var(--brand-gold, #F5C518)' }}>
-                  15 Days • 1080p
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: 'var(--brand-gold, #F5C518)', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={price15d}
-                    onChange={e => setPrice15d(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Offer Headline</label>
+              <input
+                type="text"
+                value={upgradeOffer.headlineText}
+                onChange={e => setUpgradeOffer(prev => ({ ...prev, headlineText: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Offer Subtext</label>
+              <input
+                type="text"
+                value={upgradeOffer.subtext}
+                onChange={e => setUpgradeOffer(prev => ({ ...prev, subtext: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+              />
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={savingPasses}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '11px 22px',
-              borderRadius: '10px',
-              backgroundColor: 'var(--brand-gold, #F5C518)',
-              color: '#000000',
-              fontWeight: 800,
-              fontSize: '13px',
-              border: 'none',
-              cursor: savingPasses ? 'not-allowed' : 'pointer',
-              opacity: savingPasses ? 0.7 : 1
-            }}
+            disabled={savingUpgradeOffer}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-400 hover:bg-purple-300 text-black font-extrabold text-xs transition-colors disabled:opacity-60"
           >
-            {savingPasses ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-            <span>{savingPasses ? 'Saving Watch Pass Prices...' : 'Save Watch Pass Prices'}</span>
+            {savingUpgradeOffer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>{savingUpgradeOffer ? 'Saving Offer...' : 'Save Upgrade Discount Offer'}</span>
           </button>
         </form>
       </div>
 
-      {/* SECTION B: VIP SUBSCRIPTION PLANS PRICING */}
-      <div
-        style={{
-          backgroundColor: 'var(--bg-surface, #12121A)',
-          borderRadius: '16px',
-          border: '1px solid rgba(192, 132, 252, 0.25)',
-          padding: '24px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '20px'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '10px',
-              backgroundColor: 'rgba(192, 132, 252, 0.15)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#C084FC'
-            }}
-          >
-            <Crown size={20} />
-          </div>
-          <div>
-            <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-              Section B: VIP Subscription Plans Pricing
-            </h2>
-            <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '2px 0 0' }}>
-              Set prices for all 3 VIP membership subscription tiers (Monthly, 3 Months, Yearly).
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveVipPrices}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-              gap: '16px',
-              marginBottom: '20px'
-            }}
-          >
-            {/* Monthly */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>VIP Monthly</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(192, 132, 252, 0.15)', color: '#C084FC' }}>
-                  30 Days Validity
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: '#C084FC', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={monthlyVipPrice}
-                    onChange={e => setMonthlyVipPrice(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 3 Months */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(192, 132, 252, 0.35)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>VIP 3 Months</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: '#C084FC', color: '#000000' }}>
-                  MOST POPULAR
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: '#C084FC', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={threeMonthsVipPrice}
-                    onChange={e => setThreeMonthsVipPrice(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Yearly */}
-            <div
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                borderRadius: '12px',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                padding: '16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>VIP 12 Months (Yearly)</span>
-                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', backgroundColor: 'rgba(52, 211, 153, 0.15)', color: '#34D399' }}>
-                  BEST VALUE
-                </span>
-              </div>
-              <div>
-                <label style={{ fontSize: '11px', color: '#9CA3AF', display: 'block', marginBottom: '4px' }}>
-                  Price in Rupees (₹)
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: '#C084FC', fontWeight: 800, fontSize: '14px' }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={yearlyVipPrice}
-                    onChange={e => setYearlyVipPrice(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingVip}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '11px 22px',
-              borderRadius: '10px',
-              backgroundColor: '#C084FC',
-              color: '#000000',
-              fontWeight: 800,
-              fontSize: '13px',
-              border: 'none',
-              cursor: savingVip ? 'not-allowed' : 'pointer',
-              opacity: savingVip ? 0.7 : 1
-            }}
-          >
-            {savingVip ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-            <span>{savingVip ? 'Saving VIP Plan Prices...' : 'Save VIP Plan Prices'}</span>
-          </button>
-        </form>
-      </div>
-
-      {/* SECTION C: PER-MOVIE / SERIES ACCESS PRICING + CUSTOM OVERRIDES */}
+      {/* SECTION C: PER-TITLE CUSTOM PRICE OVERRIDES */}
       <div
         style={{
           backgroundColor: 'var(--bg-surface, #12121A)',
@@ -798,107 +616,12 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
           </div>
           <div>
             <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-              Section C: Single Title Access Pricing & Custom Overrides
+              Section C: Per-Movie / Series Price Overrides
             </h2>
             <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '2px 0 0' }}>
-              Set global standard single-title pricing (30 days validity) and configure custom price overrides for specific titles.
+              Standard movie &amp; series prices are controlled in Section A above (₹{defaultMoviePrice} / ₹{defaultSeriesPrice}). Search below for individual title price overrides.
             </p>
           </div>
-        </div>
-
-        {/* 1. Global Defaults */}
-        <div
-          style={{
-            backgroundColor: 'rgba(255, 255, 255, 0.02)',
-            borderRadius: '14px',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            padding: '20px'
-          }}
-        >
-          <h3 style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF', margin: '0 0 14px' }}>
-            1. Global Default Standard Pricing
-          </h3>
-          <form onSubmit={handleSaveDefaults}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '16px' }}>
-              {/* Default Movie */}
-              <div>
-                <label style={{ fontSize: '12px', color: '#9CA3AF', display: 'block', marginBottom: '6px' }}>
-                  Standard Movie 30-Day Access Price
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: '#60A5FA', fontWeight: 800 }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={defaultMoviePrice}
-                    onChange={e => setDefaultMoviePrice(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* Default Series */}
-              <div>
-                <label style={{ fontSize: '12px', color: '#9CA3AF', display: 'block', marginBottom: '6px' }}>
-                  Standard Webseries 30-Day Access Price
-                </label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: '12px', color: '#60A5FA', fontWeight: 800 }}>₹</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={defaultSeriesPrice}
-                    onChange={e => setDefaultSeriesPrice(Math.max(1, Number(e.target.value)))}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 28px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      color: '#FFFFFF',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingDefaults}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '9px 18px',
-                borderRadius: '8px',
-                backgroundColor: '#60A5FA',
-                color: '#000000',
-                fontWeight: 800,
-                fontSize: '13px',
-                border: 'none',
-                cursor: savingDefaults ? 'not-allowed' : 'pointer',
-                opacity: savingDefaults ? 0.7 : 1
-              }}
-            >
-              {savingDefaults ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
-              <span>{savingDefaults ? 'Saving Defaults...' : 'Save Global Defaults'}</span>
-            </button>
-          </form>
         </div>
 
         {/* 2. Custom Title Override Setter */}

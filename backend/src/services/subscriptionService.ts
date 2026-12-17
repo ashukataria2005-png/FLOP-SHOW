@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { adminService } from './adminService.js';
+import { planCatalogService } from './planCatalogService.js';
 import {
   subscriptionRepository,
   SubscriptionPlan,
@@ -14,10 +15,17 @@ export interface PlanConfig {
   name: string;
   durationDays: number;
   duration_days: number;
+  durationLabel?: string;
   priceRupees: number;
   price_inr: number;
+  originalPriceRupees?: number | null;
+  badgeLabel?: string;
+  badgeColor?: string;
+  isActive?: boolean;
+  priority?: number;
   description: string;
   is_popular: boolean;
+  benefits?: string[];
 }
 
 const PLAN_DURATIONS: Record<SubscriptionPlan, number> = {
@@ -46,51 +54,38 @@ export const subscriptionService = {
    * Return dynamic plan pricing configured by the Administrator in app_settings.
    * Prices are NEVER hardcoded.
    */
-  async getPlans(): Promise<PlanConfig[]> {
-    const settings = await adminService.getSettings();
-    const monthlyPrice = parseInt(settings.subscription_price_monthly || '89', 10);
-    const threeMonthsPrice = parseInt(settings.subscription_price_3_months || '189', 10);
-    const yearlyPrice = parseInt(settings.subscription_price_yearly || '449', 10);
-
-    return [
-      {
-        id: 'MONTHLY',
-        plan: 'MONTHLY',
-        name: PLAN_NAMES.MONTHLY,
-        durationDays: PLAN_DURATIONS.MONTHLY,
-        duration_days: PLAN_DURATIONS.MONTHLY,
-        priceRupees: isNaN(monthlyPrice) ? 89 : monthlyPrice,
-        price_inr: isNaN(monthlyPrice) ? 89 : monthlyPrice,
-        description: PLAN_DESCRIPTIONS.MONTHLY,
-        is_popular: false,
-      },
-      {
-        id: '3_MONTHS',
-        plan: '3_MONTHS',
-        name: PLAN_NAMES['3_MONTHS'],
-        durationDays: PLAN_DURATIONS['3_MONTHS'],
-        duration_days: PLAN_DURATIONS['3_MONTHS'],
-        priceRupees: isNaN(threeMonthsPrice) ? 189 : threeMonthsPrice,
-        price_inr: isNaN(threeMonthsPrice) ? 189 : threeMonthsPrice,
-        description: PLAN_DESCRIPTIONS['3_MONTHS'],
-        is_popular: true,
-      },
-      {
-        id: 'YEARLY',
-        plan: 'YEARLY',
-        name: PLAN_NAMES.YEARLY,
-        durationDays: PLAN_DURATIONS.YEARLY,
-        duration_days: PLAN_DURATIONS.YEARLY,
-        priceRupees: isNaN(yearlyPrice) ? 449 : yearlyPrice,
-        price_inr: isNaN(yearlyPrice) ? 449 : yearlyPrice,
-        description: PLAN_DESCRIPTIONS.YEARLY,
-        is_popular: false,
-      },
-    ];
+  async getPlans(options?: { includeInactive?: boolean }): Promise<PlanConfig[]> {
+    const managed = await planCatalogService.getAllPlans({
+      includeInactive: Boolean(options?.includeInactive),
+    });
+    return managed
+      .filter((p) => p.category === 'vip')
+      .sort((a, b) => a.priority - b.priority)
+      .map((item) => {
+        const subPlan = item.planKey as SubscriptionPlan;
+        return {
+          id: subPlan,
+          plan: subPlan,
+          name: item.name || PLAN_NAMES[subPlan],
+          durationDays: item.durationDays || PLAN_DURATIONS[subPlan],
+          duration_days: item.durationDays || PLAN_DURATIONS[subPlan],
+          durationLabel: item.durationLabel,
+          priceRupees: item.priceRupees,
+          price_inr: item.priceRupees,
+          originalPriceRupees: item.originalPriceRupees ?? null,
+          badgeLabel: item.badgeLabel || '',
+          badgeColor: item.badgeColor || '#F5C518',
+          isActive: item.isActive,
+          priority: item.priority,
+          description: item.description || PLAN_DESCRIPTIONS[subPlan],
+          is_popular: subPlan === '3_MONTHS' || /popular/i.test(item.badgeLabel || ''),
+          benefits: item.benefits,
+        };
+      });
   },
 
   async getPlanConfig(plan: SubscriptionPlan): Promise<PlanConfig> {
-    const plans = await this.getPlans();
+    const plans = await this.getPlans({ includeInactive: true });
     const found = plans.find(p => p.id === plan);
     if (!found) {
       const err = new Error(`Invalid subscription plan: ${plan}`);

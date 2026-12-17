@@ -7,6 +7,7 @@ import {
   WatchPassStatus,
 } from '../repositories/watchPassRepository.js';
 import { contentRepository } from '../repositories/contentRepository.js';
+import { planCatalogService } from './planCatalogService.js';
 
 export interface WatchPassPlanConfig {
   id: string;
@@ -15,6 +16,11 @@ export interface WatchPassPlanConfig {
   durationLabel: string;
   durationDays: number;
   priceRupees: number;
+  originalPriceRupees?: number | null;
+  badgeLabel?: string;
+  badgeColor?: string;
+  isActive?: boolean;
+  priority?: number;
   maxResolution: '720p' | '1080p';
   downloadAllowed: boolean;
   maxDevices: number;
@@ -83,107 +89,47 @@ export const watchPassService = {
    * Return dynamic plan pricing configured by the Administrator in app_settings.
    * Exactly 4 standard plans: 24H, 3D, 7D, 15D.
    */
-  async getPlans(): Promise<WatchPassPlanConfig[]> {
-    const settings = await adminService.getSettings();
-    const p24 = parseInt(settings.watch_pass_price_24h || '19', 10);
-    const p3d = parseInt(settings.watch_pass_price_3d || '29', 10);
-    const p7d = parseInt(settings.watch_pass_price_7d || '44', 10);
-    const p15d = parseInt(settings.watch_pass_price_15d || '69', 10);
+  async getPlans(options?: { includeInactive?: boolean }): Promise<WatchPassPlanConfig[]> {
+    const managed = await planCatalogService.getAllPlans({
+      includeInactive: Boolean(options?.includeInactive),
+    });
+    const passItems = managed
+      .filter((p) => p.category === 'watch_pass')
+      .sort((a, b) => a.priority - b.priority);
 
-    return [
-      {
-        id: 'PASS_24H',
-        plan: 'PASS_24H',
-        name: PLAN_NAME_MAP.PASS_24H,
-        durationLabel: '24 Hours',
-        durationDays: 1,
-        priceRupees: isNaN(p24) ? 19 : p24,
-        maxResolution: '720p',
-        downloadAllowed: false,
-        maxDevices: WATCH_PASS_DEVICE_LIMITS.PASS_24H.maxDevices,
-        allowedDevicesLabel: WATCH_PASS_DEVICE_LIMITS.PASS_24H.allowedDevicesLabel,
-        allowedDeviceTypes: WATCH_PASS_DEVICE_LIMITS.PASS_24H.allowedDeviceTypes,
-        description: PLAN_DESC_MAP.PASS_24H,
-        highlight: 'Quick Access',
-        benefits: [
-          '24 Hours Access',
-          'HD 720p',
-          '1 Device',
-          'Unlimited eligible catalog streaming',
-          'No Download',
-        ],
-      },
-      {
-        id: 'PASS_3D',
-        plan: 'PASS_3D',
-        name: PLAN_NAME_MAP.PASS_3D,
-        durationLabel: '3 Days',
-        durationDays: 3,
-        priceRupees: isNaN(p3d) ? 29 : p3d,
-        maxResolution: '720p',
-        downloadAllowed: false,
-        maxDevices: WATCH_PASS_DEVICE_LIMITS.PASS_3D.maxDevices,
-        allowedDevicesLabel: WATCH_PASS_DEVICE_LIMITS.PASS_3D.allowedDevicesLabel,
-        allowedDeviceTypes: WATCH_PASS_DEVICE_LIMITS.PASS_3D.allowedDeviceTypes,
-        description: PLAN_DESC_MAP.PASS_3D,
-        highlight: 'Weekend Favorite',
-        benefits: [
-          '3 Days Access',
-          'HD 720p',
-          '1 Device',
-          'No Download',
-        ],
-      },
-      {
-        id: 'PASS_7D',
-        plan: 'PASS_7D',
-        name: PLAN_NAME_MAP.PASS_7D,
-        durationLabel: '7 Days',
-        durationDays: 7,
-        priceRupees: isNaN(p7d) ? 44 : p7d,
-        maxResolution: '1080p',
-        downloadAllowed: true,
-        maxDevices: WATCH_PASS_DEVICE_LIMITS.PASS_7D.maxDevices,
-        allowedDevicesLabel: WATCH_PASS_DEVICE_LIMITS.PASS_7D.allowedDevicesLabel,
-        allowedDeviceTypes: WATCH_PASS_DEVICE_LIMITS.PASS_7D.allowedDeviceTypes,
-        description: PLAN_DESC_MAP.PASS_7D,
-        popular: true,
-        highlight: 'Recommended',
-        benefits: [
-          '7 Days Access',
-          'Full HD 1080p',
-          'Download Available',
-          '2 Devices',
-          '1 Tablet + 1 TV',
-        ],
-      },
-      {
-        id: 'PASS_15D',
-        plan: 'PASS_15D',
-        name: PLAN_NAME_MAP.PASS_15D,
-        durationLabel: '15 Days',
-        durationDays: 15,
-        priceRupees: isNaN(p15d) ? 69 : p15d,
-        maxResolution: '1080p',
-        downloadAllowed: true,
-        maxDevices: WATCH_PASS_DEVICE_LIMITS.PASS_15D.maxDevices,
-        allowedDevicesLabel: WATCH_PASS_DEVICE_LIMITS.PASS_15D.allowedDevicesLabel,
-        allowedDeviceTypes: WATCH_PASS_DEVICE_LIMITS.PASS_15D.allowedDeviceTypes,
-        description: PLAN_DESC_MAP.PASS_15D,
-        highlight: 'Best Value',
-        benefits: [
-          '15 Days Access',
-          'Full HD 1080p',
-          'Download Available',
-          '3 Devices',
-          '2 Tablets + 1 TV',
-        ],
-      },
-    ];
+    return passItems.map((item) => {
+      const planKey = item.planKey as WatchPassPlan;
+      const limits = WATCH_PASS_DEVICE_LIMITS[planKey] || WATCH_PASS_DEVICE_LIMITS.PASS_24H;
+      const isPopular =
+        planKey === 'PASS_7D' || /popular|recommended/i.test(item.badgeLabel || '');
+      return {
+        id: item.planKey,
+        plan: planKey,
+        name: item.name,
+        durationLabel: item.durationLabel || `${item.durationDays} Days`,
+        durationDays: item.durationDays,
+        priceRupees: item.priceRupees,
+        originalPriceRupees: item.originalPriceRupees ?? null,
+        badgeLabel: item.badgeLabel || '',
+        badgeColor: item.badgeColor || '#10B981',
+        isActive: item.isActive,
+        priority: item.priority,
+        maxResolution: (item.maxResolution === '1080p' || item.durationDays >= 7) ? '1080p' : '720p',
+        downloadAllowed: item.downloadAllowed ?? (item.durationDays >= 7),
+        maxDevices: item.maxDevices ?? limits.maxDevices,
+        allowedDevicesLabel: item.allowedDevicesLabel || limits.allowedDevicesLabel,
+        allowedDeviceTypes: item.allowedDeviceTypes || limits.allowedDeviceTypes,
+        description: item.description || PLAN_DESC_MAP[planKey] || 'FLOPSHOW Watch Pass',
+        popular: isPopular,
+        highlight: item.badgeLabel || undefined,
+        benefits: item.benefits?.length ? item.benefits : ['Unlimited movies & web series'],
+      };
+    });
   },
 
   async getPlanConfig(plan: WatchPassPlan): Promise<WatchPassPlanConfig> {
-    const plans = await this.getPlans();
+    // Always check including inactive plans so existing PASS_15D owners/renewals remain intact
+    const plans = await this.getPlans({ includeInactive: true });
     const found = plans.find(p => p.plan === plan);
     if (found) return found;
 

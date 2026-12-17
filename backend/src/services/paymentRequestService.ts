@@ -15,6 +15,7 @@ import { subscriptionService } from './subscriptionService.js';
 import { watchPassService } from './watchPassService.js';
 import { promoService } from './promoService.js';
 import { telegramService } from './telegramService.js';
+import { customizationConfigService } from './customizationConfigService.js';
 
 export interface PublicPaymentConfig {
   upiId: string;
@@ -119,20 +120,35 @@ export const paymentRequestService = {
     let planId: string | null = data.planId || null;
     let planName: string | null = data.planName || null;
     let numRupees = 0;
+    let upgradeOfferNote: string | null = null;
+    let promoCategory: 'single_title' | 'watch_pass' | 'vip' | 'all' = 'all';
 
     // Resolve product details and authoritative backend price
     if (productType === 'SUBSCRIPTION' || (planId && ['MONTHLY', '3_MONTHS', 'YEARLY', 'WEEKLY'].includes(planId))) {
       productType = 'SUBSCRIPTION';
+      promoCategory = 'vip';
       const subPlan = (planId || 'MONTHLY') as SubscriptionPlan;
       const planConfig = await subscriptionService.getPlanConfig(subPlan);
       planId = subPlan;
       planName = planConfig.name;
       numRupees = planConfig.priceRupees;
 
+      if (subPlan === 'MONTHLY' || subPlan === '3_MONTHS' || subPlan === 'YEARLY') {
+        const upgradeOffer = await customizationConfigService
+          .getUpgradeOfferForUser(userId, subPlan)
+          .catch(() => null);
+        if (upgradeOffer?.eligible && upgradeOffer.discountRupees > 0) {
+          numRupees = upgradeOffer.finalVipPriceRupees;
+          planName = `${planConfig.name} (Upgrade Offer -₹${upgradeOffer.discountRupees})`;
+          upgradeOfferNote = `SINGLE-TITLE UPGRADE OFFER: Original ₹${upgradeOffer.originalVipPriceRupees} -> Final ₹${numRupees} (-₹${upgradeOffer.discountRupees} credited)`;
+        }
+      }
+
       // Stackable VIP plans: allow purchasing/renewing even while another subscription is active
       // (approval extends end_date from existing active end_date if still active)
     } else if (productType === 'WATCH_PASS' || (planId && ['PASS_24H', 'PASS_3D', 'PASS_7D', 'PASS_15D', 'PASS_30D'].includes(planId))) {
       productType = 'WATCH_PASS';
+      promoCategory = 'watch_pass';
       const passPlan = (planId || 'PASS_24H') as WatchPassPlan;
       const planConfig = await watchPassService.getPlanConfig(passPlan);
       planId = passPlan;
@@ -144,6 +160,7 @@ export const paymentRequestService = {
       }
     } else {
       // MOVIE or SERIES
+      promoCategory = 'single_title';
       if (data.contentId && typeof data.contentId === 'string' && data.contentId.trim()) {
         const targetContent = await contentRepository.findByIdOrSlug(data.contentId.trim());
         if (!targetContent) {
@@ -164,12 +181,12 @@ export const paymentRequestService = {
     const originalPriceRupees = numRupees;
     let appliedPromoCode: string | null = null;
     let discountPercentApplied: number | null = null;
-    let promoAdminNote: string | null = null;
+    let promoAdminNote: string | null = upgradeOfferNote;
 
     // Apply promo code discount if provided and valid (Requirement 3: strict validation)
     if (data.promoCode && typeof data.promoCode === 'string' && data.promoCode.trim()) {
       try {
-        const promoRes = await promoService.validatePromoForCheckout(userId, data.promoCode.trim(), originalPriceRupees);
+        const promoRes = await promoService.validatePromoForCheckout(userId, data.promoCode.trim(), originalPriceRupees, promoCategory);
         if (promoRes.valid && promoRes.discountAmountRupees > 0) {
           numRupees = promoRes.finalAmountRupees;
           appliedPromoCode = promoRes.code;

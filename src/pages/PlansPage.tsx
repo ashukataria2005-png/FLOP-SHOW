@@ -25,11 +25,13 @@ export interface WatchPassPlanTemplate {
   durationDays: number;
   durationLabel?: string;
   priceRupees: number;
+  originalPriceRupees?: number | null;
+  badgeLabel?: string;
   description?: string;
-  maxResolution: string;
-  downloadAllowed: boolean;
-  maxDevices: number;
-  allowedDevicesLabel: string;
+  maxResolution?: string;
+  downloadAllowed?: boolean;
+  maxDevices?: number;
+  allowedDevicesLabel?: string;
   allowedDeviceTypes?: string[];
   highlight?: string;
   popular?: boolean;
@@ -68,17 +70,6 @@ const DEFAULT_WATCH_PASS_PLANS: WatchPassPlanTemplate[] = [
     allowedDevicesLabel: '1 Tablet + 1 TV',
     highlight: 'Most Popular',
     popular: true,
-  },
-  {
-    plan: 'PASS_15D',
-    name: '15 Days Pass',
-    durationDays: 15,
-    priceRupees: 89,
-    maxResolution: '1080p',
-    downloadAllowed: true,
-    maxDevices: 3,
-    allowedDevicesLabel: '2 Tablets + 1 TV',
-    highlight: 'Best Value',
   }
 ];
 
@@ -91,6 +82,8 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
     defaultMoviePrice,
     defaultSeriesPrice,
     currencySymbol,
+    upgradeOfferStatus,
+    openUpgradeOffer,
     refreshMonetizationConfig,
   } = useApp();
   const [watchPassPlans, setWatchPassPlans] = useState<WatchPassPlanTemplate[]>(
@@ -140,6 +133,47 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
           Choose How You Stream
         </h1>
       </div>
+
+      {upgradeOfferStatus?.eligible && (
+        <div
+          onClick={openUpgradeOffer}
+          style={{
+            marginBottom: '16px',
+            padding: '12px 16px',
+            borderRadius: '14px',
+            backgroundColor: 'rgba(16, 185, 129, 0.12)',
+            border: '1px solid rgba(16, 185, 129, 0.4)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            cursor: 'pointer',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 900, color: '#34D399' }}>
+              Upgrade Offer Unlocked: {upgradeOfferStatus.targetPlanName} for {currencySymbol}{upgradeOfferStatus.finalVipPriceRupees}{' '}
+              <del style={{ color: '#9CA3AF', fontWeight: 600 }}>{currencySymbol}{upgradeOfferStatus.originalVipPriceRupees}</del>
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#D1D5DB', marginTop: '2px' }}>
+              {currencySymbol}{upgradeOfferStatus.discountRupees} deducted from your recent unlock ({upgradeOfferStatus.purchaseTitle || 'Single Title'}). Compare vs {upgradeOfferStatus.comparisonPassName}!
+            </div>
+          </div>
+          <span
+            style={{
+              padding: '7px 14px',
+              borderRadius: '999px',
+              backgroundColor: '#34D399',
+              color: '#000000',
+              fontSize: '12px',
+              fontWeight: 900,
+            }}
+          >
+            View Offer
+          </span>
+        </div>
+      )}
 
       {/* 3 Single-Open Collapsible Accordion Sections (all collapsed by default) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -358,14 +392,17 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                         <span style={{ fontSize: '12.5px', fontWeight: 800, color: isPopular ? '#F5C518' : '#FFFFFF' }}>
                           {plan.name}
                         </span>
-                        {plan.highlight && (
+                        {(plan.badgeLabel || plan.highlight) && (
                           <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '6px', backgroundColor: 'rgba(245,197,24,0.18)', color: '#F5C518' }}>
-                            {plan.highlight}
+                            {plan.badgeLabel || plan.highlight}
                           </span>
                         )}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginBottom: '8px' }}>
                         <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{plan.priceRupees}</span>
+                        {plan.originalPriceRupees && plan.originalPriceRupees > plan.priceRupees && (
+                          <del style={{ fontSize: '12px', color: '#9CA3AF' }}>{currencySymbol}{plan.originalPriceRupees}</del>
+                        )}
                         <span style={{ fontSize: '11px', color: '#9CA3AF' }}>/ {plan.durationDays}d</span>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#D1D5DB' }}>
@@ -448,7 +485,16 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
               {subscriptionPlans.filter(sub => sub.id !== 'WEEKLY').map(sub => {
                 const is3Months = sub.id === '3_MONTHS';
                 const isYearly = sub.id === 'YEARLY';
-                const badgeText = is3Months ? 'Popular' : isYearly ? 'Best Value' : null;
+                const hasUpgradeCredit = Boolean(upgradeOfferStatus?.eligible && upgradeOfferStatus.targetPlanId === sub.id);
+                const livePrice = hasUpgradeCredit && upgradeOfferStatus
+                  ? upgradeOfferStatus.finalVipPriceRupees
+                  : sub.priceRupees;
+                const strikePrice = hasUpgradeCredit && upgradeOfferStatus
+                  ? upgradeOfferStatus.originalVipPriceRupees
+                  : (sub.originalPriceRupees && sub.originalPriceRupees > sub.priceRupees ? sub.originalPriceRupees : null);
+                const badgeText = hasUpgradeCredit && upgradeOfferStatus
+                  ? `₹${upgradeOfferStatus.discountRupees} Off`
+                  : (sub.badgeLabel || (is3Months ? 'Popular' : isYearly ? 'Best Value' : null));
                 return (
                   <div
                     key={sub.id}
@@ -478,8 +524,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
                           </span>
                         )}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{sub.priceRupees}</span>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginBottom: '8px' }}>
+                        <span style={{ fontSize: '22px', fontWeight: 900, color: '#FFFFFF' }}>{currencySymbol}{livePrice}</span>
+                        {strikePrice && (
+                          <del style={{ fontSize: '12px', color: '#9CA3AF' }}>{currencySymbol}{strikePrice}</del>
+                        )}
                         <span style={{ fontSize: '11px', color: '#9CA3AF' }}>/ {sub.durationDays}d</span>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#D1D5DB' }}>

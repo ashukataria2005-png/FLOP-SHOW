@@ -29,7 +29,8 @@ import {
   Sparkles,
   Calendar,
   Zap,
-  Ticket
+  Ticket,
+  MessageSquarePlus
 } from 'lucide-react';
 
 
@@ -67,6 +68,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
     clearSearchHistory,
     myList,
     toggleMyList,
+    upgradeOfferStatus,
+    openUpgradeOffer,
+    openRequestModal,
     showToast
   } = useApp();
 
@@ -644,6 +648,62 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
               </div>
               <ChevronRight size={17} color="var(--text-muted)" />
             </button>
+
+            <button
+              onClick={openRequestModal}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                width: '100%',
+                padding: '11px 14px',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                color: '#FFFFFF'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <MessageSquarePlus size={17} color="#34D399" />
+                <span style={{ fontSize: '14px', fontWeight: 600 }}>Request Movie / Series</span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 800,
+                    padding: '2px 7px',
+                    borderRadius: '999px',
+                    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                    color: '#34D399',
+                    border: '1px solid rgba(16, 185, 129, 0.35)'
+                  }}
+                >
+                  ~1 Hr Add
+                </span>
+              </div>
+              <ChevronRight size={17} color="var(--text-muted)" />
+            </button>
+
+            {upgradeOfferStatus?.eligible && (
+              <button
+                onClick={openUpgradeOffer}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  padding: '11px 14px',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                  backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                  color: '#FFFFFF'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Sparkles size={17} color="#34D399" />
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#34D399' }}>
+                    VIP Upgrade Discount (₹{upgradeOfferStatus.finalVipPriceRupees})
+                  </span>
+                </div>
+                <ChevronRight size={17} color="#34D399" />
+              </button>
+            )}
 
             <button
               onClick={() => setActiveSection('settings')}

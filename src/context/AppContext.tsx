@@ -3,6 +3,20 @@ import { User, WatchProgress } from '../types/user';
 import { WalletTransaction, PurchaseRecord } from '../types/transaction';
 import { ContentItem, Episode } from '../types/content';
 import { FooterConfig, DEFAULT_FOOTER_CONFIG, normalizeFooterConfig } from '../types/footer';
+import {
+  ManagedPlanItem,
+  FreeEpisodesConfig,
+  DetailsLayoutBlock,
+  BottomNavItemConfig,
+  StartupSplashConfig,
+  UpgradeOfferConfig,
+  UpgradeOfferUserStatus,
+  DEFAULT_FREE_EPISODES_CONFIG,
+  DEFAULT_DETAILS_LAYOUT,
+  DEFAULT_BOTTOM_NAV,
+  DEFAULT_STARTUP_SPLASH,
+  DEFAULT_UPGRADE_OFFER,
+} from '../utils/customizationConfig';
 import { GUEST_USER } from '../data/initialData';
 import { loadFromStorage, saveToStorage } from '../utils/storage';
 import { formatCurrentDate } from '../utils/formatters';
@@ -280,6 +294,22 @@ interface AppContextType {
   cashfreeEnvironment: 'production' | 'sandbox';
   footerConfig: FooterConfig;
   setFooterConfig: React.Dispatch<React.SetStateAction<FooterConfig>>;
+  freeEpisodesConfig: FreeEpisodesConfig;
+  getFreeEpisodeCount: (item?: ContentItem | null) => number;
+  isEpisodeFree: (item?: ContentItem | null, episodeIndex?: number) => boolean;
+  detailsPageLayout: DetailsLayoutBlock[];
+  bottomNavConfig: BottomNavItemConfig[];
+  startupSplashConfig: StartupSplashConfig;
+  upgradeOfferConfig: UpgradeOfferConfig;
+  upgradeOfferStatus: UpgradeOfferUserStatus | null;
+  refreshUpgradeOffer: () => Promise<UpgradeOfferUserStatus | null>;
+  isUpgradeOfferOpen: boolean;
+  openUpgradeOffer: () => void;
+  closeUpgradeOffer: () => void;
+  isRequestModalOpen: boolean;
+  openRequestModal: () => void;
+  closeRequestModal: () => void;
+  plansCatalog: ManagedPlanItem[];
   isInlinePlayerActive: boolean;
   setIsInlinePlayerActive: React.Dispatch<React.SetStateAction<boolean>>;
   watchPassInitialPlan: 'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D';
@@ -301,6 +331,10 @@ interface AppContextType {
     name: string;
     durationDays: number;
     priceRupees: number;
+    originalPriceRupees?: number | null;
+    badgeLabel?: string;
+    badgeColor?: string;
+    description?: string;
     maxResolution?: string;
     downloadAllowed?: boolean;
     maxDevices?: number;
@@ -313,6 +347,9 @@ interface AppContextType {
     name: string;
     durationDays: number;
     priceRupees: number;
+    originalPriceRupees?: number | null;
+    badgeLabel?: string;
+    badgeColor?: string;
     description: string;
   }>;
   activeSubscription: {
@@ -496,7 +533,125 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const cached = loadFromStorage<FooterConfig | null>('flopshow_footer_config_v1', null);
     return cached ? normalizeFooterConfig(cached) : DEFAULT_FOOTER_CONFIG;
   });
+  const [freeEpisodesConfig, setFreeEpisodesConfig] = useState<FreeEpisodesConfig>(() =>
+    loadFromStorage<FreeEpisodesConfig>('flopshow_free_episodes_v1', DEFAULT_FREE_EPISODES_CONFIG)
+  );
+  const [detailsPageLayout, setDetailsPageLayout] = useState<DetailsLayoutBlock[]>(() => {
+    const cached = loadFromStorage<DetailsLayoutBlock[]>('flopshow_details_layout_v1', []);
+    return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_DETAILS_LAYOUT;
+  });
+  const [bottomNavConfig, setBottomNavConfig] = useState<BottomNavItemConfig[]>(() => {
+    const cached = loadFromStorage<BottomNavItemConfig[]>('flopshow_bottom_nav_v1', []);
+    return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_BOTTOM_NAV;
+  });
+  const [startupSplashConfig, setStartupSplashConfig] = useState<StartupSplashConfig>(() =>
+    loadFromStorage<StartupSplashConfig>('flopshow_startup_splash_v1', DEFAULT_STARTUP_SPLASH)
+  );
+  const [upgradeOfferConfig, setUpgradeOfferConfig] = useState<UpgradeOfferConfig>(() =>
+    loadFromStorage<UpgradeOfferConfig>('flopshow_upgrade_offer_cfg_v1', DEFAULT_UPGRADE_OFFER)
+  );
+  const [upgradeOfferStatus, setUpgradeOfferStatus] = useState<UpgradeOfferUserStatus | null>(null);
+  const [isUpgradeOfferOpen, setIsUpgradeOfferOpen] = useState(false);
+  const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
+  const [plansCatalog, setPlansCatalog] = useState<ManagedPlanItem[]>(() =>
+    loadFromStorage<ManagedPlanItem[]>('flopshow_plans_catalog_v1', [])
+  );
   const [isInlinePlayerActive, setIsInlinePlayerActive] = useState(false);
+
+  const openUpgradeOffer = () => {
+    setIsUpgradeOfferOpen(true);
+  };
+  const closeUpgradeOffer = () => {
+    setIsUpgradeOfferOpen(false);
+  };
+  const openRequestModal = () => {
+    if (!isAuthenticated) {
+      showToast('Please sign in to request a movie or series.', 'info');
+      setActiveModal('auth');
+      return;
+    }
+    setIsRequestModalOpen(true);
+  };
+  const closeRequestModal = () => {
+    setIsRequestModalOpen(false);
+  };
+
+  const applyPublicCustomizationSettings = (pub: {
+    freeEpisodesConfig?: FreeEpisodesConfig;
+    detailsPageLayout?: DetailsLayoutBlock[];
+    bottomNavConfig?: BottomNavItemConfig[];
+    startupSplashConfig?: StartupSplashConfig;
+    upgradeOfferConfig?: UpgradeOfferConfig;
+    plansCatalog?: ManagedPlanItem[];
+  }) => {
+    if (pub.freeEpisodesConfig) {
+      setFreeEpisodesConfig(pub.freeEpisodesConfig);
+      saveToStorage('flopshow_free_episodes_v1', pub.freeEpisodesConfig);
+    }
+    if (Array.isArray(pub.detailsPageLayout) && pub.detailsPageLayout.length > 0) {
+      setDetailsPageLayout(pub.detailsPageLayout);
+      saveToStorage('flopshow_details_layout_v1', pub.detailsPageLayout);
+    }
+    if (Array.isArray(pub.bottomNavConfig) && pub.bottomNavConfig.length > 0) {
+      setBottomNavConfig(pub.bottomNavConfig);
+      saveToStorage('flopshow_bottom_nav_v1', pub.bottomNavConfig);
+    }
+    if (pub.startupSplashConfig) {
+      setStartupSplashConfig(pub.startupSplashConfig);
+      saveToStorage('flopshow_startup_splash_v1', pub.startupSplashConfig);
+    }
+    if (pub.upgradeOfferConfig) {
+      setUpgradeOfferConfig(pub.upgradeOfferConfig);
+      saveToStorage('flopshow_upgrade_offer_cfg_v1', pub.upgradeOfferConfig);
+    }
+    if (Array.isArray(pub.plansCatalog) && pub.plansCatalog.length > 0) {
+      setPlansCatalog(pub.plansCatalog);
+      saveToStorage('flopshow_plans_catalog_v1', pub.plansCatalog);
+      const activePasses = pub.plansCatalog
+        .filter(p => p.category === 'watch_pass' && p.isActive)
+        .sort((a, b) => a.priority - b.priority)
+        .map(p => ({
+          plan: p.id,
+          name: p.name,
+          durationDays: p.durationDays,
+          priceRupees: p.priceRupees,
+          originalPriceRupees: p.originalPriceRupees ?? null,
+          badgeLabel: p.badgeLabel || undefined,
+          badgeColor: p.badgeColor || undefined,
+          description: p.description,
+          maxResolution: p.maxResolution,
+          downloadAllowed: p.downloadAllowed,
+          maxDevices: p.maxDevices,
+          allowedDevicesLabel: p.allowedDevicesLabel,
+          popular: p.id === 'PASS_7D',
+          highlight: p.badgeLabel || undefined,
+        }));
+      if (activePasses.length > 0) {
+        setWatchPassPlans(activePasses);
+        saveToStorage('flopshow_watch_pass_plans_v1', activePasses);
+      }
+      const activeVip = pub.plansCatalog
+        .filter(p => p.category === 'vip' && p.isActive)
+        .sort((a, b) => a.priority - b.priority)
+        .map(p => ({
+          id: p.id as 'MONTHLY' | '3_MONTHS' | 'YEARLY' | 'WEEKLY',
+          name: p.name,
+          durationDays: p.durationDays,
+          priceRupees: p.priceRupees,
+          originalPriceRupees: p.originalPriceRupees ?? null,
+          badgeLabel: p.badgeLabel || undefined,
+          badgeColor: p.badgeColor || undefined,
+          description: p.description,
+        }));
+      if (activeVip.length > 0) {
+        setSubscriptionPlans(activeVip);
+      }
+      const singleMovie = pub.plansCatalog.find(p => p.id === 'SINGLE_MOVIE');
+      const singleSeries = pub.plansCatalog.find(p => p.id === 'SINGLE_SERIES');
+      if (singleMovie && singleMovie.isActive) setDefaultMoviePrice(singleMovie.priceRupees);
+      if (singleSeries && singleSeries.isActive) setDefaultSeriesPrice(singleSeries.priceRupees);
+    }
+  };
 
   const openMobileMenu = () => setIsMobileMenuOpen(true);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
@@ -543,7 +698,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Lock background page scrolling strictly while a modal, mobile menu, or fullscreen player is open
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    if (activeModal !== null || isMobileMenuOpen || Boolean(activeMediaSource)) {
+    if (activeModal !== null || isMobileMenuOpen || isRequestModalOpen || isUpgradeOfferOpen || Boolean(activeMediaSource)) {
       document.body.style.overflow = 'hidden';
       document.documentElement.style.overflow = 'hidden';
       return () => {
@@ -702,6 +857,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     name: string;
     durationDays: number;
     priceRupees: number;
+    originalPriceRupees?: number | null;
+    badgeLabel?: string;
+    badgeColor?: string;
+    description?: string;
     maxResolution?: string;
     downloadAllowed?: boolean;
     maxDevices?: number;
@@ -743,17 +902,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       popular: true,
       highlight: 'Most Popular',
     },
-    {
-      plan: 'PASS_15D',
-      name: '15 Days Pass',
-      durationDays: 15,
-      priceRupees: 89,
-      maxResolution: '1080p',
-      downloadAllowed: true,
-      maxDevices: 3,
-      allowedDevicesLabel: '2 Tablets + 1 TV',
-      highlight: 'Best Value',
-    },
   ];
 
   const [watchPassPlans, setWatchPassPlans] = useState(() => {
@@ -766,6 +914,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     name: string;
     durationDays: number;
     priceRupees: number;
+    originalPriceRupees?: number | null;
+    badgeLabel?: string;
+    badgeColor?: string;
     description: string;
   }> = [
       { id: 'MONTHLY', name: 'Monthly Plan', durationDays: 30, priceRupees: 89, description: '30 days full catalog access with HD & 1080p playback.' },
@@ -778,6 +929,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     name: string;
     durationDays: number;
     priceRupees: number;
+    originalPriceRupees?: number | null;
+    badgeLabel?: string;
+    badgeColor?: string;
     description: string;
   }>>(DEFAULT_SUBSCRIPTION_PLANS);
   const [activeSubscription, setActiveSubscription] = useState<any>(() => {
@@ -860,6 +1014,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               name: p.name || defaultRef.name,
               durationDays: !isNaN(numDays) && numDays > 0 ? numDays : defaultRef.durationDays,
               priceRupees: !isNaN(numPrice) && numPrice >= 0 ? numPrice : defaultRef.priceRupees,
+              originalPriceRupees: p.originalPriceRupees ?? null,
+              badgeLabel: p.badgeLabel || undefined,
+              badgeColor: p.badgeColor || undefined,
               description: p.description || defaultRef.description
             };
           });
@@ -1116,6 +1273,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setFooterConfig(normFooter);
             saveToStorage('flopshow_footer_config_v1', normFooter);
           }
+          applyPublicCustomizationSettings(pub);
         }),
         4000
       ),
@@ -1524,6 +1682,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setFooterConfig(normFooter);
             saveToStorage('flopshow_footer_config_v1', normFooter);
           }
+          applyPublicCustomizationSettings(pubRes.value);
         }
       }
 
@@ -1653,10 +1812,38 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (Array.isArray(backendPurchases)) {
         setPurchases(mapBackendPurchasesToLocal(backendPurchases));
       }
+      if (isAuthenticated && !hasActiveSubscription) {
+        void refreshUpgradeOffer();
+      }
     } catch {
       // Keep existing purchases on network error
     }
   };
+
+  const refreshUpgradeOffer = async (): Promise<UpgradeOfferUserStatus | null> => {
+    if (!isAuthenticated || hasActiveSubscription) {
+      setUpgradeOfferStatus(null);
+      return null;
+    }
+    try {
+      const res = await api.payments.getUpgradeOffer();
+      if (res?.offer) {
+        setUpgradeOfferStatus(res.offer);
+        return res.offer;
+      }
+    } catch {
+      // Non-fatal
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && !hasActiveSubscription) {
+      void refreshUpgradeOffer();
+    } else {
+      setUpgradeOfferStatus(null);
+    }
+  }, [isAuthenticated, user?.id, hasActiveSubscription]);
 
   // Background tab / bfcache resume recovery + proactive session/entitlement refresh
   useEffect(() => {
@@ -1783,6 +1970,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPendingSubscription(null);
     setHasActiveSubscription(false);
     setEntitlementLoading(false);
+    setUpgradeOfferStatus(null);
+    setIsUpgradeOfferOpen(false);
+    setIsRequestModalOpen(false);
     clearCachedEntitlement(user?.id);
     purgeUserStorage(user?.id, true);
     setActiveModal(null);
@@ -1935,6 +2125,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPendingSubscription(null);
     setHasActiveSubscription(false);
     setEntitlementLoading(false);
+    setUpgradeOfferStatus(null);
+    setIsUpgradeOfferOpen(false);
+    setIsRequestModalOpen(false);
     clearCachedEntitlement(user?.id);
     purgeUserStorage(user?.id, true);
     saveToStorage('flops_user', GUEST_USER);
@@ -2122,6 +2315,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
+  const getFreeEpisodeCount = (item?: ContentItem | null): number => {
+    if (!item || item.type !== 'series') return 0;
+    if (typeof item.freeEpisodesLimit === 'number' && !isNaN(item.freeEpisodesLimit)) {
+      return Math.max(0, Math.floor(item.freeEpisodesLimit));
+    }
+    const overrides = freeEpisodesConfig?.seriesOverrides || {};
+    const tmdb = item.tmdbId ? String(item.tmdbId).trim() : '';
+    const slug = (item as any).slug ? String((item as any).slug).trim() : '';
+    const matched =
+      overrides[item.id] ||
+      (slug ? overrides[slug] : undefined) ||
+      (tmdb ? overrides[tmdb] : undefined) ||
+      (tmdb ? overrides[`tmdb-tv-${tmdb}`] : undefined);
+    if (matched && typeof matched.freeEpisodes === 'number') {
+      return Math.max(0, Math.floor(matched.freeEpisodes));
+    }
+    return Math.max(0, Math.floor(freeEpisodesConfig?.globalFreeEpisodes || 0));
+  };
+
+  const isEpisodeFree = (item?: ContentItem | null, episodeIndex?: number): boolean => {
+    if (!item) return false;
+    if (item.isFree || item.price === 0) return true;
+    if (item.type !== 'series') return false;
+    const limit = getFreeEpisodeCount(item);
+    if (limit <= 0) return false;
+    if (typeof episodeIndex !== 'number' || episodeIndex < 0) return false;
+    return episodeIndex < limit;
+  };
+
   const canWatch = (item?: ContentItem | null): boolean => {
     if (!plansEnabled) return true;
     if (!item) return false;
@@ -2198,6 +2420,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       showToast(`Unlocked "${item.title}" for 1 Month! Enjoy streaming.`, 'success');
+      void refreshUpgradeOffer().then(offer => {
+        if (offer?.eligible && typeof window !== 'undefined') {
+          const shownKey = `flopshow_upgrade_offer_shown_${offer.purchaseId || item.id}`;
+          if (!sessionStorage.getItem(shownKey)) {
+            sessionStorage.setItem(shownKey, '1');
+            setTimeout(() => setIsUpgradeOfferOpen(true), 450);
+          }
+        }
+      });
       return { success: true, message: 'Purchase complete.' };
     } catch (err: any) {
       if (err.status === 409) {
@@ -2475,7 +2706,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           return;
         }
         if (plansEnabled && (err?.code === 'PURCHASE_REQUIRED' || err?.status === 403)) {
-          if (!skipOwnershipCheck && !isOwned(content.id) && !content.isFree) {
+          const allFlatEps = (content.seasons || []).flatMap(s => s.episodes || []);
+          const currentEpId = ep?.id;
+          const epIdx = currentEpId ? allFlatEps.findIndex(e => e.id === currentEpId) : -1;
+          const freeEpAllowed = epIdx >= 0 ? isEpisodeFree(content, epIdx) : false;
+          if (!skipOwnershipCheck && !freeEpAllowed && !isOwned(content.id) && !content.isFree) {
             exitLandscapeFullscreen();
             showToast('Subscribe or get a Watch Pass to watch this title', 'info');
             openPlanSelector(content);
@@ -2766,6 +3001,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPlanSelectorTarget(null);
     setWatchPassTarget(null);
     setPurchaseTarget(null);
+    setIsUpgradeOfferOpen(false);
+    setIsRequestModalOpen(false);
     setIsInlinePlayerActive(false);
     if (activeMediaSource) {
       closePlayer();
@@ -2834,6 +3071,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         cashfreeEnvironment,
         footerConfig,
         setFooterConfig,
+        freeEpisodesConfig,
+        getFreeEpisodeCount,
+        isEpisodeFree,
+        detailsPageLayout,
+        bottomNavConfig,
+        startupSplashConfig,
+        upgradeOfferConfig,
+        upgradeOfferStatus,
+        refreshUpgradeOffer,
+        isUpgradeOfferOpen,
+        openUpgradeOffer,
+        closeUpgradeOffer,
+        isRequestModalOpen,
+        openRequestModal,
+        closeRequestModal,
+        plansCatalog,
         isInlinePlayerActive,
         setIsInlinePlayerActive,
         watchPassInitialPlan,

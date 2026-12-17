@@ -12,6 +12,8 @@ import { getConfigRevisionSync } from '../services/configRevisionService.js';
 import { getOrLoadCached } from '../services/responseCacheService.js';
 import { footerConfigService } from '../services/footerConfigService.js';
 import { streamingServersService } from '../services/streamingServersService.js';
+import { customizationConfigService } from '../services/customizationConfigService.js';
+import { planCatalogService } from '../services/planCatalogService.js';
 
 export const contentRouter = Router();
 
@@ -365,10 +367,26 @@ contentRouter.get('/home-curation', async (req, res, next) => {
 contentRouter.get('/settings', async (req, res, next) => {
   try {
     await sendWithEtagAndRamCache(req, res, 'settings', async () => {
-      const [settings, footerConfig, streamingServers] = await Promise.all([
+      const [
+        settings,
+        footerConfig,
+        streamingServers,
+        freeEpisodesConfig,
+        detailsPageLayout,
+        bottomNavConfig,
+        startupSplashConfig,
+        upgradeOfferConfig,
+        plansCatalog,
+      ] = await Promise.all([
         adminService.getSettings(),
         footerConfigService.getFooterConfig(),
         streamingServersService.getPublicStreamingServers(),
+        customizationConfigService.getFreeEpisodesConfig(),
+        customizationConfigService.getDetailsLayout(),
+        customizationConfigService.getBottomNavConfig(),
+        customizationConfigService.getResolvedStartupSplash(),
+        customizationConfigService.getUpgradeOfferConfig(),
+        planCatalogService.getAllPlans({ includeInactive: false }),
       ]);
       const plansEnabled = settings.plans_enabled !== 'false';
       const rawApkUrl = (settings.apk_download_url || '').trim();
@@ -395,6 +413,12 @@ contentRouter.get('/settings', async (req, res, next) => {
         cashfreeEnvironment: settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production',
         footerConfig,
         streamingServers,
+        freeEpisodesConfig,
+        detailsPageLayout,
+        bottomNavConfig,
+        startupSplashConfig,
+        upgradeOfferConfig,
+        plansCatalog,
       };
     });
   } catch (err) {
@@ -427,10 +451,19 @@ contentRouter.get('/:idOrSlug', async (req, res, next) => {
       return;
     }
 
+    const freeEpisodesLimit = item.type === 'SERIES'
+      ? await customizationConfigService.getFreeEpisodeLimitForContent(item)
+      : 0;
     const finalRev = getConfigRevisionSync();
     res.setHeader('ETag', `W/"rev-${finalRev}-detail-${idOrSlug}"`);
     res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
-    res.json({ item: sanitizePublicContentRecord(item) });
+    res.json({
+      item: {
+        ...sanitizePublicContentRecord(item),
+        freeEpisodesLimit,
+      },
+      freeEpisodesLimit,
+    });
   } catch (err) {
     next(err);
   }

@@ -46,7 +46,20 @@ interface PromoCodeItem {
   discount_percent?: number;
   max_uses?: number | null;
   is_lifetime?: boolean | number;
+  campaign_type?: 'general' | 'weekend' | 'festival' | 'telegram';
+  active_days?: string[] | null;
+  badge_label?: string | null;
+  min_plan_category?: 'all' | 'single_title' | 'watch_pass' | 'vip';
 }
+
+const WEEKDAY_PILLS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+const CAMPAIGN_LABELS: Record<'general' | 'weekend' | 'festival' | 'telegram', string> = {
+  general: 'General',
+  weekend: 'Weekend Offer',
+  festival: 'Festival Special',
+  telegram: 'Telegram Members',
+};
 
 interface PromoRedemptionAuditItem {
   id: string;
@@ -95,6 +108,11 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
   const [presetDuration, setPresetDuration] = useState('30'); // 30, 90, 180
   const [customDays, setCustomDays] = useState('14');
   const [customExpiry, setCustomExpiry] = useState('');
+  const [campaignType, setCampaignType] = useState<'general' | 'weekend' | 'festival' | 'telegram'>('general');
+  const [activeDays, setActiveDays] = useState<string[]>([]);
+  const [badgeLabel, setBadgeLabel] = useState('');
+  const [minPlanCategory, setMinPlanCategory] = useState<'all' | 'single_title' | 'watch_pass' | 'vip'>('all');
+  const [campaignFilter, setCampaignFilter] = useState<'ALL' | 'weekend' | 'festival' | 'telegram' | 'general'>('ALL');
 
   // Edit Modal State
   const [editingPromo, setEditingPromo] = useState<PromoCodeItem | null>(null);
@@ -108,6 +126,10 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
   const [editPresetDuration, setEditPresetDuration] = useState('30');
   const [editCustomDays, setEditCustomDays] = useState('30');
   const [editCustomExpiry, setEditCustomExpiry] = useState('');
+  const [editCampaignType, setEditCampaignType] = useState<'general' | 'weekend' | 'festival' | 'telegram'>('general');
+  const [editActiveDays, setEditActiveDays] = useState<string[]>([]);
+  const [editBadgeLabel, setEditBadgeLabel] = useState('');
+  const [editMinPlanCategory, setEditMinPlanCategory] = useState<'all' | 'single_title' | 'watch_pass' | 'vip'>('all');
   const [updating, setUpdating] = useState(false);
 
   const fetchPromos = async () => {
@@ -152,6 +174,10 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
     setEditDiscountEnabled(Boolean(promo.discount_enabled));
     setEditDiscountPercent(String(promo.discount_percent || 20));
     setEditMaxUses(promo.max_uses ? String(promo.max_uses) : '');
+    setEditCampaignType((promo.campaign_type as any) || 'general');
+    setEditActiveDays(Array.isArray(promo.active_days) ? promo.active_days : []);
+    setEditBadgeLabel(promo.badge_label || '');
+    setEditMinPlanCategory((promo.min_plan_category as any) || 'all');
 
     if (promo.is_lifetime) {
       setEditValidityMode('lifetime');
@@ -193,7 +219,11 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
         visibility,
         discount_enabled: discountEnabled,
         discount_percent: discountEnabled ? Math.min(100, Math.max(1, parseInt(discountPercent) || 20)) : 0,
-        max_uses: maxUses.trim() ? Math.max(1, parseInt(maxUses) || 1) : null
+        max_uses: maxUses.trim() ? Math.max(1, parseInt(maxUses) || 1) : null,
+        campaign_type: campaignType,
+        active_days: activeDays.length > 0 ? activeDays : null,
+        badge_label: badgeLabel.trim() || null,
+        min_plan_category: minPlanCategory,
       };
 
       if (validityMode === 'lifetime') {
@@ -220,6 +250,10 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
       setValidityMode('preset');
       setPresetDuration('30');
       setCustomExpiry('');
+      setCampaignType('general');
+      setActiveDays([]);
+      setBadgeLabel('');
+      setMinPlanCategory('all');
       await fetchPromos();
     } catch (err: any) {
       showToast(err.message || 'Failed to create promo code.', 'error');
@@ -246,7 +280,11 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
         visibility: editVisibility,
         discount_enabled: editDiscountEnabled,
         discount_percent: editDiscountEnabled ? Math.min(100, Math.max(1, parseInt(editDiscountPercent) || 20)) : 0,
-        max_uses: editMaxUses.trim() ? Math.max(1, parseInt(editMaxUses) || 1) : null
+        max_uses: editMaxUses.trim() ? Math.max(1, parseInt(editMaxUses) || 1) : null,
+        campaign_type: editCampaignType,
+        active_days: editActiveDays.length > 0 ? editActiveDays : null,
+        badge_label: editBadgeLabel.trim() || null,
+        min_plan_category: editMinPlanCategory,
       };
 
       if (editValidityMode === 'lifetime') {
@@ -451,6 +489,64 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
           <h2 style={{ fontSize: '17px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
             Create New Promo Code
           </h2>
+        </div>
+
+        {/* 1-Click Campaign Presets */}
+        <div className="flex flex-wrap items-center gap-2 mb-5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 mr-1">
+            Quick Presets:
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setCode('WEEKEND25');
+              setCampaignType('weekend');
+              setActiveDays(['Sat', 'Sun']);
+              setBadgeLabel('SAT-SUN SPECIAL');
+              setDiscountEnabled(true);
+              setDiscountPercent('25');
+              setMinPlanCategory('all');
+              setVisibility('PUBLIC');
+              setDescription('Saturday & Sunday special 25% discount on all plans!');
+            }}
+            className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-bold text-amber-300"
+          >
+            Weekend Special (Sat-Sun 25% Off)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCode('FESTIVAL30');
+              setCampaignType('festival');
+              setActiveDays([]);
+              setBadgeLabel('FESTIVAL OFFER');
+              setDiscountEnabled(true);
+              setDiscountPercent('30');
+              setMinPlanCategory('vip');
+              setVisibility('PUBLIC');
+              setDescription('Festive Season 30% Off VIP Subscriptions!');
+            }}
+            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300"
+          >
+            Festival Offer (30% Off VIP)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCode('TELEGRAMVIP');
+              setCampaignType('telegram');
+              setActiveDays([]);
+              setBadgeLabel('TELEGRAM DROP');
+              setDiscountEnabled(true);
+              setDiscountPercent('20');
+              setMinPlanCategory('all');
+              setVisibility('PRIVATE');
+              setDescription('Exclusive discount for Telegram channel members!');
+            }}
+            className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-xs font-bold text-sky-300"
+          >
+            Telegram Member Exclusive (Private)
+          </button>
         </div>
 
         <form onSubmit={handleCreatePromo}>
@@ -773,6 +869,99 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
             )}
           </div>
 
+          {/* Campaign Targeting & Active Days */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5 p-4 rounded-xl bg-black/30 border border-white/10">
+            <div>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
+                Campaign Category
+              </label>
+              <select
+                value={campaignType}
+                onChange={e => setCampaignType(e.target.value as any)}
+                className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/15 text-xs font-bold text-white"
+              >
+                <option value="general">General Promo</option>
+                <option value="weekend">Weekend Offer</option>
+                <option value="festival">Festival Special</option>
+                <option value="telegram">Telegram Exclusive</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
+                Applies To Plan Category
+              </label>
+              <select
+                value={minPlanCategory}
+                onChange={e => setMinPlanCategory(e.target.value as any)}
+                className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/15 text-xs font-bold text-white"
+              >
+                <option value="all">All Checkout Plans</option>
+                <option value="single_title">Single Movie / Series Only</option>
+                <option value="watch_pass">Watch Passes Only</option>
+                <option value="vip">VIP Plans Only</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
+                Custom Pill Badge (Optional)
+              </label>
+              <input
+                type="text"
+                value={badgeLabel}
+                onChange={e => setBadgeLabel(e.target.value)}
+                placeholder="e.g. DIWALI SALE, SAT-SUN ONLY"
+                className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+              />
+            </div>
+
+            <div className="md:col-span-3">
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
+                <label style={{ fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase' }}>
+                  Active Days (IST — leave unchecked for All Days)
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveDays(['Sat', 'Sun'])}
+                    className="text-[11px] font-bold text-amber-300 hover:underline"
+                  >
+                    Select Sat + Sun
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveDays([])}
+                    className="text-[11px] text-white/50 hover:underline"
+                  >
+                    Clear (All Days)
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAY_PILLS.map((day) => {
+                  const selected = activeDays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() =>
+                        setActiveDays(prev =>
+                          prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day]
+                        )
+                      }
+                      className={`px-3 py-1 rounded-lg text-xs font-bold border ${
+                        selected
+                          ? 'bg-amber-500 text-black border-amber-400'
+                          : 'bg-white/5 text-white/65 border-white/10'
+                      }`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           {/* Description */}
           <div style={{ marginBottom: '20px' }}>
             <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
@@ -847,8 +1036,24 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
               Created Promo Codes ({promos.length})
             </h2>
             <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '4px 0 0' }}>
-              Manage active and live coupons. Click "Edit" to modify any code or rules directly in real-time.
+              Manage active and live coupons. Filter by campaign type or click &quot;Edit&quot; to update rules in real time.
             </p>
+            <div className="flex flex-wrap items-center gap-1.5 mt-3">
+              {(['ALL', 'weekend', 'festival', 'telegram', 'general'] as const).map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setCampaignFilter(tab)}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold border ${
+                    campaignFilter === tab
+                      ? 'bg-amber-500 text-black border-amber-400'
+                      : 'bg-white/5 text-white/65 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  {tab === 'ALL' ? 'All Offers' : CAMPAIGN_LABELS[tab]}
+                </button>
+              ))}
+            </div>
           </div>
 
           <button
@@ -902,7 +1107,9 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
                 </tr>
               </thead>
               <tbody>
-                {promos.map(item => {
+                {promos
+                  .filter(item => campaignFilter === 'ALL' || (item.campaign_type || 'general') === campaignFilter)
+                  .map(item => {
                   const isCapReached = item.max_uses !== null && item.max_uses !== undefined && item.times_used >= item.max_uses;
 
                   return (
@@ -961,6 +1168,21 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
                         )}
                         <div style={{ fontSize: '12px', color: '#D1D5DB', lineHeight: 1.4 }}>
                           {item.description || (item.discount_enabled ? `${item.discount_percent}% off checkout` : 'Free title access')}
+                        </div>
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-bold text-white/80">
+                            {CAMPAIGN_LABELS[(item.campaign_type as 'general' | 'weekend' | 'festival' | 'telegram') || 'general'] || 'General'}
+                          </span>
+                          {item.badge_label && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-bold text-amber-300">
+                              {item.badge_label}
+                            </span>
+                          )}
+                          {Array.isArray(item.active_days) && item.active_days.length > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-[10px] font-bold text-purple-300">
+                              {item.active_days.join(', ')}
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1800,6 +2022,80 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
                     }}
                   />
                 )}
+              </div>
+
+              {/* Campaign Category & Active Days (Edit Modal) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 p-3 rounded-xl bg-black/30 border border-white/10">
+                <div>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '4px' }}>
+                    Campaign Category
+                  </label>
+                  <select
+                    value={editCampaignType}
+                    onChange={e => setEditCampaignType(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                  >
+                    <option value="general">General</option>
+                    <option value="weekend">Weekend Offer</option>
+                    <option value="festival">Festival Special</option>
+                    <option value="telegram">Telegram Members</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '4px' }}>
+                    Applies To Plans
+                  </label>
+                  <select
+                    value={editMinPlanCategory}
+                    onChange={e => setEditMinPlanCategory(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                  >
+                    <option value="all">All Checkout Plans</option>
+                    <option value="single_title">Single Title Only</option>
+                    <option value="watch_pass">Watch Passes Only</option>
+                    <option value="vip">VIP Plans Only</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '4px' }}>
+                    Custom Badge Tag
+                  </label>
+                  <input
+                    type="text"
+                    value={editBadgeLabel}
+                    onChange={e => setEditBadgeLabel(e.target.value)}
+                    placeholder="e.g. SAT-SUN ONLY"
+                    className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
+                    Active Days (IST — leave unchecked for All Days)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {WEEKDAY_PILLS.map(day => {
+                      const selected = editActiveDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() =>
+                            setEditActiveDays(prev =>
+                              prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-md text-xs font-bold border ${
+                            selected
+                              ? 'bg-amber-500 text-black border-amber-400'
+                              : 'bg-white/5 text-white/65 border-white/10'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Description */}

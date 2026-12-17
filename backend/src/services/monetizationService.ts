@@ -1,5 +1,7 @@
 import { adminService } from './adminService.js';
 import { subscriptionService, PlanConfig } from './subscriptionService.js';
+import { watchPassService, WatchPassPlanConfig } from './watchPassService.js';
+import { planCatalogService, ManagedPlanItem } from './planCatalogService.js';
 import { getAdapter } from '../db/adapter.js';
 
 export type MonetizationMode = 'PER_CONTENT' | 'SUBSCRIPTION';
@@ -7,6 +9,8 @@ export type MonetizationMode = 'PER_CONTENT' | 'SUBSCRIPTION';
 export interface MonetizationPublicConfig {
   mode: MonetizationMode;
   plans: PlanConfig[];
+  watchPassPlans?: WatchPassPlanConfig[];
+  singleTitlePlans?: ManagedPlanItem[];
   currencySymbol: string;
   upiId: string;
   merchantName: string;
@@ -59,21 +63,30 @@ export const monetizationService = {
    * Public config consumed by frontend client on launch/refresh.
    */
   async getPublicConfig(): Promise<MonetizationPublicConfig> {
-    const mode = await this.getMonetizationMode();
-    const plans = await subscriptionService.getPlans();
-    const settings = await adminService.getSettings();
+    const [mode, plans, watchPassPlans, allCatalogPlans, settings] = await Promise.all([
+      this.getMonetizationMode(),
+      subscriptionService.getPlans(),
+      watchPassService.getPlans(),
+      planCatalogService.getAllPlans({ includeInactive: false }),
+      adminService.getSettings(),
+    ]);
 
-    const defaultMoviePrice = parseInt(settings.per_movie_price || '30', 10);
-    const defaultSeriesPrice = parseInt(settings.per_series_price || '35', 10);
+    const singleTitlePlans = allCatalogPlans.filter((p) => p.category === 'single_title');
+    const moviePlan = singleTitlePlans.find((p) => p.id === 'SINGLE_MOVIE');
+    const seriesPlan = singleTitlePlans.find((p) => p.id === 'SINGLE_SERIES');
+    const defaultMoviePrice = moviePlan?.priceRupees ?? (parseInt(settings.per_movie_price || '30', 10) || 30);
+    const defaultSeriesPrice = seriesPlan?.priceRupees ?? (parseInt(settings.per_series_price || '35', 10) || 35);
 
     return {
       mode,
       plans,
+      watchPassPlans,
+      singleTitlePlans,
       currencySymbol: settings.currency_symbol || '₹',
       upiId: settings.payment_upi_id || 'flopshow@upi',
       merchantName: settings.payment_upi_merchant_name || 'FLOPSHOW',
-      defaultMoviePrice: isNaN(defaultMoviePrice) ? 30 : defaultMoviePrice,
-      defaultSeriesPrice: isNaN(defaultSeriesPrice) ? 35 : defaultSeriesPrice,
+      defaultMoviePrice,
+      defaultSeriesPrice,
     };
   },
 
@@ -180,6 +193,15 @@ export const monetizationService = {
 
     if (Object.keys(updates).length > 0) {
       await adminService.updateSettings(updates);
+      const syncMap: Partial<Record<string, number>> = {};
+      if (updates.subscription_price_monthly) syncMap.MONTHLY = Number(updates.subscription_price_monthly);
+      if (updates.subscription_price_3_months) syncMap['3_MONTHS'] = Number(updates.subscription_price_3_months);
+      if (updates.subscription_price_yearly) syncMap.YEARLY = Number(updates.subscription_price_yearly);
+      if (updates.per_movie_price) syncMap.SINGLE_MOVIE = Number(updates.per_movie_price);
+      if (updates.per_series_price) syncMap.SINGLE_SERIES = Number(updates.per_series_price);
+      if (Object.keys(syncMap).length > 0) {
+        await planCatalogService.syncPricesIntoCatalog(syncMap);
+      }
     }
 
     return this.getAdminConfig();

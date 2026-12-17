@@ -25,7 +25,8 @@ import {
   Shield,
   FileText,
   RotateCcw,
-  Receipt
+  Receipt,
+  MessageSquarePlus
 } from 'lucide-react';
 
 import { ContentItem } from '../../types/content';
@@ -51,7 +52,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     hasActiveSubscription,
     hasActiveWatchPass,
     plansEnabled,
-    openPlanSelector
+    openPlanSelector,
+    openRequestModal
   } = useApp();
 
   const [socials, setSocials] = useState<SocialLinks>(() => getSavedSocials());
@@ -183,6 +185,10 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
 
   const handleNavClick = (tab: string, param?: string) => {
     onClose();
+    if (tab === 'requests') {
+      openRequestModal();
+      return;
+    }
     onNavigate(tab, param);
   };
 
@@ -198,6 +204,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     { id: 'search', label: 'Explore & Search', icon: Search },
     { id: 'plans', label: 'VIP Plans & Passes', icon: Zap, badge: 'HOT' },
     { id: 'library', label: 'My Library', icon: Bookmark },
+    { id: 'requests', label: 'Request Movie / Series', icon: MessageSquarePlus, badge: '1 HR' },
     { id: 'payment-history', label: 'Payment History', icon: Receipt },
     { id: 'bonus', label: 'Bonus & Promos', icon: Gift },
     { id: 'profile', label: 'My Account & Watchlist', icon: UserIcon },

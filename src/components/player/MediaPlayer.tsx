@@ -43,6 +43,8 @@ import {
   Languages,
   Smartphone,
   Cast,
+  Server,
+  ChevronDown,
 } from 'lucide-react';
 
 export interface MediaPlayerSource {
@@ -193,11 +195,11 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   }, [source?.url, source?.format, source?.mimeType, sourceServersSig]);
 
   const initialDefaultServerId = useMemo(() => {
-    const directFirst = serverOptions.find((s) => s.kind === 'hls' || s.kind === 'mp4');
-    return source?.activeServerId || directFirst?.id || serverOptions[0]?.id || 'direct';
+    return source?.activeServerId || serverOptions[0]?.id || 'direct';
   }, [serverOptions, source?.activeServerId]);
 
   const [activeServerId, setActiveServerId] = useState<string>(initialDefaultServerId);
+  const [showServerMenu, setShowServerMenu] = useState<boolean>(false);
   const failedServerIdsRef = useRef<Set<string>>(new Set());
   const embedLoadedRef = useRef<boolean>(false);
   const wasInFullscreenRef = useRef<boolean>(false);
@@ -205,8 +207,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
   useEffect(() => {
     failedServerIdsRef.current.clear();
+    setShowServerMenu(false);
     setActiveServerId(initialDefaultServerId);
-  }, [source?.url, source?.contentId, source?.episodeId]);
+  }, [source?.url, source?.contentId, source?.episodeId, initialDefaultServerId]);
 
   const activeServer = useMemo(
     () => serverOptions.find(s => s.id === activeServerId) || serverOptions[0],
@@ -1677,15 +1680,115 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           alignItems: 'flex-start',
           justifyContent: 'space-between',
           gap: '10px',
-          zIndex: 40,
-          opacity: (showControls || isEmbed || isYouTube || Boolean(errorMessage)) ? 1 : 0,
+          zIndex: 60,
+          opacity: (showControls || isEmbed || isYouTube || showServerMenu || Boolean(errorMessage)) ? 1 : 0,
           transition: 'opacity 0.3s ease',
           pointerEvents: 'none'
         }}
       >
         <div />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, pointerEvents: 'none' }}>
+        {serverOptions.length > 0 && (
+          <div
+            style={{
+              position: 'relative',
+              pointerEvents: (showControls || isEmbed || isYouTube || showServerMenu || isFullscreen || cssRotated) ? 'auto' : 'none',
+              flexShrink: 0,
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowServerMenu((prev) => !prev);
+              }}
+              aria-label="Switch Server"
+              title="Switch Server"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                height: isMobile ? '34px' : '38px',
+                padding: isMobile ? '0 10px' : '0 12px',
+                borderRadius: '9999px',
+                backgroundColor: 'rgba(12, 12, 18, 0.78)',
+                backdropFilter: 'blur(8px)',
+                border: showServerMenu
+                  ? '1px solid rgba(245, 197, 24, 0.65)'
+                  : '1px solid rgba(255, 255, 255, 0.16)',
+                color: '#FFFFFF',
+                fontSize: '11px',
+                fontWeight: 800,
+                letterSpacing: '0.02em',
+                cursor: 'pointer',
+              }}
+            >
+              <Server size={13} color="#F5C518" />
+              <span>{activeServer?.label || 'Server 1'}</span>
+              <ChevronDown size={13} />
+            </button>
+
+            {showServerMenu && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  minWidth: '180px',
+                  padding: '8px',
+                  borderRadius: '10px',
+                  backgroundColor: 'rgba(14, 14, 22, 0.96)',
+                  border: '1px solid rgba(255, 255, 255, 0.16)',
+                  boxShadow: '0 12px 30px rgba(0, 0, 0, 0.75)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '5px',
+                  zIndex: 75,
+                }}
+              >
+                {serverOptions.map((srv) => {
+                  const isCurrent = srv.id === activeServer?.id;
+                  return (
+                    <button
+                      key={srv.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setErrorMessage(null);
+                        embedLoadedRef.current = false;
+                        setIsInitialLoading(true);
+                        setActiveServerId(srv.id);
+                        setShowServerMenu(false);
+                        showToast(`Switched to ${srv.label}`, 'info');
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '7px 10px',
+                        borderRadius: '7px',
+                        backgroundColor: isCurrent ? 'rgba(245, 197, 24, 0.18)' : 'rgba(255, 255, 255, 0.04)',
+                        border: isCurrent ? '1px solid rgba(245, 197, 24, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
+                        color: isCurrent ? '#F5C518' : '#E5E7EB',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        textAlign: 'left',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span>{srv.label}</span>
+                      {isCurrent && <Check size={13} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="button"
           onClick={(e) => {

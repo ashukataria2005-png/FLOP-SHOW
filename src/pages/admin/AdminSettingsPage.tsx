@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { AppThemeSelector } from '../../components/admin/AppThemeSelector';
-import { SourceEnginePanel } from '../../components/admin/SourceEnginePanel';
 import {
   Sliders,
   Save,
@@ -370,9 +369,6 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
             </label>
           </div>
         </div>
-
-        {/* Section 3A: Source Engine v2 Providers, Strategy & Live Tester */}
-            <SourceEnginePanel onToast={showToast} />
           </>
         )}
 

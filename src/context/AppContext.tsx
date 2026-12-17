@@ -25,7 +25,7 @@ import {
   isDirectMediaStreamUrl,
   PlayerServerOption,
 } from '../utils/mediaUrl';
-import { buildProviderChain, saveStoredPublicProviders } from '../../lib/sources/providers';
+import { buildProviderChain, fromRemoteStreamConfig, saveStoredPublicProviders } from '../../lib/sources/providers';
 import {
   extractAllowedHostsFromConfig,
   getCachedRemoteStreamConfig,
@@ -1218,6 +1218,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                     maxAttempts: p.maxAttempts ?? 2,
                     cooldownMs: p.cooldownMs ?? 600000,
                     defaultParams: p.defaultParams ?? {},
+                    ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
                   })),
                 })
               : null;
@@ -1479,6 +1480,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 maxAttempts: p.maxAttempts ?? 2,
                 cooldownMs: p.cooldownMs ?? 600000,
                 defaultParams: p.defaultParams ?? {},
+                ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
               })),
             });
         const sig = JSON.stringify({
@@ -2380,7 +2382,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const remoteCfg = getCachedRemoteStreamConfig();
         const servers = buildProviderChain(lookupId, mediaType, season, episodeNum, {
           imdbId: content.extendedDetails?.imdbId,
+          customProviders: fromRemoteStreamConfig(remoteCfg).providers,
           forceLegacyVidPrime: remoteCfg.featureFlags.forceLegacyVidPrime,
+          enableHindiPrimaryProvider: remoteCfg.featureFlags.enableHindiPrimaryProvider,
         }).map((item) => ({
           id: item.id,
           label: item.label,

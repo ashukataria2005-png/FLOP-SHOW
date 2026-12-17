@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import { SourceEnginePanel } from '../../components/admin/SourceEnginePanel';
+import {
+  normalizeRemoteStreamConfig,
+  saveCachedRemoteStreamConfig,
+} from '../../../lib/sources/remoteStreamConfig';
+import { saveStoredPublicProviders } from '../../../lib/sources/providers';
 import {
   Server,
   ArrowUp,
@@ -123,6 +129,18 @@ export const AdminServersPage: React.FC<{ onNavigateTab: (tab: string) => void }
         const nex = sorted.find((s) => s.id === 'nexstream');
         setNexApiKey(nex?.apiKey || '');
       }
+      // Refresh cached public source config across local state cleanly
+      void api.sources.getPublicConfig().then((pubRes) => {
+        if (pubRes?.config?.remoteConfig) {
+          saveCachedRemoteStreamConfig(normalizeRemoteStreamConfig(pubRes.config.remoteConfig));
+        }
+        if (Array.isArray(pubRes?.config?.providers)) {
+          saveStoredPublicProviders(pubRes.config.providers);
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('flopshow_source_config_updated'));
+        }
+      }).catch(() => {});
       showToast(res?.message || 'Streaming servers saved & pushed live!', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Failed to save streaming server configuration.', 'error');
@@ -475,6 +493,16 @@ export const AdminServersPage: React.FC<{ onNavigateTab: (tab: string) => void }
                 );
               })}
             </div>
+          </div>
+
+          {/* Consolidated Advanced Source Engine Strategy, Feature Flags, Health & Live Stream Tester */}
+          <div style={{ marginTop: '8px' }}>
+            <SourceEnginePanel
+              onToast={showToast}
+              onConfigSaved={() => {
+                void loadServers();
+              }}
+            />
           </div>
         </div>
       )}

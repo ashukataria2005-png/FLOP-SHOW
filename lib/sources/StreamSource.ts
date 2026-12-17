@@ -12,6 +12,7 @@ export interface ProviderRemoteConfig {
   cooldownMs: number;
   defaultParams: Record<string, string>;
   apiKey?: string;
+  configured?: boolean;
 }
 
 export interface StreamMediaRequest {

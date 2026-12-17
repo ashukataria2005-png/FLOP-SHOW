@@ -40,6 +40,7 @@ const LOCAL_OVERRIDE_STORAGE_KEY = 'flopshow_source_engine_overrides';
 
 interface SourceEnginePanelProps {
   onToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+  onConfigSaved?: () => void;
 }
 
 interface TestModalState {
@@ -83,7 +84,7 @@ function healthDotColor(state: ProviderHealthState): string {
   }
 }
 
-export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast }) => {
+export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast, onConfigSaved }) => {
   const [strategy, setStrategy] = useState<SourceStrategy>(DEFAULT_SOURCE_ENGINE_CONFIG.strategy);
   const [featureFlags, setFeatureFlags] = useState<StreamFeatureFlags>(() => ({
     ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags,
@@ -300,6 +301,7 @@ export const SourceEnginePanel: React.FC<SourceEnginePanelProps> = ({ onToast })
         }
       }
       onToast('Remote stream config & feature flags saved live!', 'success');
+      onConfigSaved?.();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Backend sync failed';
       onToast(`Saved local override; server sync warning: ${msg}`, 'info');

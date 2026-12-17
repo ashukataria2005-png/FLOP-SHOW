@@ -126,6 +126,7 @@ export class ProviderResolver {
 
       if (
         provider.id === 'nexstream' &&
+        provider.configured !== true &&
         !provider.apiKey &&
         !provider.defaultParams?.apikey &&
         !this.authorizedUrls.nexstream

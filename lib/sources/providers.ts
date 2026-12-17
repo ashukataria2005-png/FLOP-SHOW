@@ -70,6 +70,7 @@ export interface ProviderConfig {
   cooldownMs?: number;
   defaultParams?: Record<string, string>;
   apiKey?: string;
+  configured?: boolean;
 }
 
 export interface NormalizedSourceItem {
@@ -127,6 +128,7 @@ function toProviderConfig(remote: ProviderRemoteConfig): ProviderConfig {
     cooldownMs: remote.cooldownMs,
     defaultParams: { ...remote.defaultParams },
     ...(typeof remote.apiKey === 'string' ? { apiKey: remote.apiKey } : {}),
+    ...(typeof remote.configured === 'boolean' ? { configured: remote.configured } : {}),
   };
 }
 
@@ -354,9 +356,14 @@ export function buildGuaranteedFallbackIframes(
   tmdbId: string,
   type: 'movie' | 'tv',
   season = 1,
-  episode = 1
+  episode = 1,
+  engineCfg?: SourceEngineConfig
 ): NormalizedSourceItem[] {
-  return buildProviderChain(tmdbId, type, season, episode);
+  return buildProviderChain(tmdbId, type, season, episode, engineCfg ? {
+    customProviders: engineCfg.providers,
+    forceLegacyVidPrime: engineCfg.featureFlags?.forceLegacyVidPrime,
+    enableHindiPrimaryProvider: engineCfg.featureFlags?.enableHindiPrimaryProvider,
+  } : undefined);
 }
 
 export interface VidnestFrameLike {
@@ -507,6 +514,16 @@ export function mergeWithDefaultProviders(
         raw.defaultParams && typeof raw.defaultParams === 'object'
           ? { ...raw.defaultParams }
           : base.defaultParams ? { ...base.defaultParams } : undefined,
+      ...(typeof raw.apiKey === 'string'
+        ? { apiKey: raw.apiKey.trim() }
+        : typeof base.apiKey === 'string'
+          ? { apiKey: base.apiKey }
+          : {}),
+      ...(typeof raw.configured === 'boolean'
+        ? { configured: raw.configured }
+        : typeof base.configured === 'boolean'
+          ? { configured: base.configured }
+          : {}),
     });
   }
 
@@ -514,7 +531,7 @@ export function mergeWithDefaultProviders(
     if (!seen.has(def.id)) {
       ordered.push({
         ...def,
-        priority: def.id === 'moonflix' ? 0 : def.id === 'vidprime' ? 99 : ordered.length + 1,
+        priority: def.id === 'vidprime' ? 99 : Math.max(ordered.length + 1, def.priority),
         allowedHosts: def.allowedHosts ? [...def.allowedHosts] : undefined,
         defaultParams: def.defaultParams ? { ...def.defaultParams } : undefined,
       });
@@ -540,6 +557,8 @@ export function toRemoteStreamConfig(cfg: Partial<SourceEngineConfig> | undefine
       maxAttempts: p.maxAttempts ?? 2,
       cooldownMs: p.cooldownMs ?? 600000,
       defaultParams: p.defaultParams ?? {},
+      ...(typeof p.apiKey === 'string' ? { apiKey: p.apiKey } : {}),
+      ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
     })),
   });
 }

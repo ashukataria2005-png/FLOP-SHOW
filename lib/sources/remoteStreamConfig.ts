@@ -252,6 +252,7 @@ export function normalizeRemoteStreamConfig(raw?: unknown): RemoteStreamConfig {
       cooldownMs,
       defaultParams: sanitizeParams(entry.defaultParams, base.defaultParams),
       ...(typeof entry.apiKey === 'string' ? { apiKey: entry.apiKey.trim() } : base.apiKey !== undefined ? { apiKey: base.apiKey } : {}),
+      ...(typeof entry.configured === 'boolean' ? { configured: entry.configured } : base.configured !== undefined ? { configured: base.configured } : {}),
     });
   }
 

@@ -62,6 +62,7 @@ import {
   Loader2,
   Volume2,
   Maximize2,
+  Minimize2,
   AlertCircle,
   RotateCcw,
   Server,
@@ -79,6 +80,44 @@ interface DetailsPageProps {
 }
 
 type TabType = 'episodes' | 'more-like-this' | 'more-details';
+
+type AuthorizeStreamPayload = Awaited<ReturnType<typeof api.sources.authorizeStream>>;
+interface PrewarmAuthorizeEntry {
+  expiresAt: number;
+  promise: Promise<AuthorizeStreamPayload>;
+  data?: AuthorizeStreamPayload;
+}
+
+const STREAM_PREWARM_TTL_MS = 5 * 60 * 1000;
+const streamPrewarmCache = new Map<string, PrewarmAuthorizeEntry>();
+
+function isProviderEligibleClient(
+  p: ProviderRemoteConfig,
+  authorizedUrls?: Partial<Record<ProviderId, string>>
+): boolean {
+  if (!p.enabled) return false;
+  if (
+    p.id === 'nexstream' &&
+    p.configured !== true &&
+    !p.apiKey &&
+    !p.defaultParams?.apikey &&
+    !authorizedUrls?.nexstream
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function getPrimaryProviderId(
+  cfg: RemoteStreamConfig,
+  authorizedUrls?: Partial<Record<ProviderId, string>>
+): ProviderId {
+  if (cfg.featureFlags.forceLegacyVidPrime) return 'vidprime';
+  const sorted = [...cfg.providers]
+    .filter((p) => isProviderEligibleClient(p, authorizedUrls))
+    .sort((a, b) => a.priority - b.priority);
+  return sorted[0]?.id || 'moonflix';
+}
 
 export const DetailsPage: React.FC<DetailsPageProps> = ({
   item,
@@ -205,14 +244,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const [inlineEmbedUrl, setInlineEmbedUrl] = useState<string>('');
   const [inlineMediaSource, setInlineMediaSource] = useState<MediaPlayerSource | null>(null);
   const [activeBuiltSource, setActiveBuiltSource] = useState<BuiltEmbedSource | null>(null);
-  const [activeProviderId, setActiveProviderId] = useState<ProviderId>('bingeapi');
+  const [activeProviderId, setActiveProviderId] = useState<ProviderId>(() =>
+    getPrimaryProviderId(getCachedRemoteStreamConfig())
+  );
   const [activeAttemptNumber, setActiveAttemptNumber] = useState<number>(1);
   const [activeSubServer, setActiveSubServer] = useState<EmbedWaveSubServer | undefined>(undefined);
   const [activeMoonflixServer, setActiveMoonflixServer] = useState<MoonflixSubServer | undefined>(undefined);
   const [allProvidersFailed, setAllProvidersFailed] = useState<boolean>(false);
   const [isServerMenuOpen, setIsServerMenuOpen] = useState<boolean>(false);
+  const [isHeroFullscreen, setIsHeroFullscreen] = useState<boolean>(false);
   const [showReportForm, setShowReportForm] = useState<boolean>(false);
-  const [reportProviderId, setReportProviderId] = useState<ProviderId>('bingeapi');
+  const [reportProviderId, setReportProviderId] = useState<ProviderId>(() =>
+    getPrimaryProviderId(getCachedRemoteStreamConfig())
+  );
   const [reportReason, setReportReason] = useState<string>('Stream timed out or failed to load');
   const [reportSubmitting, setReportSubmitting] = useState<boolean>(false);
   const [reportSubmitted, setReportSubmitted] = useState<boolean>(false);
@@ -247,6 +291,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               maxAttempts: p.maxAttempts ?? 2,
               cooldownMs: p.cooldownMs ?? 600000,
               defaultParams: p.defaultParams ?? {},
+              ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
             })),
           });
           saveCachedRemoteStreamConfig(normalized);
@@ -259,6 +304,56 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
       window.removeEventListener('flopshow_source_config_updated', syncRemoteConfig);
     };
   }, []);
+
+  // Keep idle activeProviderId & reportProviderId synced with latest admin priority config
+  useEffect(() => {
+    if (hasStartedPlayback) return;
+    const nextPrimary = getPrimaryProviderId(remoteStreamConfig);
+    setActiveProviderId(nextPrimary);
+    setReportProviderId(nextPrimary);
+  }, [remoteStreamConfig, hasStartedPlayback]);
+
+  // Inject preconnect + dns-prefetch hints for top 2 enabled server origins on DetailsPage open
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const enabledSorted = [...remoteStreamConfig.providers]
+      .filter((p) => p.enabled && p.baseUrl)
+      .sort((a, b) => a.priority - b.priority);
+    const origins: string[] = [];
+    for (const provider of enabledSorted) {
+      try {
+        const origin = new URL(provider.baseUrl).origin;
+        if (origin && !origins.includes(origin)) {
+          origins.push(origin);
+        }
+      } catch {
+        // ignore invalid baseUrl
+      }
+      if (origins.length >= 2) break;
+    }
+
+    const injectedLinks: HTMLLinkElement[] = [];
+    for (const origin of origins) {
+      const preconnect = document.createElement('link');
+      preconnect.rel = 'preconnect';
+      preconnect.href = origin;
+      preconnect.crossOrigin = 'anonymous';
+      document.head.appendChild(preconnect);
+      injectedLinks.push(preconnect);
+
+      const dnsPrefetch = document.createElement('link');
+      dnsPrefetch.rel = 'dns-prefetch';
+      dnsPrefetch.href = origin;
+      document.head.appendChild(dnsPrefetch);
+      injectedLinks.push(dnsPrefetch);
+    }
+
+    return () => {
+      for (const linkEl of injectedLinks) {
+        linkEl.parentNode?.removeChild(linkEl);
+      }
+    };
+  }, [remoteStreamConfig]);
 
   // Ensure html/body never retain overflow:hidden on detail pages
   useEffect(() => {
@@ -504,6 +599,91 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     () => extractAllowedHostsFromConfig(remoteStreamConfig),
     [remoteStreamConfig]
   );
+
+  // Background pre-warm authorize-stream when signed-in & entitled user lands on title/episode
+  useEffect(() => {
+    if (!isAuthenticated || !canWatch || !currentItem?.id) return;
+    if (!canonicalIds.tmdbId && !canonicalIds.imdbId) return;
+
+    const targetEp = inlineEpisode || defaultSeriesEpisode;
+    const season = targetEp?.seasonNumber || 1;
+    const episode = targetEp?.episodeNumber || 1;
+    const mediaType: 'movie' | 'tv' = currentItem.type === 'series' ? 'tv' : 'movie';
+    const primaryId = getPrimaryProviderId(remoteStreamConfig);
+    const cacheKey = `${currentItem.id}:${canonicalIds.tmdbId || ''}:${mediaType}:${season}:${episode}:${primaryId}`;
+
+    const existing = streamPrewarmCache.get(cacheKey);
+    if (existing && existing.expiresAt > Date.now()) {
+      return;
+    }
+
+    const saved = getProgressRef.current(currentItem.id, targetEp?.id);
+    const resumeSec =
+      saved && !saved.completed && (saved.percent || 0) < 90 ? saved.currentTime || 0 : 0;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const reqPromise = api.sources
+      .authorizeStream(
+        {
+          contentId: currentItem.id,
+          season,
+          episode,
+          episodeId: targetEp?.id,
+          progress: Math.floor(resumeSec),
+        },
+        { signal: controller.signal }
+      )
+      .then((res) => {
+        if (!cancelled) {
+          const entry = streamPrewarmCache.get(cacheKey);
+          if (entry && entry.promise === reqPromise) {
+            entry.data = res;
+          }
+        }
+        return res;
+      })
+      .catch((err) => {
+        const entry = streamPrewarmCache.get(cacheKey);
+        if (entry && entry.promise === reqPromise) {
+          streamPrewarmCache.delete(cacheKey);
+        }
+        throw err;
+      });
+
+    if (streamPrewarmCache.size >= 30) {
+      const oldestKey = streamPrewarmCache.keys().next().value;
+      if (oldestKey) streamPrewarmCache.delete(oldestKey);
+    }
+
+    streamPrewarmCache.set(cacheKey, {
+      expiresAt: Date.now() + STREAM_PREWARM_TTL_MS,
+      promise: reqPromise,
+    });
+
+    // Prevent unhandled rejection noise during background pre-warm
+    void reqPromise.catch(() => {});
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    isAuthenticated,
+    canWatch,
+    currentItem.id,
+    currentItem.type,
+    canonicalIds.tmdbId,
+    canonicalIds.imdbId,
+    inlineEpisode?.id,
+    inlineEpisode?.seasonNumber,
+    inlineEpisode?.episodeNumber,
+    defaultSeriesEpisode?.id,
+    defaultSeriesEpisode?.seasonNumber,
+    defaultSeriesEpisode?.episodeNumber,
+    remoteStreamConfig,
+  ]);
 
   useEffect(() => {
     if (!hasStartedPlayback) return;
@@ -984,6 +1164,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     }
     clearPlaybackTimers();
     wasInlineFullscreenRef.current = false;
+    setIsHeroFullscreen(false);
     setShowInlineAd(false);
     pendingAdEpisodeRef.current = undefined;
     setHasStartedPlayback(false);
@@ -1016,6 +1197,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         (document as any).mozFullScreenElement ||
         (document as any).msFullscreenElement
       );
+      setIsHeroFullscreen(isFs);
       if (isFs) {
         if (fsExitConfirmTimerRef.current !== null) {
           window.clearTimeout(fsExitConfirmTimerRef.current);
@@ -1128,13 +1310,31 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
     void (async () => {
       try {
-        const authRes = await api.sources.authorizeStream({
-          contentId: currentItem.id,
-          season: req.season,
-          episode: req.episode,
-          episodeId: targetEp?.id,
-          progress: Math.floor(resumeSec),
-        });
+        const primaryForPrewarm = getPrimaryProviderId(remoteStreamConfig);
+        const prewarmKey = `${currentItem.id}:${canonicalIds.tmdbId || ''}:${req.mediaType}:${req.season ?? 1}:${req.episode ?? 1}:${primaryForPrewarm}`;
+        const cachedPrewarm = !allowCooldownBypass ? streamPrewarmCache.get(prewarmKey) : undefined;
+        let authRes: AuthorizeStreamPayload;
+        if (cachedPrewarm && cachedPrewarm.expiresAt > Date.now()) {
+          try {
+            authRes = cachedPrewarm.data || (await cachedPrewarm.promise);
+          } catch {
+            authRes = await api.sources.authorizeStream({
+              contentId: currentItem.id,
+              season: req.season,
+              episode: req.episode,
+              episodeId: targetEp?.id,
+              progress: Math.floor(resumeSec),
+            });
+          }
+        } else {
+          authRes = await api.sources.authorizeStream({
+            contentId: currentItem.id,
+            season: req.season,
+            episode: req.episode,
+            episodeId: targetEp?.id,
+            progress: Math.floor(resumeSec),
+          });
+        }
 
         const authUrlMap: Partial<Record<ProviderId, string>> = {};
         for (const s of authRes.sources || []) {
@@ -1186,13 +1386,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         }
 
         const orderedEnabled = [...remoteStreamConfig.providers]
-          .filter((p) => {
-            if (!p.enabled) return false;
-            if (p.id === 'nexstream' && !p.apiKey && !p.defaultParams?.apikey && !authUrlMap.nexstream) {
-              return false;
-            }
-            return true;
-          })
+          .filter((p) => isProviderEligibleClient(p, authUrlMap))
           .sort((a, b) => a.priority - b.priority);
 
         const primaryId: ProviderId = remoteStreamConfig.featureFlags.forceLegacyVidPrime
@@ -1368,7 +1562,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         const resolvedAttempt = firstAttempt || (authorizedPrimary
           ? {
               source: {
-                providerId: (authorizedPrimary.provider as ProviderId) || 'bingeapi',
+                providerId: (authorizedPrimary.provider as ProviderId) || primaryId,
                 providerName: authorizedPrimary.label || authorizedPrimary.provider,
                 url: authorizedPrimary.url,
                 allowedHosts: allowedEmbedHosts,
@@ -1385,7 +1579,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             contentId: currentItem.id,
             tmdbId: canonicalIds.tmdbId,
             imdbId: canonicalIds.imdbId,
-            providerId: remoteStreamConfig.featureFlags.forceLegacyVidPrime ? 'vidprime' : 'bingeapi',
+            providerId: primaryId,
             attemptNumber: 1,
             reason: 'missing_id',
             durationMs: 0,
@@ -2008,14 +2202,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
         )}
 
-        {/* Revealed iframe player subtle top-right controls: Manual Switch Server + Fullscreen */}
+        {/* Revealed iframe player top-right controls (visible in portrait & fullscreen landscape): Manual Switch Server + Fullscreen */}
         {hasStartedPlayback && isInlineRevealed && !inlineMediaSource && !showInlineAd && !allProvidersFailed && (
           <div
             style={{
               position: 'absolute',
               top: '14px',
               right: '16px',
-              zIndex: 45,
+              zIndex: 65,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'flex-end',
@@ -2168,10 +2362,15 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             <button
               type="button"
               onClick={() => {
-                wasInlineFullscreenRef.current = true;
-                void enterLandscapeFullscreen(heroBoxRef.current);
+                if (isHeroFullscreen) {
+                  void exitLandscapeFullscreen();
+                } else {
+                  wasInlineFullscreenRef.current = true;
+                  void enterLandscapeFullscreen(heroBoxRef.current);
+                }
               }}
-              aria-label="Fullscreen"
+              aria-label={isHeroFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              title={isHeroFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
               style={{
                 padding: '8px',
                 borderRadius: '8px',
@@ -2183,7 +2382,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                 flexShrink: 0,
               }}
             >
-              <Maximize2 size={14} />
+              {isHeroFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
           </div>
         )}

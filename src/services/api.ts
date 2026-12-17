@@ -1606,7 +1606,7 @@ export const api = {
       episodeId?: string;
       providerId?: string;
       progress?: number;
-    }) {
+    }, requestOptions?: { signal?: AbortSignal }) {
       const res = await request<{
         success: boolean;
         authorized: boolean;
@@ -1627,6 +1627,7 @@ export const api = {
       }>('/sources/authorize-stream', {
         method: 'POST',
         body: JSON.stringify(params),
+        ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
       });
       return {
         ...res,

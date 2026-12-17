@@ -439,6 +439,41 @@ export async function saveSourceEngineConfig(next: {
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
     [SOURCE_CONFIG_SETTING_KEY, serialized, now]
   );
+
+  // Sync managed streaming_servers_config back so /admin/streaming-servers remains 100% unified
+  try {
+    const existingManaged = await streamingServersService.getStreamingServersConfig();
+    const existingManagedById = new Map(existingManaged.map((m) => [m.id, m]));
+    const managedIds: readonly ManagedServerId[] = ['moonflix', 'bingeapi', 'embedwave', 'nexstream'];
+    const nextManaged = managedIds.map((id) => {
+      const remoteMatch = normalized.providers.find((p) => p.id === id);
+      const prevManaged = existingManagedById.get(id);
+      return {
+        id,
+        displayName: remoteMatch?.label || prevManaged?.displayName || id,
+        enabled: remoteMatch ? remoteMatch.enabled : prevManaged?.enabled ?? true,
+        priority: remoteMatch ? remoteMatch.priority : prevManaged?.priority ?? 99,
+        ...(id === 'nexstream'
+          ? {
+              apiKey:
+                typeof remoteMatch?.apiKey === 'string' && remoteMatch.apiKey.trim()
+                  ? remoteMatch.apiKey.trim()
+                  : prevManaged?.apiKey || '',
+            }
+          : {}),
+      };
+    });
+    nextManaged.sort((a, b) => a.priority - b.priority);
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      ['streaming_servers_config', JSON.stringify(nextManaged.map((m, idx) => ({ ...m, priority: idx + 1 }))), now]
+    );
+  } catch (syncErr) {
+    console.warn('[sourceEngineService] Failed to sync streaming_servers_config:', syncErr);
+  }
+
   await bumpConfigRevision().catch(() => {});
 
   // Sync overrides upstream to TMDB-Embed-API if supported (non-blocking)
@@ -797,19 +832,27 @@ function appendGuaranteedFallbacks(
   tmdbId: string,
   type: 'movie' | 'tv',
   season: number,
-  episode: number
+  episode: number,
+  engineCfg?: SourceEngineConfig
 ): NormalizedSourceItem[] {
-  const fallbacks = buildGuaranteedFallbackIframes(tmdbId, type, season, episode);
+  const fallbacks = buildGuaranteedFallbackIframes(tmdbId, type, season, episode, engineCfg);
   const existingUrls = new Set(primarySources.map((s) => s.url.trim()));
+
+  const providerPriorityMap = new Map<string, number>();
+  if (engineCfg?.providers?.length) {
+    const orderedCfg = [...engineCfg.providers].sort((a, b) => a.priority - b.priority);
+    orderedCfg.forEach((p, idx) => {
+      providerPriorityMap.set(p.id, idx + 2);
+    });
+  }
 
   const chainRank = (s: NormalizedSourceItem): number => {
     if (s.kind === 'hls') return 0;
     if (s.kind === 'mp4') return 1;
-    if (s.provider === 'moonflix') return 2;
-    if (s.provider === 'bingeapi') return 3;
-    if (s.provider === 'embedwave') return 4;
-    if (s.provider === 'vidprime') return 5;
-    return 6;
+    if (providerPriorityMap.has(s.provider)) {
+      return providerPriorityMap.get(s.provider)!;
+    }
+    return 99;
   };
 
   const merged = [
@@ -858,7 +901,7 @@ export async function resolveSourcesForTitle(params: {
 
   // Fast mode (FIX 1): return the moment the single highest-priority source resolves, hard cap 2.5s
   if (params.fast) {
-    const fastFallback = appendGuaranteedFallbacks([], params.tmdbId, params.type, s, e);
+    const fastFallback = appendGuaranteedFallbacks([], params.tmdbId, params.type, s, e, engineCfg);
 
     if (!isSourceEngineConfigured() || upstreamSessionIframeOnly) {
       return {
@@ -903,7 +946,8 @@ export async function resolveSourcesForTitle(params: {
       params.tmdbId,
       params.type,
       s,
-      e
+      e,
+      engineCfg
     );
 
     return {
@@ -997,7 +1041,8 @@ export async function resolveSourcesForTitle(params: {
     params.tmdbId,
     params.type,
     s,
-    e
+    e,
+    engineCfg
   );
 
   if (sourceCache.size > 300) {

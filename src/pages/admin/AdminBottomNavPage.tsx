@@ -23,6 +23,7 @@ import {
   Tv,
   User,
   Zap,
+  type LucideProps,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
@@ -31,8 +32,21 @@ import {
   BottomNavItemConfig,
   DEFAULT_BOTTOM_NAV,
 } from '../../utils/customizationConfig';
+import {
+  adminBadgeStyle,
+  adminCardStyle,
+  adminHeaderWrapStyle,
+  adminIconBtnStyle,
+  adminInnerCardStyle,
+  adminInputStyle,
+  adminLabelStyle,
+  adminOptionStyle,
+  adminPrimaryBtnStyle,
+  adminSecondaryBtnStyle,
+  adminSelectStyle,
+} from './adminUiStyles';
 
-const ICON_OPTIONS: Array<{ name: BottomNavIconName; Icon: React.ComponentType<{ className?: string }> }> = [
+const ICON_OPTIONS: Array<{ name: BottomNavIconName; Icon: React.ComponentType<LucideProps> }> = [
   { name: 'Menu', Icon: Menu },
   { name: 'Compass', Icon: Compass },
   { name: 'Home', Icon: Home },
@@ -152,71 +166,82 @@ export const AdminBottomNavPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-24 text-white/60 gap-2">
-        <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
-        Loading Bottom Navbar Manager...
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '96px 0', color: '#9CA3AF', gap: '10px' }}>
+        <Loader2 size={20} className="animate-spin" color="#F5C518" />
+        <span>Loading Bottom Navbar Manager...</span>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div style={{ maxWidth: '1080px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div style={{ ...adminHeaderWrapStyle, paddingBottom: '18px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2.5">
-            <Navigation className="w-6 h-6 text-amber-400" />
-            Bottom Navbar Manager
+          <div style={{ marginBottom: '6px' }}>
+            <span style={adminBadgeStyle('amber')}>MOBILE NAVIGATION</span>
+          </div>
+          <h1 style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Navigation size={24} color="#F5C518" />
+            <span>Bottom Navbar Manager</span>
           </h1>
-          <p className="text-sm text-white/60 mt-1">
+          <p style={{ fontSize: '13px', color: '#9CA3AF', margin: '4px 0 0' }}>
             Customize labels, icons, destinations, visibility, and order of mobile Bottom Navbar tabs (cleanly spaced for 3–6 items).
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={resetDefault}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white/80"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Default
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+          <button type="button" onClick={resetDefault} style={adminSecondaryBtnStyle(false)}>
+            <RotateCcw size={14} />
+            <span>Reset Default</span>
           </button>
-          <button
-            type="button"
-            onClick={addCustomItem}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-semibold text-emerald-300"
-          >
-            <Plus className="w-4 h-4" />
-            Add Tab Item
+          <button type="button" onClick={addCustomItem} style={adminSecondaryBtnStyle(true, '#34D399')}>
+            <Plus size={15} />
+            <span>Add Tab Item</span>
           </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm transition-colors disabled:opacity-60"
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            {saving ? 'Saving...' : 'Save Navbar Live'}
+          <button type="button" onClick={handleSave} disabled={saving} style={adminPrimaryBtnStyle(saving)}>
+            {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+            <span>{saving ? 'Saving...' : 'Save Navbar Live'}</span>
           </button>
         </div>
       </div>
 
       {/* Live Preview */}
-      <div className="rounded-2xl border border-white/10 bg-[#12121a] p-5">
-        <div className="text-xs font-semibold uppercase tracking-wider text-white/45 mb-3">
+      <div style={adminCardStyle}>
+        <div style={{ ...adminLabelStyle, marginBottom: '12px' }}>
           Live Mobile Navbar Preview ({visibleItems.length} active tabs)
         </div>
-        <div className="max-w-md mx-auto rounded-2xl border border-white/15 bg-black/95 px-2 py-2 flex items-center justify-around">
+        <div
+          style={{
+            maxWidth: '460px',
+            margin: '0 auto',
+            borderRadius: '16px',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            backgroundColor: '#07070A',
+            padding: '10px 8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-around',
+          }}
+        >
           {visibleItems.map((it, i) => {
             const Icon = getIconComp(it.icon);
+            const isHighlighted = i === 1;
             return (
               <div
                 key={it.id}
-                className={`flex flex-col items-center gap-1 px-2 py-1 ${
-                  i === 1 ? 'text-amber-400' : 'text-white/60'
-                }`}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '4px 8px',
+                  color: isHighlighted ? '#F5C518' : '#9CA3AF',
+                }}
               >
-                <Icon className="w-4 h-4" />
-                <span className="text-[10px] font-semibold truncate max-w-[64px]">{it.label}</span>
+                <Icon size={17} />
+                <span style={{ fontSize: '10.5px', fontWeight: 700, maxWidth: '68px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {it.label}
+                </span>
               </div>
             );
           })}
@@ -224,100 +249,101 @@ export const AdminBottomNavPage: React.FC = () => {
       </div>
 
       {/* Items Editor */}
-      <div className="space-y-3">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
         {items.map((item, idx) => {
           const PreviewIcon = getIconComp(item.icon);
           return (
-            <div
-              key={item.id}
-              className={`rounded-2xl border p-4 sm:p-5 transition-colors ${
-                item.visible
-                  ? 'border-white/15 bg-[#12121a]'
-                  : 'border-white/5 bg-[#0c0c12] opacity-65'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
-                    <PreviewIcon className="w-4 h-4" />
+            <div key={item.id} style={adminInnerCardStyle(item.visible)}>
+              <div style={adminHeaderWrapStyle}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(245, 197, 24, 0.15)',
+                      color: '#F5C518',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <PreviewIcon size={18} />
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-white flex items-center gap-2">
-                      {item.label}
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-white/10 text-white/60">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '14.5px', fontWeight: 800, color: '#FFFFFF' }}>{item.label}</span>
+                      <span style={adminBadgeStyle('neutral')}>
                         {item.type === 'drawer' ? 'Hamburger Drawer' : item.route}
                       </span>
                     </div>
-                    <div className="text-xs text-white/45">Position #{idx + 1}</div>
+                    <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '2px' }}>Position #{idx + 1}</div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-end sm:self-center">
-                  <button
-                    type="button"
-                    onClick={() => moveItem(idx, -1)}
-                    disabled={idx === 0}
-                    className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white/75 disabled:opacity-30"
-                  >
-                    <ArrowUp className="w-4 h-4" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <button type="button" onClick={() => moveItem(idx, -1)} disabled={idx === 0} style={adminIconBtnStyle(idx === 0)}>
+                    <ArrowUp size={15} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => moveItem(idx, 1)}
-                    disabled={idx === items.length - 1}
-                    className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white/75 disabled:opacity-30"
-                  >
-                    <ArrowDown className="w-4 h-4" />
+                  <button type="button" onClick={() => moveItem(idx, 1)} disabled={idx === items.length - 1} style={adminIconBtnStyle(idx === items.length - 1)}>
+                    <ArrowDown size={15} />
                   </button>
                   <button
                     type="button"
                     onClick={() => updateItem(item.id, { visible: !item.visible })}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                      item.visible
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                        : 'bg-white/5 border-white/10 text-white/55'
-                    }`}
+                    style={adminSecondaryBtnStyle(item.visible, '#34D399')}
                   >
-                    {item.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                    {item.visible ? 'Visible' : 'Hidden'}
+                    {item.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                    <span>{item.visible ? 'Visible' : 'Hidden'}</span>
                   </button>
                   {item.isCustom && (
                     <button
                       type="button"
                       onClick={() => deleteCustomItem(item.id)}
-                      className="p-2 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                      style={{
+                        ...adminIconBtnStyle(false),
+                        color: '#FDA4AF',
+                        backgroundColor: 'rgba(244, 63, 94, 0.12)',
+                        borderColor: 'rgba(244, 63, 94, 0.3)',
+                      }}
                       title="Delete custom tab"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 size={15} />
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4 pt-3 border-t border-white/10">
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: '12px',
+                  marginTop: '14px',
+                  paddingTop: '14px',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                }}
+              >
                 <div>
-                  <label className="block text-[11px] font-semibold text-white/50 mb-1">
-                    Tab Label
-                  </label>
+                  <label style={adminLabelStyle}>Tab Label</label>
                   <input
                     type="text"
                     value={item.label}
                     onChange={(e) => updateItem(item.id, { label: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white focus:outline-none focus:border-amber-400"
+                    style={adminInputStyle}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-white/50 mb-1">
-                    Icon
-                  </label>
+                  <label style={adminLabelStyle}>Icon</label>
                   <select
                     value={item.icon}
                     onChange={(e) => updateItem(item.id, { icon: e.target.value as BottomNavIconName })}
-                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white focus:outline-none focus:border-amber-400"
+                    style={adminSelectStyle}
                   >
                     {ICON_OPTIONS.map((opt) => (
-                      <option key={opt.name} value={opt.name}>
+                      <option key={opt.name} value={opt.name} style={adminOptionStyle}>
                         {opt.name}
                       </option>
                     ))}
@@ -325,18 +351,16 @@ export const AdminBottomNavPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-white/50 mb-1">
-                    Destination Route / Action
-                  </label>
+                  <label style={adminLabelStyle}>Destination Route / Action</label>
                   {item.type === 'drawer' ? (
                     <input
                       type="text"
                       disabled
                       value="Opens Hamburger Menu Drawer"
-                      className="w-full px-3 py-2 rounded-xl bg-black/30 border border-white/10 text-xs text-white/50"
+                      style={{ ...adminInputStyle, color: '#9CA3AF', opacity: 0.7 }}
                     />
                   ) : (
-                    <div className="flex gap-1.5">
+                    <div style={{ display: 'flex', gap: '8px' }}>
                       <select
                         value={ROUTE_PRESETS.some((r) => r.value === item.route) ? item.route : '__custom'}
                         onChange={(e) => {
@@ -344,21 +368,21 @@ export const AdminBottomNavPage: React.FC = () => {
                             updateItem(item.id, { route: e.target.value });
                           }
                         }}
-                        className="w-1/2 px-2.5 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white focus:outline-none focus:border-amber-400"
+                        style={{ ...adminSelectStyle, width: '55%' }}
                       >
                         {ROUTE_PRESETS.map((rp) => (
-                          <option key={rp.value} value={rp.value}>
+                          <option key={rp.value} value={rp.value} style={adminOptionStyle}>
                             {rp.label}
                           </option>
                         ))}
-                        <option value="__custom">Custom</option>
+                        <option value="__custom" style={adminOptionStyle}>Custom</option>
                       </select>
                       <input
                         type="text"
                         value={item.route}
                         onChange={(e) => updateItem(item.id, { route: e.target.value })}
                         placeholder="route"
-                        className="w-1/2 px-2.5 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white focus:outline-none focus:border-amber-400"
+                        style={{ ...adminInputStyle, width: '45%' }}
                       />
                     </div>
                   )}

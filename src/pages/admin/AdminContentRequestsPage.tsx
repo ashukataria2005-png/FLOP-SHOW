@@ -5,12 +5,20 @@ import {
   Film,
   Loader2,
   MessageSquarePlus,
+  RefreshCw,
   Search,
   Tv,
   XCircle,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import {
+  adminBadgeStyle,
+  adminHeaderWrapStyle,
+  adminInnerCardStyle,
+  adminInputStyle,
+  adminSecondaryBtnStyle,
+} from './adminUiStyles';
 
 interface AdminContentRequestRow {
   id: string;
@@ -87,30 +95,30 @@ export const AdminContentRequestsPage: React.FC = () => {
   });
 
   return (
-    <div className="space-y-6 max-w-6xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div style={{ maxWidth: '1160px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '22px' }}>
+      <div style={{ ...adminHeaderWrapStyle, paddingBottom: '18px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2.5">
-            <MessageSquarePlus className="w-6 h-6 text-amber-400" />
-            User Movie & Series Requests
+          <div style={{ marginBottom: '6px' }}>
+            <span style={adminBadgeStyle('amber')}>USER DEMAND QUEUE</span>
+          </div>
+          <h1 style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <MessageSquarePlus size={24} color="#F5C518" />
+            <span>User Movie &amp; Series Requests</span>
           </h1>
-          <p className="text-sm text-white/60 mt-1">
+          <p style={{ fontSize: '13px', color: '#9CA3AF', margin: '4px 0 0' }}>
             Review titles requested by signed-in users and mark them Added or Rejected in real time.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadRequests(statusFilter)}
-          className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white"
-        >
-          Refresh Queue
+        <button type="button" onClick={() => void loadRequests(statusFilter)} style={adminSecondaryBtnStyle(false)}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          <span>Refresh Queue</span>
         </button>
       </div>
 
-      {/* Summary & Tabs */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Summary & Search Row */}
+      <div style={adminHeaderWrapStyle}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
           {(
             [
               { id: 'ALL', label: `All (${counts.total})` },
@@ -118,80 +126,99 @@ export const AdminContentRequestsPage: React.FC = () => {
               { id: 'added', label: `Added (${counts.added})` },
               { id: 'rejected', label: `Rejected (${counts.rejected})` },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                statusFilter === tab.id
-                  ? 'bg-amber-500 text-black border-amber-400'
-                  : 'bg-[#12121a] text-white/70 border-white/10 hover:bg-white/5'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ).map((tab) => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  backgroundColor: active ? '#F5C518' : 'rgba(255, 255, 255, 0.05)',
+                  border: `1px solid ${active ? '#F5C518' : 'rgba(255, 255, 255, 0.12)'}`,
+                  color: active ? '#0E0E12' : '#D1D5DB',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div style={{ position: 'relative', minWidth: '250px', flex: '0 1 300px' }}>
+          <Search size={15} color="#9CA3AF" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter by title, user, or language..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#12121a] border border-white/15 text-xs text-white placeholder-white/40 focus:outline-none focus:border-amber-400"
+            style={{ ...adminInputStyle, paddingLeft: '36px' }}
           />
         </div>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-20 text-white/60 gap-2">
-          <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
-          Loading requests...
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '80px 0', color: '#9CA3AF', gap: '10px' }}>
+          <Loader2 size={20} className="animate-spin" color="#F5C518" />
+          <span>Loading requests...</span>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-[#12121a] py-16 text-center text-sm text-white/50">
+        <div
+          style={{
+            borderRadius: '16px',
+            border: '1px dashed rgba(255, 255, 255, 0.15)',
+            backgroundColor: 'var(--bg-surface, #12121A)',
+            padding: '56px 20px',
+            textAlign: 'center',
+            fontSize: '13.5px',
+            color: '#9CA3AF',
+          }}
+        >
           No content requests found in this queue.
         </div>
       ) : (
-        <div className="space-y-3">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {filtered.map((req) => (
             <div
               key={req.id}
-              className="rounded-2xl border border-white/10 bg-[#12121a] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              style={{
+                ...adminInnerCardStyle(true),
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '16px',
+              }}
             >
-              <div className="space-y-1.5 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-white/10 text-white/80">
-                    {req.type === 'SERIES' ? <Tv className="w-3 h-3" /> : <Film className="w-3 h-3" />}
-                    {req.type}
+              <div style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <span style={adminBadgeStyle('neutral')}>
+                    {req.type === 'SERIES' ? <Tv size={12} /> : <Film size={12} />}
+                    <span>{req.type}</span>
                   </span>
-                  <span className="text-base font-bold text-white">{req.title}</span>
-                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                    {req.language || 'Hindi'}
-                  </span>
+                  <span style={{ fontSize: '15.5px', fontWeight: 800, color: '#FFFFFF' }}>{req.title}</span>
+                  <span style={adminBadgeStyle('blue')}>{req.language || 'Hindi'}</span>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                      req.status === 'added'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        : req.status === 'rejected'
-                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    }`}
+                    style={adminBadgeStyle(
+                      req.status === 'added' ? 'emerald' : req.status === 'rejected' ? 'rose' : 'amber'
+                    )}
                   >
-                    {req.status}
+                    {req.status.toUpperCase()}
                   </span>
                 </div>
 
                 {req.year_or_note && (
-                  <div className="text-xs text-white/70">Note: {req.year_or_note}</div>
+                  <div style={{ fontSize: '12.5px', color: '#D1D5DB' }}>Note: {req.year_or_note}</div>
                 )}
 
-                <div className="text-xs text-white/45 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div style={{ fontSize: '11.5px', color: '#9CA3AF', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   <span>
-                    Requested by: <strong className="text-white/75">{req.user_name || 'User'}</strong>
+                    Requested by: <strong style={{ color: '#E5E7EB' }}>{req.user_name || 'User'}</strong>
                     {req.user_email ? ` (${req.user_email})` : ''}
                     {req.user_phone ? ` • ${req.user_phone}` : ''}
                   </span>
@@ -207,42 +234,68 @@ export const AdminContentRequestsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-shrink-0">
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
                 <input
                   type="text"
                   value={noteDrafts[req.id] ?? ''}
                   onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))}
                   placeholder="Optional admin note..."
-                  className="px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white placeholder-white/35 focus:outline-none focus:border-amber-400 sm:w-52"
+                  style={{ ...adminInputStyle, width: '210px', padding: '8px 10px' }}
                 />
-                <div className="flex items-center gap-2">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button
                     type="button"
                     disabled={updatingId === req.id || req.status === 'added'}
                     onClick={() => void handleStatusUpdate(req.id, 'added')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 disabled:opacity-40"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '8px 12px',
+                      borderRadius: '9px',
+                      backgroundColor: 'rgba(16, 185, 129, 0.18)',
+                      border: '1px solid rgba(16, 185, 129, 0.45)',
+                      color: '#34D399',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      cursor: updatingId === req.id || req.status === 'added' ? 'not-allowed' : 'pointer',
+                      opacity: req.status === 'added' ? 0.45 : 1,
+                    }}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Added
+                    <CheckCircle2 size={14} />
+                    <span>Added</span>
                   </button>
                   <button
                     type="button"
                     disabled={updatingId === req.id || req.status === 'rejected'}
                     onClick={() => void handleStatusUpdate(req.id, 'rejected')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs font-bold text-rose-300 disabled:opacity-40"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '8px 12px',
+                      borderRadius: '9px',
+                      backgroundColor: 'rgba(244, 63, 94, 0.18)',
+                      border: '1px solid rgba(244, 63, 94, 0.45)',
+                      color: '#FDA4AF',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      cursor: updatingId === req.id || req.status === 'rejected' ? 'not-allowed' : 'pointer',
+                      opacity: req.status === 'rejected' ? 0.45 : 1,
+                    }}
                   >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Reject
+                    <XCircle size={14} />
+                    <span>Reject</span>
                   </button>
                   {req.status !== 'pending' && (
                     <button
                       type="button"
                       disabled={updatingId === req.id}
                       onClick={() => void handleStatusUpdate(req.id, 'pending')}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-white/70"
+                      style={adminSecondaryBtnStyle(false)}
                       title="Move back to Pending"
                     >
-                      <Clock className="w-3.5 h-3.5" />
+                      <Clock size={14} />
                     </button>
                   )}
                 </div>

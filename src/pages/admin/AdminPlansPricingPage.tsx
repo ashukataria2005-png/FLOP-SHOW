@@ -22,6 +22,18 @@ import {
   EyeOff,
   Sparkles,
 } from 'lucide-react';
+import {
+  adminCardStyle,
+  adminInnerCardStyle,
+  adminHeaderWrapStyle,
+  adminLabelStyle,
+  adminInputStyle,
+  adminSelectStyle,
+  adminOptionStyle,
+  adminPrimaryBtnStyle,
+  adminIconBtnStyle,
+  adminBadgeStyle,
+} from './adminUiStyles';
 
 interface AdminPlansPricingPageProps {
   onNavigateTab: (tab: string, param?: string) => void;
@@ -282,17 +294,38 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
       </div>
 
       {/* SECTION A: FULL 9-PLAN CATALOG MANAGER (SINGLE TITLE, WATCH PASSES & VIP PLANS) */}
-      <div className="rounded-2xl border border-amber-500/25 bg-[#12121a] p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
-              <Crown className="w-5 h-5" />
+      <div
+        style={{
+          ...adminCardStyle,
+          border: '1px solid rgba(245, 197, 24, 0.25)',
+          padding: '24px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '20px',
+        }}
+      >
+        <div style={adminHeaderWrapStyle}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '1 1 320px' }}>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '12px',
+                backgroundColor: 'rgba(245, 197, 24, 0.15)',
+                color: '#F5C518',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Crown size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-extrabold text-white">
-                Section A: Full Plan Manager (All 9 Tiers — Prices, Badges, Visibility & Order)
+              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
+                Section A: Full Plan Manager (All 9 Tiers — Prices, Badges, Visibility &amp; Order)
               </h2>
-              <p className="text-xs text-white/55">
+              <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '3px 0 0' }}>
                 Edit names, descriptions, live price, strike-through price, validity days, custom badges, priority order, or hide/unhide optional tiers (15 Days Pass is hidden by default).
               </p>
             </div>
@@ -301,100 +334,120 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
             type="button"
             onClick={handleSaveAllPlans}
             disabled={savingAllPlans}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs transition-colors disabled:opacity-60 flex-shrink-0"
+            style={adminPrimaryBtnStyle(savingAllPlans)}
           >
-            {savingAllPlans ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {savingAllPlans ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
             <span>{savingAllPlans ? 'Saving Plans...' : 'Save All Plans Live'}</span>
           </button>
         </div>
 
-        <div className="space-y-3">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {managedPlans.map((plan, idx) => (
             <div
               key={plan.id}
-              className={`rounded-2xl border p-4 transition-colors ${
-                plan.isActive
-                  ? 'border-white/15 bg-black/35'
-                  : 'border-white/5 bg-black/20 opacity-65'
-              }`}
+              style={{
+                ...adminInnerCardStyle(plan.isActive),
+                backgroundColor: plan.isActive ? 'rgba(0, 0, 0, 0.35)' : 'rgba(0, 0, 0, 0.2)',
+              }}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-bold text-amber-400">
-                    #{idx + 1}
-                  </span>
-                  <span className="text-sm font-extrabold text-white">{plan.id}</span>
-                  <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[10px] font-bold uppercase">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                  marginBottom: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={adminBadgeStyle('amber')}>#{idx + 1}</span>
+                  <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>{plan.id}</span>
+                  <span style={adminBadgeStyle('blue')}>
                     {plan.category.replace('_', ' ')}
                   </span>
                   {plan.id === 'PASS_15D' && (
-                    <span className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[10px] font-bold">
+                    <span style={adminBadgeStyle('purple')}>
                       Optional Tier (Hidden by Default)
                     </span>
                   )}
                   {plan.badgeLabel && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[10px] font-bold">
+                    <span style={adminBadgeStyle('amber')}>
                       {plan.badgeLabel}
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 self-end sm:self-center">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button
                     type="button"
                     onClick={() => moveManagedPlan(idx, -1)}
                     disabled={idx === 0}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/75 disabled:opacity-30"
+                    style={adminIconBtnStyle(idx === 0)}
                     title="Move Up"
                   >
-                    <ArrowUp className="w-4 h-4" />
+                    <ArrowUp size={15} />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveManagedPlan(idx, 1)}
                     disabled={idx === managedPlans.length - 1}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/75 disabled:opacity-30"
+                    style={adminIconBtnStyle(idx === managedPlans.length - 1)}
                     title="Move Down"
                   >
-                    <ArrowDown className="w-4 h-4" />
+                    <ArrowDown size={15} />
                   </button>
                   <button
                     type="button"
                     onClick={() => updateManagedPlan(plan.id, { isActive: !plan.isActive })}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                      plan.isActive
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                        : 'bg-white/5 border-white/10 text-white/50'
-                    }`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '6px 12px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      backgroundColor: plan.isActive ? 'rgba(16, 185, 129, 0.16)' : 'rgba(255, 255, 255, 0.05)',
+                      border: plan.isActive ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(255, 255, 255, 0.12)',
+                      color: plan.isActive ? '#34D399' : '#9CA3AF',
+                    }}
                   >
-                    {plan.isActive ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                    {plan.isActive ? 'Visible' : 'Hidden'}
+                    {plan.isActive ? <Eye size={14} /> : <EyeOff size={14} />}
+                    <span>{plan.isActive ? 'Visible' : 'Hidden'}</span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-                <div className="lg:col-span-2">
-                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Display Name</label>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ gridColumn: 'span 2' }}>
+                  <label style={adminLabelStyle}>Display Name</label>
                   <input
                     type="text"
                     value={plan.name}
                     onChange={e => updateManagedPlan(plan.id, { name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-bold text-white"
+                    style={adminInputStyle}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Live Price (₹)</label>
+                  <label style={adminLabelStyle}>Live Price (₹)</label>
                   <input
                     type="number"
                     min={0}
                     value={plan.priceRupees}
                     onChange={e => updateManagedPlan(plan.id, { priceRupees: Math.max(0, Number(e.target.value) || 0) })}
-                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-extrabold text-amber-300"
+                    style={{ ...adminInputStyle, color: '#FDE047', fontWeight: 800 }}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Strike Price (₹)</label>
+                  <label style={adminLabelStyle}>Strike Price (₹)</label>
                   <input
                     type="number"
                     min={0}
@@ -404,11 +457,11 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
                       const val = e.target.value.trim();
                       updateManagedPlan(plan.id, { originalPriceRupees: val ? Number(val) : null });
                     }}
-                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white/80"
+                    style={{ ...adminInputStyle, color: '#D1D5DB' }}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Duration (Days)</label>
+                  <label style={adminLabelStyle}>Duration (Days)</label>
                   <input
                     type="number"
                     min={1}
@@ -420,39 +473,39 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
                         durationLabel: d === 1 ? '24 Hours' : `${d} Days`,
                       });
                     }}
-                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+                    style={adminInputStyle}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Badge &amp; Color</label>
-                  <div className="flex gap-1.5">
+                  <label style={adminLabelStyle}>Badge &amp; Color</label>
+                  <div style={{ display: 'flex', gap: '6px' }}>
                     <input
                       type="text"
                       value={plan.badgeLabel || ''}
                       placeholder="e.g. BEST VALUE"
                       onChange={e => updateManagedPlan(plan.id, { badgeLabel: e.target.value })}
-                      className="w-2/3 px-2.5 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+                      style={{ ...adminInputStyle, flex: '2 1 0', padding: '10px' }}
                     />
                     <select
                       value={plan.badgeColor || 'amber'}
                       onChange={e => updateManagedPlan(plan.id, { badgeColor: e.target.value })}
-                      className="w-1/3 px-1.5 py-2 rounded-lg bg-black/50 border border-white/15 text-[11px] text-white"
+                      style={{ ...adminSelectStyle, flex: '1 1 0', padding: '10px 6px', fontSize: '12px' }}
                     >
-                      <option value="amber">Gold</option>
-                      <option value="emerald">Green</option>
-                      <option value="purple">Purple</option>
-                      <option value="rose">Red</option>
-                      <option value="blue">Blue</option>
+                      <option value="amber" style={adminOptionStyle}>Gold</option>
+                      <option value="emerald" style={adminOptionStyle}>Green</option>
+                      <option value="purple" style={adminOptionStyle}>Purple</option>
+                      <option value="rose" style={adminOptionStyle}>Red</option>
+                      <option value="blue" style={adminOptionStyle}>Blue</option>
                     </select>
                   </div>
                 </div>
-                <div className="sm:col-span-2 lg:col-span-6">
-                  <label className="block text-[10px] font-bold uppercase text-white/50 mb-1">Plan Description</label>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={adminLabelStyle}>Plan Description</label>
                   <input
                     type="text"
                     value={plan.description}
                     onChange={e => updateManagedPlan(plan.id, { description: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white/85"
+                    style={{ ...adminInputStyle, color: '#E5E7EB' }}
                   />
                 </div>
               </div>
@@ -462,17 +515,38 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
       </div>
 
       {/* SECTION B: SINGLE-TITLE -> MONTHLY VIP UPGRADE DISCOUNT OFFER */}
-      <div className="rounded-2xl border border-purple-500/25 bg-[#12121a] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center">
-              <Sparkles className="w-5 h-5" />
+      <div
+        style={{
+          ...adminCardStyle,
+          border: '1px solid rgba(192, 132, 252, 0.25)',
+          padding: '24px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '18px',
+        }}
+      >
+        <div style={adminHeaderWrapStyle}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '1 1 320px' }}>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '12px',
+                backgroundColor: 'rgba(192, 132, 252, 0.15)',
+                color: '#D8B4FE',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Sparkles size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-extrabold text-white">
+              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
                 Section B: Single-Title to Monthly VIP Upgrade Offer
               </h2>
-              <p className="text-xs text-white/55">
+              <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '3px 0 0' }}>
                 Automatically deduct the amount paid for a Single Movie/Series from Monthly VIP checkout inside the offer window.
               </p>
             </div>
@@ -481,65 +555,77 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
           <button
             type="button"
             onClick={() => setUpgradeOffer(prev => ({ ...prev, enabled: !prev.enabled }))}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold border ${
-              upgradeOffer.enabled
-                ? 'bg-emerald-500 text-black border-emerald-400'
-                : 'bg-white/5 text-white/60 border-white/15'
-            }`}
+            style={{
+              padding: '9px 16px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              backgroundColor: upgradeOffer.enabled ? '#10B981' : 'rgba(255, 255, 255, 0.06)',
+              border: upgradeOffer.enabled ? '1px solid #34D399' : '1px solid rgba(255, 255, 255, 0.15)',
+              color: upgradeOffer.enabled ? '#06150E' : '#9CA3AF',
+              flexShrink: 0,
+            }}
           >
             {upgradeOffer.enabled ? 'OFFER ENABLED' : 'OFFER DISABLED'}
           </button>
         </div>
 
-        <form onSubmit={handleSaveUpgradeOffer} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <form onSubmit={handleSaveUpgradeOffer} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: '14px',
+            }}
+          >
             <div>
-              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Target VIP Plan</label>
+              <label style={adminLabelStyle}>Target VIP Plan</label>
               <select
                 value={upgradeOffer.targetPlanId}
                 onChange={e => setUpgradeOffer(prev => ({ ...prev, targetPlanId: e.target.value as any }))}
-                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                style={adminSelectStyle}
               >
-                <option value="MONTHLY">Monthly VIP</option>
-                <option value="3_MONTHS">3 Months VIP</option>
-                <option value="YEARLY">Yearly VIP</option>
+                <option value="MONTHLY" style={adminOptionStyle}>Monthly VIP</option>
+                <option value="3_MONTHS" style={adminOptionStyle}>3 Months VIP</option>
+                <option value="YEARLY" style={adminOptionStyle}>Yearly VIP</option>
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Side-by-Side Comparison Pass</label>
+              <label style={adminLabelStyle}>Side-by-Side Comparison Pass</label>
               <select
                 value={upgradeOffer.comparisonPassId}
                 onChange={e => setUpgradeOffer(prev => ({ ...prev, comparisonPassId: e.target.value as any }))}
-                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                style={adminSelectStyle}
               >
-                <option value="PASS_7D">7 Days Pass</option>
-                <option value="PASS_3D">3 Days Pass</option>
-                <option value="PASS_24H">24 Hours Pass</option>
-                <option value="PASS_15D">15 Days Pass</option>
+                <option value="PASS_7D" style={adminOptionStyle}>7 Days Pass</option>
+                <option value="PASS_3D" style={adminOptionStyle}>3 Days Pass</option>
+                <option value="PASS_24H" style={adminOptionStyle}>24 Hours Pass</option>
+                <option value="PASS_15D" style={adminOptionStyle}>15 Days Pass</option>
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Discount Calculation Mode</label>
+              <label style={adminLabelStyle}>Discount Calculation Mode</label>
               <select
                 value={upgradeOffer.discountMode}
                 onChange={e => setUpgradeOffer(prev => ({ ...prev, discountMode: e.target.value as any }))}
-                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                style={adminSelectStyle}
               >
-                <option value="deduct_purchase_amount">Deduct Single-Title Amount Paid</option>
-                <option value="fixed_discount">Fixed Rupee Discount</option>
+                <option value="deduct_purchase_amount" style={adminOptionStyle}>Deduct Single-Title Amount Paid</option>
+                <option value="fixed_discount" style={adminOptionStyle}>Fixed Rupee Discount</option>
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">
+              <label style={adminLabelStyle}>
                 {upgradeOffer.discountMode === 'fixed_discount' ? 'Fixed Discount (₹)' : 'Fallback Discount (₹)'}
               </label>
-              <div className="flex gap-2">
+              <div style={{ display: 'flex', gap: '8px' }}>
                 <input
                   type="number"
                   min={1}
                   value={upgradeOffer.discountAmount}
                   onChange={e => setUpgradeOffer(prev => ({ ...prev, discountAmount: Math.max(1, Number(e.target.value) || 30) }))}
-                  className="w-1/2 px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs font-bold text-white"
+                  style={{ ...adminInputStyle, width: '50%', fontWeight: 800 }}
                 />
                 <input
                   type="number"
@@ -548,42 +634,57 @@ export const AdminPlansPricingPage: React.FC<AdminPlansPricingPageProps> = () =>
                   value={upgradeOffer.offerDurationHours}
                   onChange={e => setUpgradeOffer(prev => ({ ...prev, offerDurationHours: Math.max(1, Number(e.target.value) || 48) }))}
                   title="Offer Window (Hours)"
-                  className="w-1/2 px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                  style={{ ...adminInputStyle, width: '50%' }}
                 />
               </div>
-              <div className="text-[10px] text-white/40 mt-1">Left: Discount ₹ • Right: Expiry Hours</div>
+              <div style={{ fontSize: '11px', color: '#6B7280', marginTop: '5px' }}>
+                Left: Discount ₹ &bull; Right: Expiry Hours
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: '14px',
+            }}
+          >
             <div>
-              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Offer Headline</label>
+              <label style={adminLabelStyle}>Offer Headline</label>
               <input
                 type="text"
                 value={upgradeOffer.headlineText}
                 onChange={e => setUpgradeOffer(prev => ({ ...prev, headlineText: e.target.value }))}
-                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                style={adminInputStyle}
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold uppercase text-white/50 mb-1">Offer Subtext</label>
+              <label style={adminLabelStyle}>Offer Subtext</label>
               <input
                 type="text"
                 value={upgradeOffer.subtext}
                 onChange={e => setUpgradeOffer(prev => ({ ...prev, subtext: e.target.value }))}
-                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                style={adminInputStyle}
               />
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={savingUpgradeOffer}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-400 hover:bg-purple-300 text-black font-extrabold text-xs transition-colors disabled:opacity-60"
-          >
-            {savingUpgradeOffer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            <span>{savingUpgradeOffer ? 'Saving Offer...' : 'Save Upgrade Discount Offer'}</span>
-          </button>
+          <div>
+            <button
+              type="submit"
+              disabled={savingUpgradeOffer}
+              style={{
+                ...adminPrimaryBtnStyle(savingUpgradeOffer),
+                backgroundColor: '#C084FC',
+                color: '#0E0E12',
+                boxShadow: '0 4px 14px rgba(192, 132, 252, 0.28)',
+              }}
+            >
+              {savingUpgradeOffer ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
+              <span>{savingUpgradeOffer ? 'Saving Offer...' : 'Save Upgrade Discount Offer'}</span>
+            </button>
+          </div>
         </form>
       </div>
 

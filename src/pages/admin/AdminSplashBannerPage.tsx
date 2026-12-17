@@ -16,6 +16,17 @@ import {
   StartupSplashConfig,
 } from '../../utils/customizationConfig';
 import { ContentItem } from '../../types/content';
+import {
+  adminBadgeStyle,
+  adminCardStyle,
+  adminHeaderWrapStyle,
+  adminInnerCardStyle,
+  adminInputStyle,
+  adminLabelStyle,
+  adminOptionStyle,
+  adminPrimaryBtnStyle,
+  adminSelectStyle,
+} from './adminUiStyles';
 
 export const AdminSplashBannerPage: React.FC = () => {
   const { showToast, catalog } = useApp();
@@ -105,9 +116,9 @@ export const AdminSplashBannerPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-24 text-white/60 gap-2">
-        <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
-        Loading Startup Splash Banner...
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '96px 0', color: '#9CA3AF', gap: '10px' }}>
+        <Loader2 size={20} className="animate-spin" color="#F5C518" />
+        <span>Loading Startup Splash Banner...</span>
       </div>
     );
   }
@@ -122,58 +133,70 @@ export const AdminSplashBannerPage: React.FC = () => {
       : config.resolvedTitle || 'Auto Trending #1 Title';
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div style={{ maxWidth: '1100px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div style={{ ...adminHeaderWrapStyle, paddingBottom: '18px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2.5">
-            <Sparkles className="w-6 h-6 text-amber-400" />
-            Startup Splash & Promo Banner
+          <div style={{ marginBottom: '6px' }}>
+            <span style={adminBadgeStyle('amber')}>APP LAUNCH PROMO</span>
+          </div>
+          <h1 style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Sparkles size={24} color="#F5C518" />
+            <span>Startup Splash &amp; Promo Banner</span>
           </h1>
-          <p className="text-sm text-white/60 mt-1">
+          <p style={{ fontSize: '13px', color: '#9CA3AF', margin: '4px 0 0' }}>
             Show a 5-second fullscreen poster promo when users open the Website or Android App — featuring Trending #1 or any selected title.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm transition-colors disabled:opacity-60"
-        >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          {saving ? 'Saving...' : 'Save Splash Live'}
+
+        <button type="button" onClick={handleSave} disabled={saving} style={adminPrimaryBtnStyle(saving)}>
+          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+          <span>{saving ? 'Saving...' : 'Save Splash Live'}</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-        {/* Controls Column */}
-        <div className="lg:col-span-3 space-y-5">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '22px', alignItems: 'start' }}>
+        {/* Left Controls */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
           {/* Enable Toggle & Frequency */}
-          <div className="rounded-2xl border border-white/10 bg-[#12121a] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-4">
+          <div style={{ ...adminCardStyle, display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={adminHeaderWrapStyle}>
               <div>
-                <div className="text-base font-bold text-white">Enable Startup Splash Banner</div>
-                <div className="text-xs text-white/55">
-                  Displays above the app briefly when opening home routes (skipped automatically inside /admin).
+                <div style={{ fontSize: '15.5px', fontWeight: 800, color: '#FFFFFF' }}>Enable Startup Splash Banner</div>
+                <div style={{ fontSize: '12px', color: '#9CA3AF', marginTop: '2px' }}>
+                  Displays briefly on launch (skipped automatically inside /admin).
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
-                className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                  config.enabled
-                    ? 'bg-emerald-500 text-black border-emerald-400'
-                    : 'bg-white/5 text-white/60 border-white/15'
-                }`}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  backgroundColor: config.enabled ? '#10B981' : 'rgba(255, 255, 255, 0.06)',
+                  border: `1px solid ${config.enabled ? '#34D399' : 'rgba(255, 255, 255, 0.15)'}`,
+                  color: config.enabled ? '#042F2E' : '#9CA3AF',
+                }}
               >
                 {config.enabled ? 'ENABLED' : 'DISABLED'}
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/10">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: '14px',
+                paddingTop: '14px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+              }}
+            >
               <div>
-                <label className="block text-xs font-semibold text-white/60 mb-1.5 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
-                  Display Duration ({config.durationSeconds}s)
+                <label style={{ ...adminLabelStyle, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Clock size={13} color="#F5C518" />
+                  <span>Duration ({config.durationSeconds}s)</span>
                 </label>
                 <input
                   type="range"
@@ -183,9 +206,9 @@ export const AdminSplashBannerPage: React.FC = () => {
                   onChange={(e) =>
                     setConfig((prev) => ({ ...prev, durationSeconds: Number(e.target.value) || 5 }))
                   }
-                  className="w-full accent-amber-400"
+                  style={{ width: '100%', accentColor: '#F5C518', cursor: 'pointer' }}
                 />
-                <div className="flex justify-between text-[10px] text-white/40 mt-1">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10.5px', color: '#6B7280', marginTop: '4px' }}>
                   <span>2s Fast</span>
                   <span>5s Standard</span>
                   <span>15s Max</span>
@@ -193,9 +216,7 @@ export const AdminSplashBannerPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-white/60 mb-1.5">
-                  Display Frequency
-                </label>
+                <label style={adminLabelStyle}>Display Frequency</label>
                 <select
                   value={config.frequency}
                   onChange={(e) =>
@@ -204,95 +225,120 @@ export const AdminSplashBannerPage: React.FC = () => {
                       frequency: e.target.value === 'every_app_open' ? 'every_app_open' : 'once_per_session',
                     }))
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                  style={adminSelectStyle}
                 >
-                  <option value="once_per_session">Once per Session (Recommended)</option>
-                  <option value="every_app_open">Every App Open / Reload</option>
+                  <option value="once_per_session" style={adminOptionStyle}>Once per Session (Recommended)</option>
+                  <option value="every_app_open" style={adminOptionStyle}>Every App Open / Reload</option>
                 </select>
               </div>
             </div>
 
-            <label className="flex items-center gap-2.5 text-xs text-white/80 cursor-pointer pt-1">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12.5px', color: '#E5E7EB', cursor: 'pointer', fontWeight: 600 }}>
               <input
                 type="checkbox"
                 checked={config.showSkipButton}
                 onChange={(e) => setConfig((prev) => ({ ...prev, showSkipButton: e.target.checked }))}
-                className="rounded border-white/20 bg-black/50 text-amber-500"
+                style={{ width: '16px', height: '16px', accentColor: '#F5C518', cursor: 'pointer' }}
               />
-              Show top-right Skip countdown button (e.g. Skip 5s)
+              <span>Show top-right Skip countdown button (e.g. Skip 5s)</span>
             </label>
           </div>
 
           {/* Mode & Content Selection */}
-          <div className="rounded-2xl border border-white/10 bg-[#12121a] p-5 space-y-4">
-            <div className="text-sm font-bold text-white flex items-center gap-2">
-              <Zap className="w-4 h-4 text-amber-400" />
-              Banner Source Mode
+          <div style={{ ...adminCardStyle, display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Zap size={16} color="#F5C518" />
+              <span>Banner Source Mode</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
               <button
                 type="button"
                 onClick={() => setConfig((prev) => ({ ...prev, mode: 'trending_1' }))}
-                className={`p-3.5 rounded-xl border text-left transition-colors ${
-                  config.mode === 'trending_1'
-                    ? 'border-amber-400 bg-amber-500/10'
-                    : 'border-white/10 bg-black/30 hover:bg-white/5'
-                }`}
+                style={{
+                  ...adminInnerCardStyle(true, config.mode === 'trending_1' ? '#F5C518' : 'rgba(255,255,255,0.12)'),
+                  backgroundColor: config.mode === 'trending_1' ? 'rgba(245, 197, 24, 0.1)' : 'rgba(0,0,0,0.3)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
               >
-                <div className="text-xs font-bold text-white">Auto Trending #1</div>
-                <div className="text-[11px] text-white/55 mt-1">
-                  Automatically shows today&apos;s Top Trending #1 movie or web series poster & links straight to it.
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#FFFFFF' }}>Auto Trending #1</div>
+                <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '4px', lineHeight: 1.4 }}>
+                  Automatically displays today&apos;s Top Trending #1 poster &amp; links to it.
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => setConfig((prev) => ({ ...prev, mode: 'custom' }))}
-                className={`p-3.5 rounded-xl border text-left transition-colors ${
-                  config.mode === 'custom'
-                    ? 'border-amber-400 bg-amber-500/10'
-                    : 'border-white/10 bg-black/30 hover:bg-white/5'
-                }`}
+                style={{
+                  ...adminInnerCardStyle(true, config.mode === 'custom' ? '#F5C518' : 'rgba(255,255,255,0.12)'),
+                  backgroundColor: config.mode === 'custom' ? 'rgba(245, 197, 24, 0.1)' : 'rgba(0,0,0,0.3)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
               >
-                <div className="text-xs font-bold text-white">Custom Title / Poster</div>
-                <div className="text-[11px] text-white/55 mt-1">
-                  Pick any title from catalog or upload a custom poster banner & target route.
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#FFFFFF' }}>Custom Title / Poster</div>
+                <div style={{ fontSize: '11.5px', color: '#9CA3AF', marginTop: '4px', lineHeight: 1.4 }}>
+                  Pick any title from catalog or set a custom poster URL &amp; route.
                 </div>
               </button>
             </div>
 
             {config.mode === 'custom' && (
-              <div className="space-y-3 pt-2 border-t border-white/10">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Quick Pick any Movie or Web Series from catalog..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder-white/40 focus:outline-none focus:border-amber-400"
-                  />
-                  {searching && (
-                    <Loader2 className="w-4 h-4 animate-spin text-amber-400 absolute right-3 top-1/2 -translate-y-1/2" />
-                  )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingTop: '12px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+                <div style={{ position: 'relative' }}>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Search size={15} color="#9CA3AF" style={{ position: 'absolute', left: '12px', pointerEvents: 'none' }} />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Quick Pick any Movie or Web Series from catalog..."
+                      style={{ ...adminInputStyle, paddingLeft: '36px', paddingRight: '36px' }}
+                    />
+                    {searching && (
+                      <Loader2 size={15} className="animate-spin" color="#F5C518" style={{ position: 'absolute', right: '12px' }} />
+                    )}
+                  </div>
                   {searchResults.length > 0 && (
-                    <div className="mt-1.5 rounded-xl border border-white/15 bg-[#0b0b12] divide-y divide-white/10 max-h-52 overflow-y-auto">
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(255, 255, 255, 0.14)',
+                        backgroundColor: '#0B0B12',
+                        maxHeight: '220px',
+                        overflowY: 'auto',
+                      }}
+                    >
                       {searchResults.map((item) => (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => handleSelectTitle(item)}
-                          className="w-full flex items-center gap-3 px-3 py-2 hover:bg-white/5 text-left"
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                            padding: '8px 12px',
+                            borderBottom: '1px solid rgba(255, 255, 255, 0.07)',
+                            textAlign: 'left',
+                            color: '#FFFFFF',
+                            cursor: 'pointer',
+                          }}
                         >
                           {item.posterUrl ? (
-                            <img src={item.posterUrl} alt={item.title} className="w-7 h-10 rounded object-cover" />
+                            <img src={item.posterUrl} alt={item.title} style={{ width: '28px', height: '40px', borderRadius: '4px', objectFit: 'cover' }} />
                           ) : (
-                            <Film className="w-4 h-4 text-white/40" />
+                            <Film size={15} color="#9CA3AF" />
                           )}
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-white truncate">{item.title}</div>
-                            <div className="text-[10px] text-white/50">
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.title}
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: '#9CA3AF' }}>
                               {item.type.toUpperCase()} • {item.releaseYear || 'HD'}
                             </div>
                           </div>
@@ -302,41 +348,35 @@ export const AdminSplashBannerPage: React.FC = () => {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
                   <div>
-                    <label className="block text-[11px] font-semibold text-white/50 mb-1">
-                      Banner Title
-                    </label>
+                    <label style={adminLabelStyle}>Banner Title</label>
                     <input
                       type="text"
                       value={config.customTitle || ''}
                       onChange={(e) => setConfig((prev) => ({ ...prev, customTitle: e.target.value }))}
                       placeholder="e.g. Mirzapur Season 3"
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                      style={adminInputStyle}
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-white/50 mb-1">
-                      Target Route on Click
-                    </label>
+                    <label style={adminLabelStyle}>Target Route on Click</label>
                     <input
                       type="text"
                       value={config.customTargetRoute || ''}
                       onChange={(e) => setConfig((prev) => ({ ...prev, customTargetRoute: e.target.value }))}
                       placeholder="/plans or /title/mirzapur"
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                      style={adminInputStyle}
                     />
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-semibold text-white/50 mb-1">
-                      Poster / Backdrop Image URL
-                    </label>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={adminLabelStyle}>Poster / Backdrop Image URL</label>
                     <input
                       type="text"
                       value={config.customPosterUrl || ''}
                       onChange={(e) => setConfig((prev) => ({ ...prev, customPosterUrl: e.target.value }))}
                       placeholder="https://image.tmdb.org/t/p/original/..."
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                      style={adminInputStyle}
                     />
                   </div>
                 </div>
@@ -345,41 +385,76 @@ export const AdminSplashBannerPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Preview Column */}
-        <div className="lg:col-span-2">
-          <div className="rounded-2xl border border-white/10 bg-[#12121a] p-4 space-y-3">
-            <div className="text-xs font-semibold uppercase tracking-wider text-white/45">
-              Live Splash Screen Preview
-            </div>
-            <div className="relative aspect-[9/16] max-h-[420px] mx-auto rounded-2xl overflow-hidden border border-white/15 bg-black flex flex-col justify-end">
-              {previewImage ? (
-                <img
-                  src={previewImage}
-                  alt={previewTitle}
-                  className="absolute inset-0 w-full h-full object-cover"
-                />
-              ) : (
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-white/30 gap-2">
-                  <ImageIcon className="w-10 h-10" />
-                  <span className="text-xs">Poster resolves from Trending #1</span>
-                </div>
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-black/40" />
+        {/* Right Live Preview */}
+        <div style={{ ...adminCardStyle, display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={adminLabelStyle}>Live Splash Screen Preview</div>
+          <div
+            style={{
+              position: 'relative',
+              width: '100%',
+              maxWidth: '280px',
+              aspectRatio: '9 / 16',
+              margin: '0 auto',
+              borderRadius: '18px',
+              overflow: 'hidden',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              backgroundColor: '#050507',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'flex-end',
+            }}
+          >
+            {previewImage ? (
+              <img
+                src={previewImage}
+                alt={previewTitle}
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#6B7280', gap: '8px' }}>
+                <ImageIcon size={36} />
+                <span style={{ fontSize: '11.5px', textAlign: 'center', padding: '0 16px' }}>Poster resolves from Trending #1</span>
+              </div>
+            )}
+            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, #000000 10%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0.45))' }} />
 
-              {config.showSkipButton && (
-                <div className="absolute top-3 right-3 px-3 py-1 rounded-full bg-black/75 border border-white/20 text-[11px] font-bold text-white">
-                  Skip ({config.durationSeconds}s)
-                </div>
-              )}
+            {config.showSkipButton && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '12px',
+                  right: '12px',
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  backgroundColor: 'rgba(0,0,0,0.75)',
+                  border: '1px solid rgba(255,255,255,0.22)',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                }}
+              >
+                Skip ({config.durationSeconds}s)
+              </div>
+            )}
 
-              <div className="relative z-10 p-4 space-y-1.5">
-                <span className="inline-block px-2 py-0.5 rounded bg-amber-500 text-black text-[10px] font-black uppercase">
-                  {config.mode === 'trending_1' ? 'Trending #1 Tonight' : 'Featured Now'}
-                </span>
-                <div className="text-lg font-black text-white leading-tight">{previewTitle}</div>
-                <div className="text-[11px] text-white/75">
-                  Tap anywhere to watch • Auto-closes in {config.durationSeconds}s
-                </div>
+            <div style={{ position: 'relative', zIndex: 2, padding: '16px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span
+                style={{
+                  alignSelf: 'flex-start',
+                  padding: '2px 8px',
+                  borderRadius: '6px',
+                  backgroundColor: '#F5C518',
+                  color: '#000000',
+                  fontSize: '10px',
+                  fontWeight: 900,
+                  textTransform: 'uppercase',
+                }}
+              >
+                {config.mode === 'trending_1' ? 'Trending #1 Tonight' : 'Featured Now'}
+              </span>
+              <div style={{ fontSize: '18px', fontWeight: 900, color: '#FFFFFF', lineHeight: 1.2 }}>{previewTitle}</div>
+              <div style={{ fontSize: '11px', color: '#D1D5DB' }}>
+                Tap anywhere to watch • Auto-closes in {config.durationSeconds}s
               </div>
             </div>
           </div>

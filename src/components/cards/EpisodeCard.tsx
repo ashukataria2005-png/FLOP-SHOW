@@ -259,8 +259,17 @@ export const EpisodeCard: React.FC<EpisodeCardProps> = ({
       {/* Hotstar Card-Base Style Persistent Watch Progress Bar (full width) */}
       {hasProgress && (
         <div
-          className="absolute bottom-0 left-0 right-0 h-1 bg-zinc-800/80 overflow-hidden rounded-b"
-          style={{ zIndex: 10 }}
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: '4px',
+            backgroundColor: 'rgba(39, 39, 42, 0.8)',
+            overflow: 'hidden',
+            borderRadius: '0 0 6px 6px',
+            zIndex: 10,
+          }}
         >
           <div
             style={{

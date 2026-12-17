@@ -27,6 +27,13 @@ import {
   Tag,
   Search
 } from 'lucide-react';
+import {
+  adminLabelStyle,
+  adminInputStyle,
+  adminSelectStyle,
+  adminOptionStyle,
+  adminBadgeStyle,
+} from './adminUiStyles';
 
 interface PromoCodeItem {
   id: string;
@@ -492,8 +499,25 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
         </div>
 
         {/* 1-Click Campaign Presets */}
-        <div className="flex flex-wrap items-center gap-2 mb-5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 mr-1">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '8px',
+            marginBottom: '20px',
+          }}
+        >
+          <span
+            style={{
+              fontSize: '11px',
+              fontWeight: 800,
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+              color: '#9CA3AF',
+              marginRight: '4px',
+            }}
+          >
             Quick Presets:
           </span>
           <button
@@ -509,7 +533,16 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
               setVisibility('PUBLIC');
               setDescription('Saturday & Sunday special 25% discount on all plans!');
             }}
-            className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-bold text-amber-300"
+            style={{
+              padding: '7px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(245, 197, 24, 0.15)',
+              border: '1px solid rgba(245, 197, 24, 0.35)',
+              color: '#FDE047',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
           >
             Weekend Special (Sat-Sun 25% Off)
           </button>
@@ -526,7 +559,16 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
               setVisibility('PUBLIC');
               setDescription('Festive Season 30% Off VIP Subscriptions!');
             }}
-            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300"
+            style={{
+              padding: '7px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(16, 185, 129, 0.15)',
+              border: '1px solid rgba(16, 185, 129, 0.35)',
+              color: '#34D399',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
           >
             Festival Offer (30% Off VIP)
           </button>
@@ -543,7 +585,16 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
               setVisibility('PRIVATE');
               setDescription('Exclusive discount for Telegram channel members!');
             }}
-            className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-xs font-bold text-sky-300"
+            style={{
+              padding: '7px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(56, 189, 248, 0.15)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              color: '#7DD3FC',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
           >
             Telegram Member Exclusive (Private)
           </button>
@@ -870,73 +921,103 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
           </div>
 
           {/* Campaign Targeting & Active Days */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5 p-4 rounded-xl bg-black/30 border border-white/10">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: '16px',
+              marginBottom: '20px',
+              padding: '16px',
+              borderRadius: '12px',
+              backgroundColor: 'rgba(0, 0, 0, 0.3)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+            }}
+          >
             <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
-                Campaign Category
-              </label>
+              <label style={adminLabelStyle}>Campaign Category</label>
               <select
                 value={campaignType}
                 onChange={e => setCampaignType(e.target.value as any)}
-                className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/15 text-xs font-bold text-white"
+                style={adminSelectStyle}
               >
-                <option value="general">General Promo</option>
-                <option value="weekend">Weekend Offer</option>
-                <option value="festival">Festival Special</option>
-                <option value="telegram">Telegram Exclusive</option>
+                <option value="general" style={adminOptionStyle}>General Promo</option>
+                <option value="weekend" style={adminOptionStyle}>Weekend Offer</option>
+                <option value="festival" style={adminOptionStyle}>Festival Special</option>
+                <option value="telegram" style={adminOptionStyle}>Telegram Exclusive</option>
               </select>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
-                Applies To Plan Category
-              </label>
+              <label style={adminLabelStyle}>Applies To Plan Category</label>
               <select
                 value={minPlanCategory}
                 onChange={e => setMinPlanCategory(e.target.value as any)}
-                className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/15 text-xs font-bold text-white"
+                style={adminSelectStyle}
               >
-                <option value="all">All Checkout Plans</option>
-                <option value="single_title">Single Movie / Series Only</option>
-                <option value="watch_pass">Watch Passes Only</option>
-                <option value="vip">VIP Plans Only</option>
+                <option value="all" style={adminOptionStyle}>All Checkout Plans</option>
+                <option value="single_title" style={adminOptionStyle}>Single Movie / Series Only</option>
+                <option value="watch_pass" style={adminOptionStyle}>Watch Passes Only</option>
+                <option value="vip" style={adminOptionStyle}>VIP Plans Only</option>
               </select>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
-                Custom Pill Badge (Optional)
-              </label>
+              <label style={adminLabelStyle}>Custom Pill Badge (Optional)</label>
               <input
                 type="text"
                 value={badgeLabel}
                 onChange={e => setBadgeLabel(e.target.value)}
                 placeholder="e.g. DIWALI SALE, SAT-SUN ONLY"
-                className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                style={adminInputStyle}
               />
             </div>
 
-            <div className="md:col-span-3">
-              <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
+            <div style={{ gridColumn: '1 / -1' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  marginBottom: '8px',
+                }}
+              >
                 <label style={{ fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase' }}>
                   Active Days (IST — leave unchecked for All Days)
                 </label>
-                <div className="flex gap-2">
+                <div style={{ display: 'flex', gap: '12px' }}>
                   <button
                     type="button"
                     onClick={() => setActiveDays(['Sat', 'Sun'])}
-                    className="text-[11px] font-bold text-amber-300 hover:underline"
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#FDE047',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    }}
                   >
                     Select Sat + Sun
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveDays([])}
-                    className="text-[11px] text-white/50 hover:underline"
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: '#9CA3AF',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    }}
                   >
                     Clear (All Days)
                   </button>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                 {WEEKDAY_PILLS.map((day) => {
                   const selected = activeDays.includes(day);
                   return (
@@ -948,11 +1029,16 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
                           prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day]
                         )
                       }
-                      className={`px-3 py-1 rounded-lg text-xs font-bold border ${
-                        selected
-                          ? 'bg-amber-500 text-black border-amber-400'
-                          : 'bg-white/5 text-white/65 border-white/10'
-                      }`}
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        backgroundColor: selected ? '#F5C518' : 'rgba(255, 255, 255, 0.05)',
+                        color: selected ? '#0E0E12' : '#D1D5DB',
+                        border: selected ? '1px solid #FDE047' : '1px solid rgba(255, 255, 255, 0.12)',
+                      }}
                     >
                       {day}
                     </button>
@@ -1038,17 +1124,22 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
             <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '4px 0 0' }}>
               Manage active and live coupons. Filter by campaign type or click &quot;Edit&quot; to update rules in real time.
             </p>
-            <div className="flex flex-wrap items-center gap-1.5 mt-3">
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', marginTop: '12px' }}>
               {(['ALL', 'weekend', 'festival', 'telegram', 'general'] as const).map(tab => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setCampaignFilter(tab)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold border ${
-                    campaignFilter === tab
-                      ? 'bg-amber-500 text-black border-amber-400'
-                      : 'bg-white/5 text-white/65 border-white/10 hover:bg-white/10'
-                  }`}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    backgroundColor: campaignFilter === tab ? '#F5C518' : 'rgba(255, 255, 255, 0.05)',
+                    color: campaignFilter === tab ? '#0E0E12' : '#D1D5DB',
+                    border: campaignFilter === tab ? '1px solid #FDE047' : '1px solid rgba(255, 255, 255, 0.12)',
+                  }}
                 >
                   {tab === 'ALL' ? 'All Offers' : CAMPAIGN_LABELS[tab]}
                 </button>
@@ -1169,17 +1260,17 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
                         <div style={{ fontSize: '12px', color: '#D1D5DB', lineHeight: 1.4 }}>
                           {item.description || (item.discount_enabled ? `${item.discount_percent}% off checkout` : 'Free title access')}
                         </div>
-                        <div className="flex flex-wrap gap-1 mt-1.5">
-                          <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-bold text-white/80">
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px' }}>
+                          <span style={adminBadgeStyle('neutral')}>
                             {CAMPAIGN_LABELS[(item.campaign_type as 'general' | 'weekend' | 'festival' | 'telegram') || 'general'] || 'General'}
                           </span>
                           {item.badge_label && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-bold text-amber-300">
+                            <span style={adminBadgeStyle('amber')}>
                               {item.badge_label}
                             </span>
                           )}
                           {Array.isArray(item.active_days) && item.active_days.length > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-[10px] font-bold text-purple-300">
+                            <span style={adminBadgeStyle('purple')}>
                               {item.active_days.join(', ')}
                             </span>
                           )}
@@ -2025,54 +2116,57 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
               </div>
 
               {/* Campaign Category & Active Days (Edit Modal) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 p-3 rounded-xl bg-black/30 border border-white/10">
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '12px',
+                  marginBottom: '16px',
+                  padding: '12px',
+                  borderRadius: '12px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.3)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                }}
+              >
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '4px' }}>
-                    Campaign Category
-                  </label>
+                  <label style={adminLabelStyle}>Campaign Category</label>
                   <select
                     value={editCampaignType}
                     onChange={e => setEditCampaignType(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                    style={adminSelectStyle}
                   >
-                    <option value="general">General</option>
-                    <option value="weekend">Weekend Offer</option>
-                    <option value="festival">Festival Special</option>
-                    <option value="telegram">Telegram Members</option>
+                    <option value="general" style={adminOptionStyle}>General</option>
+                    <option value="weekend" style={adminOptionStyle}>Weekend Offer</option>
+                    <option value="festival" style={adminOptionStyle}>Festival Special</option>
+                    <option value="telegram" style={adminOptionStyle}>Telegram Members</option>
                   </select>
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '4px' }}>
-                    Applies To Plans
-                  </label>
+                  <label style={adminLabelStyle}>Applies To Plans</label>
                   <select
                     value={editMinPlanCategory}
                     onChange={e => setEditMinPlanCategory(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                    style={adminSelectStyle}
                   >
-                    <option value="all">All Checkout Plans</option>
-                    <option value="single_title">Single Title Only</option>
-                    <option value="watch_pass">Watch Passes Only</option>
-                    <option value="vip">VIP Plans Only</option>
+                    <option value="all" style={adminOptionStyle}>All Checkout Plans</option>
+                    <option value="single_title" style={adminOptionStyle}>Single Title Only</option>
+                    <option value="watch_pass" style={adminOptionStyle}>Watch Passes Only</option>
+                    <option value="vip" style={adminOptionStyle}>VIP Plans Only</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2">
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '4px' }}>
-                    Custom Badge Tag
-                  </label>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={adminLabelStyle}>Custom Badge Tag</label>
                   <input
                     type="text"
                     value={editBadgeLabel}
                     onChange={e => setEditBadgeLabel(e.target.value)}
                     placeholder="e.g. SAT-SUN ONLY"
-                    className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/15 text-xs text-white"
+                    style={adminInputStyle}
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '6px' }}>
-                    Active Days (IST — leave unchecked for All Days)
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={adminLabelStyle}>Active Days (IST — leave unchecked for All Days)</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                     {WEEKDAY_PILLS.map(day => {
                       const selected = editActiveDays.includes(day);
                       return (
@@ -2084,11 +2178,16 @@ export const AdminPromoCodesPage: React.FC<AdminPromoCodesPageProps> = () => {
                               prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day]
                             )
                           }
-                          className={`px-2.5 py-1 rounded-md text-xs font-bold border ${
-                            selected
-                              ? 'bg-amber-500 text-black border-amber-400'
-                              : 'bg-white/5 text-white/65 border-white/10'
-                          }`}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '7px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            backgroundColor: selected ? '#F5C518' : 'rgba(255, 255, 255, 0.05)',
+                            color: selected ? '#0E0E12' : '#D1D5DB',
+                            border: selected ? '1px solid #FDE047' : '1px solid rgba(255, 255, 255, 0.12)',
+                          }}
                         >
                           {day}
                         </button>

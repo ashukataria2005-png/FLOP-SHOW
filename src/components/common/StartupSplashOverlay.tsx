@@ -126,9 +126,18 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
 
   return (
     <div
-      className="fixed inset-0 z-[2400] bg-black flex items-center justify-center overflow-hidden"
       role="dialog"
       aria-label="Featured Premiere Splash"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 2400,
+        backgroundColor: '#000000',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'flex-end',
+        overflow: 'hidden',
+      }}
     >
       {/* Background Image */}
       {poster && (
@@ -136,12 +145,24 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
           src={poster}
           alt={title}
           onClick={handleOpenBannerTarget}
-          className="absolute inset-0 w-full h-full object-cover cursor-pointer"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            cursor: 'pointer',
+          }}
         />
       )}
       <div
         onClick={handleOpenBannerTarget}
-        className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-black/55 cursor-pointer"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background: 'linear-gradient(to top, #000000 12%, rgba(0, 0, 0, 0.45) 55%, rgba(0, 0, 0, 0.55))',
+          cursor: 'pointer',
+        }}
       />
 
       {/* Top Skip Pill */}
@@ -152,45 +173,120 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
             e.stopPropagation();
             setVisible(false);
           }}
-          className="absolute top-4 right-4 z-20 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black/80 hover:bg-black border border-white/25 text-xs font-extrabold text-white backdrop-blur-md transition-colors"
-          style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+          style={{
+            position: 'absolute',
+            top: 'max(16px, env(safe-area-inset-top, 16px))',
+            right: '16px',
+            zIndex: 20,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '8px 16px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            border: '1px solid rgba(255, 255, 255, 0.25)',
+            fontSize: '12px',
+            fontWeight: 800,
+            color: '#FFFFFF',
+            backdropFilter: 'blur(8px)',
+            cursor: 'pointer',
+          }}
         >
           <span>Skip ({Math.max(1, secondsLeft)}s)</span>
-          <X className="w-3.5 h-3.5" />
+          <X size={14} />
         </button>
       )}
 
       {/* Brand Pill */}
       <div
-        className="absolute top-4 left-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 border border-amber-400/35 text-xs font-black tracking-wide text-amber-400"
-        style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+        style={{
+          position: 'absolute',
+          top: 'max(16px, env(safe-area-inset-top, 16px))',
+          left: '16px',
+          zIndex: 20,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          padding: '6px 12px',
+          borderRadius: '9999px',
+          backgroundColor: 'rgba(0, 0, 0, 0.75)',
+          border: '1px solid rgba(245, 197, 24, 0.35)',
+          fontSize: '11.5px',
+          fontWeight: 900,
+          letterSpacing: '0.04em',
+          color: '#F5C518',
+        }}
       >
-        <Sparkles className="w-3.5 h-3.5" />
+        <Sparkles size={14} />
         <span>FLOPSHOW SPOTLIGHT</span>
       </div>
 
       {/* Bottom Foreground Card */}
       <div
         onClick={handleOpenBannerTarget}
-        className="relative z-10 w-full max-w-2xl mx-auto px-5 pb-10 sm:pb-12 mt-auto cursor-pointer"
+        style={{
+          position: 'relative',
+          zIndex: 10,
+          width: '100%',
+          maxWidth: '680px',
+          margin: '0 auto',
+          padding: '0 20px max(40px, calc(28px + env(safe-area-inset-bottom, 0px)))',
+          cursor: 'pointer',
+          boxSizing: 'border-box',
+        }}
       >
-        <span className="inline-block px-3 py-1 rounded-full bg-amber-500 text-black text-[11px] font-black uppercase tracking-wider mb-3">
+        <span
+          style={{
+            display: 'inline-block',
+            padding: '4px 12px',
+            borderRadius: '9999px',
+            backgroundColor: '#F5C518',
+            color: '#000000',
+            fontSize: '11px',
+            fontWeight: 900,
+            textTransform: 'uppercase',
+            letterSpacing: '0.05em',
+            marginBottom: '12px',
+          }}
+        >
           {subtitle}
         </span>
-        <h2 className="text-3xl sm:text-5xl font-black text-white leading-tight drop-shadow-xl">
+        <h2
+          style={{
+            fontSize: 'clamp(28px, 6vw, 48px)',
+            fontWeight: 900,
+            color: '#FFFFFF',
+            lineHeight: 1.1,
+            margin: 0,
+            textShadow: '0 6px 24px rgba(0, 0, 0, 0.85)',
+          }}
+        >
           {title}
         </h2>
-        <div className="mt-5 flex flex-wrap items-center gap-3">
+        <div style={{ marginTop: '20px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}>
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               handleOpenBannerTarget();
             }}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-sm shadow-2xl transition-colors"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 24px',
+              borderRadius: '12px',
+              backgroundColor: '#F5C518',
+              color: '#000000',
+              fontWeight: 900,
+              fontSize: '14px',
+              border: 'none',
+              cursor: 'pointer',
+              boxShadow: '0 8px 24px rgba(245, 197, 24, 0.3)',
+            }}
           >
             <span>Watch Now</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight size={16} />
           </button>
           <button
             type="button"
@@ -198,7 +294,16 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
               e.stopPropagation();
               setVisible(false);
             }}
-            className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-sm font-bold"
+            style={{
+              padding: '12px 20px',
+              borderRadius: '12px',
+              backgroundColor: 'rgba(255, 255, 255, 0.12)',
+              border: '1px solid rgba(255, 255, 255, 0.22)',
+              color: '#FFFFFF',
+              fontSize: '14px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
           >
             Continue to Home
           </button>

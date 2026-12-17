@@ -18,6 +18,15 @@ import {
   SeriesFreeEpisodeOverride,
 } from '../../utils/customizationConfig';
 import { ContentItem } from '../../types/content';
+import {
+  adminBadgeStyle,
+  adminCardStyle,
+  adminHeaderWrapStyle,
+  adminInputStyle,
+  adminLabelStyle,
+  adminPrimaryBtnStyle,
+  adminSecondaryBtnStyle,
+} from './adminUiStyles';
 
 export const AdminFreeEpisodesPage: React.FC = () => {
   const { showToast, catalog } = useApp();
@@ -149,68 +158,73 @@ export const AdminFreeEpisodesPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-24 text-white/60 gap-2">
-        <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
-        Loading Free Episodes Manager...
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '96px 0', color: '#9CA3AF', gap: '10px' }}>
+        <Loader2 size={20} className="animate-spin" color="#F5C518" />
+        <span>Loading Free Episodes Manager...</span>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div style={{ maxWidth: '1080px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      {/* Page Header */}
+      <div style={{ ...adminHeaderWrapStyle, paddingBottom: '18px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2.5">
-            <Unlock className="w-6 h-6 text-emerald-400" />
-            Free Episodes Manager
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+            <span style={adminBadgeStyle('emerald')}>SERIES SAMPLING</span>
+          </div>
+          <h1 style={{ fontSize: '24px', fontWeight: 900, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Unlock size={24} color="#34D399" />
+            <span>Free Episodes Manager</span>
           </h1>
-          <p className="text-sm text-white/60 mt-1">
+          <p style={{ fontSize: '13px', color: '#9CA3AF', margin: '4px 0 0' }}>
             Make the first N episodes of any web series free for all signed-in users without a Watch Pass or VIP plan.
           </p>
         </div>
+
         <button
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm transition-colors disabled:opacity-60"
+          style={adminPrimaryBtnStyle(saving)}
         >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          {saving ? 'Saving...' : 'Save Changes Live'}
+          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+          <span>{saving ? 'Saving...' : 'Save Changes Live'}</span>
         </button>
       </div>
 
       {/* Global Default Card */}
-      <div className="rounded-2xl border border-white/10 bg-[#12121a] p-5 sm:p-6 space-y-4">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+      <div style={{ ...adminCardStyle, display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        <div style={adminHeaderWrapStyle}>
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              Global Default Free Episodes (All Series)
+            <h2 style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Sparkles size={17} color="#F5C518" />
+              <span>Global Default Free Episodes (All Series)</span>
             </h2>
-            <p className="text-xs text-white/55 mt-1">
+            <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '4px 0 0' }}>
               Applies to every web series unless overridden individually below. Set to 0 to keep paid series locked from Episode 1.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {[0, 1, 2, 3].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setConfig((prev) => ({ ...prev, globalFreeEpisodes: preset }))}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                  config.globalFreeEpisodes === preset
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                    : 'bg-white/5 text-white/70 border-white/10 hover:bg-white/10'
-                }`}
-              >
-                {preset === 0 ? '0 (Locked)' : `First ${preset} Ep${preset > 1 ? 's' : ''}`}
-              </button>
-            ))}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {[0, 1, 2, 3].map((preset) => {
+              const active = config.globalFreeEpisodes === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setConfig((prev) => ({ ...prev, globalFreeEpisodes: preset }))}
+                  style={adminSecondaryBtnStyle(active, '#34D399')}
+                >
+                  {preset === 0 ? '0 (Locked)' : `First ${preset} Ep${preset > 1 ? 's' : ''}`}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div className="flex items-center gap-4 pt-1">
-          <label className="text-xs uppercase tracking-wider text-white/50 font-semibold">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', paddingTop: '6px' }}>
+          <label style={{ ...adminLabelStyle, marginBottom: 0 }}>
             Custom Count (0–50):
           </label>
           <input
@@ -224,9 +238,16 @@ export const AdminFreeEpisodesPage: React.FC = () => {
                 globalFreeEpisodes: Math.max(0, Math.min(50, Number(e.target.value) || 0)),
               }))
             }
-            className="w-24 px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-white font-bold text-center text-sm focus:outline-none focus:border-amber-400"
+            style={{
+              ...adminInputStyle,
+              width: '92px',
+              textAlign: 'center',
+              fontSize: '14px',
+              fontWeight: 800,
+              color: '#34D399',
+            }}
           />
-          <span className="text-xs text-emerald-300/90 font-medium">
+          <span style={{ fontSize: '12.5px', color: '#6EE7B7', fontWeight: 600 }}>
             {config.globalFreeEpisodes > 0
               ? `First ${config.globalFreeEpisodes} episode(s) play free across all web series.`
               : 'No global free preview episodes — only per-series overrides below unlock for free.'}
@@ -235,33 +256,49 @@ export const AdminFreeEpisodesPage: React.FC = () => {
       </div>
 
       {/* Per-Series Overrides Card */}
-      <div className="rounded-2xl border border-white/10 bg-[#12121a] p-5 sm:p-6 space-y-4">
+      <div style={{ ...adminCardStyle, display: 'flex', flexDirection: 'column', gap: '18px' }}>
         <div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Tv className="w-4 h-4 text-sky-400" />
-            Per-Series Free Episode Overrides ({overrideList.length})
+          <h2 style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Tv size={17} color="#38BDF8" />
+            <span>Per-Series Free Episode Overrides ({overrideList.length})</span>
           </h2>
-          <p className="text-xs text-white/55 mt-1">
+          <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '4px 0 0' }}>
             Give specific flagship web series their own free episode count (e.g. Ep 1–2 free to hook viewers, or 0 to lock a premium series even if global is active).
           </p>
         </div>
 
         {/* Search Input */}
-        <div className="relative">
-          <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search any Web Series by title to add override..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-amber-400"
-          />
-          {searching && (
-            <Loader2 className="w-4 h-4 animate-spin text-amber-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-          )}
+        <div style={{ position: 'relative' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <Search size={16} color="#9CA3AF" style={{ position: 'absolute', left: '12px', pointerEvents: 'none' }} />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search any Web Series by title to add override..."
+              style={{
+                ...adminInputStyle,
+                paddingLeft: '38px',
+                paddingRight: '38px',
+              }}
+            />
+            {searching && (
+              <Loader2 size={16} className="animate-spin" color="#F5C518" style={{ position: 'absolute', right: '12px' }} />
+            )}
+          </div>
 
           {searchResults.length > 0 && (
-            <div className="mt-2 rounded-xl border border-white/15 bg-[#0b0b12] divide-y divide-white/10 max-h-64 overflow-y-auto shadow-2xl">
+            <div
+              style={{
+                marginTop: '8px',
+                borderRadius: '12px',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                backgroundColor: '#0B0B12',
+                maxHeight: '260px',
+                overflowY: 'auto',
+                boxShadow: '0 20px 50px rgba(0, 0, 0, 0.75)',
+              }}
+            >
               {searchResults.map((item) => {
                 const alreadyAdded = Boolean(config.seriesOverrides[item.id]);
                 return (
@@ -269,30 +306,43 @@ export const AdminFreeEpisodesPage: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => addOrSelectSeries(item)}
-                    className="w-full flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/5 text-left transition-colors"
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '10px 14px',
+                      borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                      textAlign: 'left',
+                      color: '#FFFFFF',
+                      cursor: 'pointer',
+                    }}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
                       {item.posterUrl ? (
                         <img
                           src={item.posterUrl}
                           alt={item.title}
-                          className="w-9 h-12 rounded-md object-cover bg-white/5 flex-shrink-0"
+                          style={{ width: '36px', height: '48px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }}
                         />
                       ) : (
-                        <div className="w-9 h-12 rounded-md bg-white/5 flex items-center justify-center flex-shrink-0">
-                          <Film className="w-4 h-4 text-white/40" />
+                        <div style={{ width: '36px', height: '48px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <Film size={16} color="#9CA3AF" />
                         </div>
                       )}
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white truncate">{item.title}</div>
-                        <div className="text-xs text-white/50">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.title}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#9CA3AF' }}>
                           {item.releaseYear || 'Series'} {item.tmdbId ? `• TMDB ${item.tmdbId}` : ''}
                         </div>
                       </div>
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex-shrink-0">
-                      <Plus className="w-3.5 h-3.5" />
-                      {alreadyAdded ? 'Update' : 'Add'}
+                    <span style={adminBadgeStyle('amber')}>
+                      <Plus size={12} />
+                      <span>{alreadyAdded ? 'Update' : 'Add'}</span>
                     </span>
                   </button>
                 );
@@ -303,39 +353,76 @@ export const AdminFreeEpisodesPage: React.FC = () => {
 
         {/* Overrides List */}
         {overrideList.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/15 py-10 text-center text-sm text-white/50">
+          <div
+            style={{
+              borderRadius: '12px',
+              border: '1px dashed rgba(255, 255, 255, 0.15)',
+              padding: '36px 16px',
+              textAlign: 'center',
+              fontSize: '13px',
+              color: '#9CA3AF',
+              backgroundColor: 'rgba(0, 0, 0, 0.25)',
+            }}
+          >
             No per-series overrides added yet. Search for a series above to configure a custom count.
           </div>
         ) : (
-          <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-black/30 overflow-hidden">
-            {overrideList.map((ov) => (
+          <div style={{ borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.1)', backgroundColor: 'rgba(0, 0, 0, 0.3)', overflow: 'hidden' }}>
+            {overrideList.map((ov, idx) => (
               <div
                 key={ov.contentId}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                  padding: '12px 16px',
+                  borderBottom: idx === overrideList.length - 1 ? 'none' : '1px solid rgba(255, 255, 255, 0.08)',
+                }}
               >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white truncate">{ov.title}</div>
-                  <div className="text-xs text-white/45 truncate">
+                <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {ov.title}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#9CA3AF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     ID: {ov.contentId} {ov.tmdbId ? `• TMDB: ${ov.tmdbId}` : ''}
                   </div>
                 </div>
-                <div className="flex items-center gap-3 flex-shrink-0">
-                  <label className="text-xs text-white/60">Free Eps:</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                  <label style={{ fontSize: '12px', color: '#9CA3AF', fontWeight: 600 }}>Free Eps:</label>
                   <input
                     type="number"
                     min={0}
                     max={50}
                     value={ov.freeEpisodes}
                     onChange={(e) => updateOverrideCount(ov.contentId, Number(e.target.value))}
-                    className="w-20 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-white text-sm font-bold text-center focus:outline-none focus:border-emerald-400"
+                    style={{
+                      ...adminInputStyle,
+                      width: '76px',
+                      padding: '6px 8px',
+                      textAlign: 'center',
+                      fontWeight: 800,
+                      color: '#34D399',
+                    }}
                   />
                   <button
                     type="button"
                     onClick={() => removeOverride(ov.contentId)}
-                    className="p-2 rounded-lg text-rose-400 hover:bg-rose-500/15 transition-colors"
+                    style={{
+                      padding: '8px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(244, 63, 94, 0.12)',
+                      border: '1px solid rgba(244, 63, 94, 0.3)',
+                      color: '#FDA4AF',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
                     title="Remove override"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 size={15} />
                   </button>
                 </div>
               </div>

@@ -50,40 +50,103 @@ export const UpgradeOfferModal: React.FC = () => {
   return (
     <div
       onClick={closeUpgradeOffer}
-      className="fixed inset-0 z-[1050] bg-black/85 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-      style={{ overscrollBehavior: 'contain' }}
+      className="modal-backdrop"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1050,
+        backgroundColor: 'rgba(0, 0, 0, 0.86)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '14px',
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+      }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-2xl border border-amber-400/40 bg-[#12121a] p-5 sm:p-6 shadow-2xl relative"
+        style={{
+          width: '100%',
+          maxWidth: '580px',
+          borderRadius: '20px',
+          border: '1px solid rgba(245, 197, 24, 0.4)',
+          backgroundColor: '#12121A',
+          padding: '24px',
+          boxShadow: '0 24px 80px rgba(0, 0, 0, 0.9)',
+          position: 'relative',
+          color: '#FFFFFF',
+          boxSizing: 'border-box',
+        }}
       >
         <button
           type="button"
           onClick={closeUpgradeOffer}
           aria-label="Close"
-          className="absolute top-4 right-4 p-2 rounded-full bg-white/5 hover:bg-white/15 text-white/70"
+          style={{
+            position: 'absolute',
+            top: '16px',
+            right: '16px',
+            width: '32px',
+            height: '32px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(255, 255, 255, 0.07)',
+            border: '1px solid rgba(255, 255, 255, 0.12)',
+            color: '#D1D5DB',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
         >
-          <X className="w-4 h-4" />
+          <X size={16} />
         </button>
 
         {/* Top Badge & Timer */}
-        <div className="flex flex-wrap items-center gap-2 mb-3">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-extrabold uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5" />
-            Smart Upgrade Discount Unlocked
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginBottom: '12px', paddingRight: '32px' }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '4px 10px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(16, 185, 129, 0.18)',
+              border: '1px solid rgba(16, 185, 129, 0.4)',
+              color: '#34D399',
+              fontSize: '11px',
+              fontWeight: 800,
+              textTransform: 'uppercase',
+            }}
+          >
+            <Sparkles size={13} />
+            <span>Smart Upgrade Discount Unlocked</span>
           </span>
           {secondsLeft > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-bold">
-              <Clock className="w-3.5 h-3.5" />
-              Expires in {formatCountdown(secondsLeft)}
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '4px 10px',
+                borderRadius: '9999px',
+                backgroundColor: 'rgba(245, 197, 24, 0.15)',
+                border: '1px solid rgba(245, 197, 24, 0.35)',
+                color: '#FDE047',
+                fontSize: '11px',
+                fontWeight: 700,
+              }}
+            >
+              <Clock size={13} />
+              <span>Expires in {formatCountdown(secondsLeft)}</span>
             </span>
           )}
         </div>
 
-        <h3 className="text-xl sm:text-2xl font-black text-white leading-snug">
+        <h3 style={{ fontSize: 'clamp(19px, 3vw, 24px)', fontWeight: 900, color: '#FFFFFF', lineHeight: 1.25, margin: 0 }}>
           {upgradeOfferStatus.headlineText}
         </h3>
-        <p className="text-xs sm:text-sm text-white/70 mt-1.5 leading-relaxed">
+        <p style={{ fontSize: '13px', color: '#D1D5DB', marginTop: '6px', marginBottom: 0, lineHeight: 1.5 }}>
           {upgradeOfferStatus.subtext}{' '}
           {upgradeOfferStatus.purchaseTitle
             ? `Your recent unlock (${upgradeOfferStatus.purchaseTitle}) saved you ${currencySymbol}${upgradeOfferStatus.discountRupees}!`
@@ -91,26 +154,43 @@ export const UpgradeOfferModal: React.FC = () => {
         </p>
 
         {/* Side-by-Side Comparison */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '12px',
+            marginTop: '20px',
+          }}
+        >
           {/* Left: Comparison Short Pass */}
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 flex flex-col justify-between">
+          <div
+            style={{
+              borderRadius: '14px',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              backgroundColor: 'rgba(255, 255, 255, 0.03)',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+            }}
+          >
             <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-white/60 flex items-center gap-1">
-                  <Zap className="w-3.5 h-3.5 text-sky-400" />
-                  Short Pass
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#9CA3AF', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Zap size={13} color="#38BDF8" />
+                  <span>Short Pass</span>
                 </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-white/60">
+                <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '5px', backgroundColor: 'rgba(255,255,255,0.1)', color: '#D1D5DB' }}>
                   7 DAYS ONLY
                 </span>
               </div>
-              <div className="text-base font-extrabold text-white mt-2">
+              <div style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', marginTop: '8px' }}>
                 {upgradeOfferStatus.comparisonPassName}
               </div>
-              <div className="text-2xl font-black text-white/80 mt-1">
+              <div style={{ fontSize: '26px', fontWeight: 900, color: '#E5E7EB', marginTop: '4px' }}>
                 {currencySymbol}{upgradeOfferStatus.comparisonPassPriceRupees}
               </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-white/60">
+              <ul style={{ margin: '12px 0 0', padding: 0, listStyle: 'none', fontSize: '12px', color: '#9CA3AF', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <li>• Expires in 7 days</li>
                 <li>• Standard Watch Pass</li>
               </ul>
@@ -118,34 +198,58 @@ export const UpgradeOfferModal: React.FC = () => {
           </div>
 
           {/* Right: Discounted Monthly VIP */}
-          <div className="rounded-xl border-2 border-amber-400 bg-amber-500/10 p-4 flex flex-col justify-between relative">
-            <span className="absolute -top-2.5 right-3 px-2.5 py-0.5 rounded-full bg-amber-400 text-black text-[10px] font-black uppercase">
+          <div
+            style={{
+              borderRadius: '14px',
+              border: '2px solid #F5C518',
+              backgroundColor: 'rgba(245, 197, 24, 0.09)',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              position: 'relative',
+            }}
+          >
+            <span
+              style={{
+                position: 'absolute',
+                top: '-10px',
+                right: '12px',
+                padding: '2px 10px',
+                borderRadius: '9999px',
+                backgroundColor: '#F5C518',
+                color: '#000000',
+                fontSize: '10px',
+                fontWeight: 900,
+                textTransform: 'uppercase',
+              }}
+            >
               ₹{upgradeOfferStatus.discountRupees} DEDUCTED
             </span>
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1">
-                <Crown className="w-3.5 h-3.5" />
-                Best Value Upgrade
+              <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#FDE047', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Crown size={13} />
+                <span>Best Value Upgrade</span>
               </div>
-              <div className="text-base font-extrabold text-white mt-2">
+              <div style={{ fontSize: '16px', fontWeight: 800, color: '#FFFFFF', marginTop: '8px' }}>
                 {upgradeOfferStatus.targetPlanName}
               </div>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-3xl font-black text-amber-300">
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '4px' }}>
+                <span style={{ fontSize: '30px', fontWeight: 900, color: '#FDE047' }}>
                   {currencySymbol}{upgradeOfferStatus.finalVipPriceRupees}
                 </span>
-                <del className="text-sm font-bold text-white/45">
+                <del style={{ fontSize: '14px', fontWeight: 700, color: '#9CA3AF' }}>
                   {currencySymbol}{upgradeOfferStatus.originalVipPriceRupees}
                 </del>
               </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-white/90">
-                <li className="flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  30 Full Days All Movies &amp; Series
+              <ul style={{ margin: '12px 0 0', padding: 0, listStyle: 'none', fontSize: '12px', color: '#F3F4F6', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <li style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Check size={14} color="#34D399" />
+                  <span>30 Full Days All Movies &amp; Series</span>
                 </li>
-                <li className="flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  Full HD &amp; Offline Downloads
+                <li style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Check size={14} color="#34D399" />
+                  <span>Full HD &amp; Offline Downloads</span>
                 </li>
               </ul>
             </div>
@@ -153,25 +257,48 @@ export const UpgradeOfferModal: React.FC = () => {
         </div>
 
         {/* Actions */}
-        <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
+        <div style={{ marginTop: '20px', display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
           <button
             type="button"
             onClick={() => {
               closeUpgradeOffer();
               openSubscriptionModal(upgradeOfferStatus.targetPlanId, 'pay');
             }}
-            className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-sm transition-colors"
+            style={{
+              flex: '1 1 240px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              padding: '13px 18px',
+              borderRadius: '12px',
+              backgroundColor: '#F5C518',
+              color: '#000000',
+              fontWeight: 900,
+              fontSize: '14px',
+              border: 'none',
+              cursor: 'pointer',
+            }}
           >
-            <Crown className="w-4 h-4" />
+            <Crown size={16} />
             <span>
               Upgrade Now for {currencySymbol}{upgradeOfferStatus.finalVipPriceRupees}
             </span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight size={16} />
           </button>
           <button
             type="button"
             onClick={closeUpgradeOffer}
-            className="px-4 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white/75"
+            style={{
+              padding: '13px 18px',
+              borderRadius: '12px',
+              backgroundColor: 'rgba(255, 255, 255, 0.06)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              color: '#D1D5DB',
+              cursor: 'pointer',
+            }}
           >
             Maybe Later
           </button>

@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { adminService } from '../services/adminService.js';
 import { footerConfigService } from '../services/footerConfigService.js';
+import { streamingServersService } from '../services/streamingServersService.js';
+import { invalidateSourceEngineCache } from '../services/sourceEngineService.js';
 import { mediaService } from '../services/mediaService.js';
 import { requireAuth, AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { requireAdmin, requireSuperAdmin, requirePermission, requireAnyPermission } from '../middlewares/adminMiddleware.js';
@@ -844,6 +846,45 @@ adminRouter.put('/settings', requireAnyPermission(['settings', 'payments', 'mone
     const updated = { ...updatedRaw };
     if (updated.cashfree_secret_key) updated.cashfree_secret_key = '••••••••';
     res.json({ success: true, message: 'Settings saved successfully.', settings: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Streaming Servers Manager Endpoints (Ordered Priority, Custom Display Names, Enable/Disable, NexStream API Key)
+adminRouter.get('/streaming-servers', requirePermission('settings'), async (_req, res, next) => {
+  try {
+    const result = await streamingServersService.getAdminStreamingServers();
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/streaming-servers', requirePermission('settings'), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const rawServers = req.body?.servers ?? req.body;
+    if (!Array.isArray(rawServers)) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'servers array is required.' } });
+      return;
+    }
+    const servers = await streamingServersService.saveStreamingServersConfig(rawServers);
+    invalidateSourceEngineCache();
+    void recordAdminAuditLog({
+      adminId: req.user!.id,
+      action: 'UPDATE_STREAMING_SERVERS',
+      targetType: 'app_settings',
+      targetId: 'streaming_servers_config',
+      details: {
+        order: servers.map((s) => ({ id: s.id, displayName: s.displayName, enabled: s.enabled, priority: s.priority })),
+      },
+      req,
+    });
+    res.json({
+      success: true,
+      message: 'Streaming server priority, names, and keys saved cleanly.',
+      servers,
+    });
   } catch (err) {
     next(err);
   }

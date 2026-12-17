@@ -69,6 +69,7 @@ export interface ProviderConfig {
   maxAttempts?: number;
   cooldownMs?: number;
   defaultParams?: Record<string, string>;
+  apiKey?: string;
 }
 
 export interface NormalizedSourceItem {
@@ -125,6 +126,7 @@ function toProviderConfig(remote: ProviderRemoteConfig): ProviderConfig {
     maxAttempts: remote.maxAttempts,
     cooldownMs: remote.cooldownMs,
     defaultParams: { ...remote.defaultParams },
+    ...(typeof remote.apiKey === 'string' ? { apiKey: remote.apiKey } : {}),
   };
 }
 
@@ -170,7 +172,7 @@ export function saveStoredPublicProviders(providers: readonly ProviderConfig[]):
 }
 
 function isModernAdapterId(id: string): id is AdapterProviderId {
-  return id === 'moonflix' || id === 'bingeapi' || id === 'embedwave' || id === 'vidprime';
+  return id === 'moonflix' || id === 'bingeapi' || id === 'embedwave' || id === 'nexstream' || id === 'vidprime';
 }
 
 export function buildProviderEmbedUrl(
@@ -187,6 +189,7 @@ export function buildProviderEmbedUrl(
     subLang?: string;
     preferredSubServer?: string;
     defaultParams?: Record<string, string>;
+    apiKey?: string;
   }
 ): string {
   const normId = String(providerId || '').trim().toLowerCase();
@@ -230,6 +233,7 @@ export function buildProviderEmbedUrl(
         ...baseCfg.defaultParams,
         ...(options?.defaultParams || {}),
       },
+      apiKey: typeof options?.apiKey === 'string' ? options.apiKey : baseCfg.apiKey,
     };
     return adapter.buildEmbedUrl(req, effectiveCfg).url;
   }
@@ -329,6 +333,7 @@ export function buildProviderChain(
       baseUrl: p.baseUrl,
       imdbId: canonical.imdbId,
       defaultParams: p.defaultParams,
+      apiKey: p.apiKey,
     });
     if (!url) return;
     results.push({
@@ -422,7 +427,7 @@ export function mergeWithDefaultProviders(
   // to BingeAPI (primary) + EmbedWave (fallback) + VidPrime (legacy rollback).
   const hasModernProvider = overrideProviders.some((p) => {
     const id = typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '';
-    return id === 'moonflix' || id === 'bingeapi' || id === 'embedwave';
+    return id === 'moonflix' || id === 'bingeapi' || id === 'embedwave' || id === 'nexstream';
   });
 
   if (!hasModernProvider) {

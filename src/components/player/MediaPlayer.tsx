@@ -1248,6 +1248,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             className="w-full h-full border-0"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
+            frameBorder="0"
             referrerPolicy="origin"
             loading="eager"
             onLoad={() => {

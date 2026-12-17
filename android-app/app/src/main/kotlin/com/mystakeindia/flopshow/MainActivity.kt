@@ -62,6 +62,7 @@ class MainActivity : Activity() {
             "peachify.net",
             "bingeapi.st",
             "embedwave.cc",
+            "api.codespecters.com",
             "vidprime.top"
         )
     }

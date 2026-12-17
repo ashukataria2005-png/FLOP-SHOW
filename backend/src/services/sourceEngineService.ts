@@ -2,7 +2,8 @@ import { config, isSourceEngineConfigured } from '../config/env.js';
 import { getAdapter } from '../db/adapter.js';
 import { contentRepository } from '../repositories/contentRepository.js';
 import { bumpConfigRevision } from './configRevisionService.js';
-import { getOrLoadCached } from './responseCacheService.js';
+import { getOrLoadCached, invalidateResponseCache } from './responseCacheService.js';
+import { streamingServersService, ManagedServerId } from './streamingServersService.js';
 import { writeInternalErrorLog } from './errorLogService.js';
 import {
   DEFAULT_REMOTE_STREAM_CONFIG,
@@ -301,21 +302,32 @@ export async function getSourceEngineConfig(): Promise<SourceEngineConfig> {
               : DEFAULT_TEST_TMDB_ID;
 
           const mergedProviders = mergeWithDefaultProviders(rawProviders);
+          const managedServers = await streamingServersService.getStreamingServersConfig().catch(() => []);
+          const managedById = new Map(managedServers.map((m) => [m.id, m]));
+
           const remoteNormalized = normalizeRemoteStreamConfig({
             configVersion: typeof parsed.configVersion === 'number' ? parsed.configVersion : 1,
             featureFlags: parsed.featureFlags,
-            providers: mergedProviders.map((p) => ({
-              id: p.id,
-              name: p.label,
-              enabled: p.enabled,
-              priority: p.priority,
-              baseUrl: p.baseUrl,
-              allowedHosts: p.allowedHosts ?? [],
-              timeoutMs: p.timeoutMs ?? 12000,
-              maxAttempts: p.maxAttempts ?? 2,
-              cooldownMs: p.cooldownMs ?? 600000,
-              defaultParams: p.defaultParams ?? {},
-            })),
+            providers: mergedProviders.map((p) => {
+              const managed = managedById.get(p.id as ManagedServerId);
+              const nexKey =
+                p.id === 'nexstream'
+                  ? streamingServersService.resolveEffectiveNexStreamKey(managed?.apiKey ?? p.apiKey)
+                  : undefined;
+              return {
+                id: p.id,
+                name: managed?.displayName || p.label,
+                enabled: managed !== undefined ? managed.enabled : p.enabled,
+                priority: managed !== undefined ? managed.priority : p.priority,
+                baseUrl: p.baseUrl,
+                allowedHosts: p.allowedHosts ?? [],
+                timeoutMs: p.timeoutMs ?? 12000,
+                maxAttempts: p.maxAttempts ?? 2,
+                cooldownMs: p.cooldownMs ?? 600000,
+                defaultParams: p.defaultParams ?? {},
+                ...(typeof nexKey === 'string' ? { apiKey: nexKey } : {}),
+              };
+            }),
           });
 
           return fromRemoteStreamConfig(remoteNormalized, { strategy, testTmdbId });
@@ -325,7 +337,28 @@ export async function getSourceEngineConfig(): Promise<SourceEngineConfig> {
       // Fall back cleanly to defaults if table or setting absent
     }
 
-    return fromRemoteStreamConfig(DEFAULT_REMOTE_STREAM_CONFIG, {
+    const managedServers = await streamingServersService.getStreamingServersConfig().catch(() => []);
+    const managedById = new Map(managedServers.map((m) => [m.id, m]));
+    const fallbackRemote = normalizeRemoteStreamConfig({
+      configVersion: DEFAULT_REMOTE_STREAM_CONFIG.configVersion,
+      featureFlags: DEFAULT_REMOTE_STREAM_CONFIG.featureFlags,
+      providers: DEFAULT_REMOTE_STREAM_CONFIG.providers.map((p) => {
+        const managed = managedById.get(p.id as ManagedServerId);
+        const nexKey =
+          p.id === 'nexstream'
+            ? streamingServersService.resolveEffectiveNexStreamKey(managed?.apiKey ?? p.apiKey)
+            : undefined;
+        return {
+          ...p,
+          name: managed?.displayName || p.name,
+          enabled: managed !== undefined ? managed.enabled : p.enabled,
+          priority: managed !== undefined ? managed.priority : p.priority,
+          ...(typeof nexKey === 'string' ? { apiKey: nexKey } : {}),
+        };
+      }),
+    });
+
+    return fromRemoteStreamConfig(fallbackRemote, {
       strategy: DEFAULT_SOURCE_ENGINE_CONFIG.strategy,
       testTmdbId: DEFAULT_TEST_TMDB_ID,
     });
@@ -391,6 +424,7 @@ export async function saveSourceEngineConfig(next: {
       maxAttempts: p.maxAttempts ?? 2,
       cooldownMs: p.cooldownMs ?? 600000,
       defaultParams: p.defaultParams ?? {},
+      ...(typeof p.apiKey === 'string' ? { apiKey: p.apiKey } : {}),
     })),
   });
 
@@ -421,6 +455,7 @@ export async function saveSourceEngineConfig(next: {
     }
   }
 
+  invalidateResponseCache();
   invalidateSourceEngineCache();
   return normalized;
 }

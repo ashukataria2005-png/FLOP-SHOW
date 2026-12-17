@@ -85,6 +85,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({ media, onClose, compat
           onError={() => setHasIframeError(true)}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
+          frameBorder="0"
           referrerPolicy="origin"
           style={{
             position: 'absolute',

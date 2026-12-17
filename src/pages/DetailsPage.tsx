@@ -1133,7 +1133,16 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           season: req.season,
           episode: req.episode,
           episodeId: targetEp?.id,
+          progress: Math.floor(resumeSec),
         });
+
+        const authUrlMap: Partial<Record<ProviderId, string>> = {};
+        for (const s of authRes.sources || []) {
+          if (s.provider && s.url && !authUrlMap[s.provider as ProviderId]) {
+            authUrlMap[s.provider as ProviderId] = s.url;
+          }
+        }
+        resolverRef.current.setAuthorizedUrls(authUrlMap);
 
         if (authRes.directUrl && isDirectMediaStreamUrl(authRes.directUrl)) {
           setLaunchingPlay(true);
@@ -1176,11 +1185,26 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           authorizedStreamsRef.current.set(currentItem.id, authRes.sources);
         }
 
+        const orderedEnabled = [...remoteStreamConfig.providers]
+          .filter((p) => {
+            if (!p.enabled) return false;
+            if (p.id === 'nexstream' && !p.apiKey && !p.defaultParams?.apikey && !authUrlMap.nexstream) {
+              return false;
+            }
+            return true;
+          })
+          .sort((a, b) => a.priority - b.priority);
+
+        const primaryId: ProviderId = remoteStreamConfig.featureFlags.forceLegacyVidPrime
+          ? 'vidprime'
+          : (orderedEnabled[0]?.id || 'moonflix');
+
         const enableHindiPrimary =
+          primaryId === 'moonflix' &&
           remoteStreamConfig.featureFlags.enableHindiPrimaryProvider &&
           !remoteStreamConfig.featureFlags.forceLegacyVidPrime;
 
-        // Primary Hindi Layer: Moonflix -> Original -> untouched BingeAPI -> EmbedWave fallback
+        // Primary Hindi Layer when Moonflix is #1 -> fallback to ordered remaining providers
         if (
           enableHindiPrimary &&
           canonicalIds.isValidTmdb &&
@@ -1663,6 +1687,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             title={currentItem.title}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
+            frameBorder="0"
             referrerPolicy="origin"
             loading="eager"
             onLoad={() => {
@@ -1826,10 +1851,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                           fontSize: '12px',
                         }}
                       >
-                        <option value="moonflix">Moonflix (Hindi Primary)</option>
-                        <option value="bingeapi">BingeAPI</option>
-                        <option value="embedwave">EmbedWave</option>
-                        <option value="vidprime">VidPrime (Legacy)</option>
+                        {remoteStreamConfig.providers
+                          .filter((p) => p.enabled)
+                          .sort((a, b) => a.priority - b.priority)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
                       </select>
 
                       <select
@@ -2071,7 +2100,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                     {manualSwitchOptions.some((o) => o.id === 'moonflix') && (
                       <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '6px' }}>
                         <div style={{ fontSize: '10px', fontWeight: 700, color: '#9CA3AF', marginBottom: '4px', textTransform: 'uppercase' }}>
-                          Moonflix Mirror
+                          {remoteStreamConfig.providers.find((p) => p.id === 'moonflix')?.name || 'Server 1'} Mirrors
                         </div>
                         <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                           {MOONFLIX_SUB_SERVERS.map((srv) => {
@@ -2103,7 +2132,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                     {manualSwitchOptions.some((o) => o.id === 'embedwave') && (
                       <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '6px' }}>
                         <div style={{ fontSize: '10px', fontWeight: 700, color: '#9CA3AF', marginBottom: '4px', textTransform: 'uppercase' }}>
-                          EmbedWave Mirror
+                          {remoteStreamConfig.providers.find((p) => p.id === 'embedwave')?.name || 'Server 3'} Mirrors
                         </div>
                         <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                           {EMBEDWAVE_SUB_SERVERS.map((srv) => {

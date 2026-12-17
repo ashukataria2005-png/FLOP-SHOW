@@ -31,7 +31,8 @@ import {
   Flame,
   Share2,
   Send,
-  LayoutTemplate
+  LayoutTemplate,
+  Server
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -192,6 +193,7 @@ const navGroups: NavGroup[] = [
     permission: 'settings',
     items: [
       { id: 'admin-settings', label: 'General Settings', icon: Sliders, permission: 'settings' },
+      { id: 'admin-servers', label: 'Streaming Servers', icon: Server, permission: 'settings' },
       { id: 'admin-socials', label: 'Socials & Community', icon: Share2, permission: 'socials' },
       { id: 'admin-footer', label: 'Footer', icon: LayoutTemplate, permission: 'settings' }
     ]

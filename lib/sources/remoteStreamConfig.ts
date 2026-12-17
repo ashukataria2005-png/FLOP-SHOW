@@ -26,9 +26,9 @@ export const DEFAULT_REMOTE_STREAM_CONFIG: RemoteStreamConfig = {
   providers: [
     {
       id: 'moonflix',
-      name: 'Moonflix',
+      name: 'Server 1',
       enabled: true,
-      priority: 0,
+      priority: 1,
       baseUrl: 'https://vidout.pages.dev',
       allowedHosts: [
         'vidout.pages.dev',
@@ -47,9 +47,9 @@ export const DEFAULT_REMOTE_STREAM_CONFIG: RemoteStreamConfig = {
     },
     {
       id: 'bingeapi',
-      name: 'BingeAPI',
+      name: 'Server 2',
       enabled: true,
-      priority: 1,
+      priority: 2,
       baseUrl: 'https://bingeapi.st',
       allowedHosts: ['bingeapi.st', 'www.bingeapi.st'],
       timeoutMs: 12000,
@@ -65,9 +65,9 @@ export const DEFAULT_REMOTE_STREAM_CONFIG: RemoteStreamConfig = {
     },
     {
       id: 'embedwave',
-      name: 'EmbedWave',
+      name: 'Server 3',
       enabled: true,
-      priority: 2,
+      priority: 3,
       baseUrl: 'https://embedwave.cc',
       allowedHosts: ['embedwave.cc', 'www.embedwave.cc'],
       timeoutMs: 12000,
@@ -77,6 +77,19 @@ export const DEFAULT_REMOTE_STREAM_CONFIG: RemoteStreamConfig = {
         nobrand: '1',
         autoplay: '0',
       },
+    },
+    {
+      id: 'nexstream',
+      name: 'Server 4',
+      enabled: true,
+      priority: 4,
+      baseUrl: 'https://api.codespecters.com',
+      allowedHosts: ['api.codespecters.com'],
+      timeoutMs: 12000,
+      maxAttempts: 2,
+      cooldownMs: 600000,
+      defaultParams: {},
+      apiKey: '',
     },
     {
       id: 'vidprime',
@@ -120,7 +133,7 @@ function cloneDefaultConfig(): RemoteStreamConfig {
 
 function normalizeProviderId(raw: unknown): ProviderId | null {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (s === 'moonflix' || s === 'bingeapi' || s === 'embedwave' || s === 'vidprime') {
+  if (s === 'moonflix' || s === 'bingeapi' || s === 'embedwave' || s === 'nexstream' || s === 'vidprime') {
     return s;
   }
   return null;
@@ -238,6 +251,7 @@ export function normalizeRemoteStreamConfig(raw?: unknown): RemoteStreamConfig {
       maxAttempts,
       cooldownMs,
       defaultParams: sanitizeParams(entry.defaultParams, base.defaultParams),
+      ...(typeof entry.apiKey === 'string' ? { apiKey: entry.apiKey.trim() } : base.apiKey !== undefined ? { apiKey: base.apiKey } : {}),
     });
   }
 

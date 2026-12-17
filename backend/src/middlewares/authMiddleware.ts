@@ -34,8 +34,20 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
 
   const token = authHeader.substring(7).trim();
 
+  let payload: ReturnType<typeof authService.verifyToken>;
   try {
-    const payload = authService.verifyToken(token);
+    payload = authService.verifyToken(token);
+  } catch (jwtErr: any) {
+    res.status(401).json({
+      error: {
+        code: 'INVALID_TOKEN',
+        message: jwtErr?.message || 'Invalid or expired session. Please log in again.',
+      },
+    });
+    return;
+  }
+
+  try {
     const sessionActive = await sessionService.isAccessTokenSessionActive(
       payload.id,
       payload.sv,
@@ -105,7 +117,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       req.user = payload;
     }
 
-    // Sliding 30-minute session refresh header for active users
+    // Sliding session refresh header for active users
     try {
       const nowSec = Math.floor(Date.now() / 1000);
       const tokenAgeSec = typeof payload.iat === 'number' ? Math.max(0, nowSec - payload.iat) : 999;
@@ -131,12 +143,14 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     }
 
     next();
-  } catch (err: any) {
-    res.status(401).json({
+  } catch (dbErr: any) {
+    // NEVER convert a transient database/network error into HTTP 401
+    console.warn('[authMiddleware] Transient session check failure (returning 503 instead of 401):', dbErr?.message || dbErr);
+    res.status(503).json({
       error: {
-        code: 'INVALID_TOKEN',
-        message: err.message || 'Invalid or expired session. Please log in again.'
-      }
+        code: 'TEMPORARY_UNAVAILABLE',
+        message: 'Temporary connection issue validating session. Please retry.',
+      },
     });
   }
 }

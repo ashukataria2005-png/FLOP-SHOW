@@ -27,6 +27,21 @@ function getDeviceInfoFromReq(req?: Request): string {
   return platform ? `[${platform}] ${ua}`.slice(0, 220) : ua || 'unknown';
 }
 
+const REFRESH_GRACE_WINDOW_MS = 30_000;
+const recentRotations = new Map<string, SessionRotationResult & { rotatedAtMs: number }>();
+
+function cacheRecentRotation(tokenHash: string, result: SessionRotationResult): void {
+  const nowMs = Date.now();
+  recentRotations.set(tokenHash, { ...result, rotatedAtMs: nowMs });
+  if (recentRotations.size > 400) {
+    for (const [k, v] of recentRotations.entries()) {
+      if (nowMs - v.rotatedAtMs > REFRESH_GRACE_WINDOW_MS) {
+        recentRotations.delete(k);
+      }
+    }
+  }
+}
+
 export const sessionService = {
   async getUserSessionVersion(userId: string): Promise<{ sessionVersion: number; status: string } | null> {
     const db = getAdapter();
@@ -41,10 +56,15 @@ export const sessionService = {
         sessionVersion: Number(row.session_version) || 1,
         status: String(row.status || 'ACTIVE'),
       };
-    } catch {
-      const { rows } = await db.query(`SELECT status FROM users WHERE id = ? LIMIT 1;`, [userId]);
-      if (!rows[0]) return null;
-      return { sessionVersion: 1, status: String((rows[0] as { status?: string }).status || 'ACTIVE') };
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      // Fall back only when session_version column is absent (pre-migration SQLite/Postgres); rethrow real DB/network errors
+      if (/session_version/i.test(msg) && /(column|no such)/i.test(msg)) {
+        const { rows } = await db.query(`SELECT status FROM users WHERE id = ? LIMIT 1;`, [userId]);
+        if (!rows[0]) return null;
+        return { sessionVersion: 1, status: String((rows[0] as { status?: string }).status || 'ACTIVE') };
+      }
+      throw err;
     }
   },
 
@@ -118,25 +138,47 @@ export const sessionService = {
       throw err;
     }
 
-    // Replay detection: a previously rotated/revoked refresh token was presented again
+    // Concurrent-refresh grace window + idempotent rotation protection:
+    // Two simultaneous requests (multi-tab / StrictMode / retry) within 30s must NOT nuke the user's session.
     if (existing.revoked_at !== null) {
-      await this.revokeAllUserSessions(existing.user_id, 'refresh_token_replay');
+      const cachedRotation = recentRotations.get(tokenHash);
+      if (cachedRotation && Date.now() - cachedRotation.rotatedAtMs < REFRESH_GRACE_WINDOW_MS) {
+        return {
+          sessionId: cachedRotation.sessionId,
+          refreshToken: cachedRotation.refreshToken,
+          sessionVersion: cachedRotation.sessionVersion,
+          expiresAt: cachedRotation.expiresAt,
+          userId: cachedRotation.userId,
+        };
+      }
+
+      const revokedAgeMs = Date.now() - new Date(existing.revoked_at).getTime();
+      if (Number.isFinite(revokedAgeMs) && revokedAgeMs >= 0 && revokedAgeMs < REFRESH_GRACE_WINDOW_MS) {
+        const sibling = await this.createSession(existing.user_id, req);
+        const siblingResult: SessionRotationResult = {
+          ...sibling,
+          userId: existing.user_id,
+        };
+        cacheRecentRotation(tokenHash, siblingResult);
+        return siblingResult;
+      }
+
       writeInternalErrorLog({
         source: 'server',
-        context: 'RefreshTokenReplayDetected',
-        message: `Revoked refresh token replayed for user ${existing.user_id}; all sessions invalidated.`,
+        context: 'StaleRefreshTokenPresented',
+        message: `Stale revoked refresh token presented for user ${existing.user_id} (${Math.round(revokedAgeMs / 1000)}s after revocation).`,
         meta: {
           userId: existing.user_id,
           sessionId: existing.id,
           ipHash: req ? hashIpAddress(getClientIp(req)) : null,
         },
       });
-      const err = new Error('Session security alert detected. Signed out from all devices. Please sign in again.') as Error & {
+      const err = new Error('Your session is no longer active. Please sign in again.') as Error & {
         statusCode?: number;
         code?: string;
       };
       err.statusCode = 401;
-      err.code = 'TOKEN_REUSE_DETECTED';
+      err.code = 'SESSION_REVOKED';
       throw err;
     }
 
@@ -156,16 +198,38 @@ export const sessionService = {
     }
 
     // Atomically revoke the used refresh token before issuing its successor
-    await db.run(
+    const updatedCount = await db.run(
       `UPDATE user_sessions SET revoked_at = ?, last_active_at = ? WHERE id = ? AND revoked_at IS NULL;`,
       [nowIso, nowIso, existing.id]
     );
 
+    if (updatedCount === 0) {
+      const cachedAfterRace = recentRotations.get(tokenHash);
+      if (cachedAfterRace && Date.now() - cachedAfterRace.rotatedAtMs < REFRESH_GRACE_WINDOW_MS) {
+        return {
+          sessionId: cachedAfterRace.sessionId,
+          refreshToken: cachedAfterRace.refreshToken,
+          sessionVersion: cachedAfterRace.sessionVersion,
+          expiresAt: cachedAfterRace.expiresAt,
+          userId: cachedAfterRace.userId,
+        };
+      }
+      const sibling = await this.createSession(existing.user_id, req);
+      const siblingResult: SessionRotationResult = {
+        ...sibling,
+        userId: existing.user_id,
+      };
+      cacheRecentRotation(tokenHash, siblingResult);
+      return siblingResult;
+    }
+
     const created = await this.createSession(existing.user_id, req);
-    return {
+    const rotationResult: SessionRotationResult = {
       ...created,
       userId: existing.user_id,
     };
+    cacheRecentRotation(tokenHash, rotationResult);
+    return rotationResult;
   },
 
   async revokeSessionByToken(rawRefreshToken: string): Promise<void> {

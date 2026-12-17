@@ -22,6 +22,7 @@ import {
   resolveSourcesForTitle,
   saveSourceEngineConfig,
 } from '../services/sourceEngineService.js';
+import { streamingServersService } from '../services/streamingServersService.js';
 import {
   RemoteStreamConfig,
   StreamFeatureFlags,
@@ -92,6 +93,8 @@ sourcesRouter.post(
         episode?: number;
         episodeId?: string;
         providerId?: string;
+        progress?: number;
+        resumeSeconds?: number;
       };
 
       const rawContentId = typeof body.contentId === 'string' ? body.contentId.trim() : '';
@@ -178,11 +181,17 @@ sourcesRouter.post(
         // Ignore optional IMDb enrichment lookup failure
       }
 
-      const remoteConfig = await getPublicRemoteStreamConfig();
+      const [engineCfg, remoteConfig] = await Promise.all([
+        getSourceEngineConfig(),
+        getPublicRemoteStreamConfig(),
+      ]);
       const lookupId = tmdbId || imdbId || '';
+      const startAt = Number(body.progress ?? body.resumeSeconds ?? 0) || 0;
       let sources = lookupId
         ? buildProviderChain(lookupId, mediaType, season, episode, {
             imdbId,
+            startAt,
+            customProviders: engineCfg.providers,
             forceLegacyVidPrime: remoteConfig.featureFlags.forceLegacyVidPrime,
             enableHindiPrimaryProvider: remoteConfig.featureFlags.enableHindiPrimaryProvider,
           })
@@ -305,22 +314,28 @@ sourcesRouter.get(
   '/public-config',
   async (_req: AuthenticatedRequest, res: Response, next) => {
     try {
-      const [cfg, remoteConfig]: [Awaited<ReturnType<typeof getSourceEngineConfig>>, RemoteStreamConfig] = await Promise.all([
+      const [cfg, remoteConfig, publicServers] = await Promise.all([
         getSourceEngineConfig(),
         getPublicRemoteStreamConfig(),
+        streamingServersService.getPublicStreamingServers(),
       ]);
-      const sanitizedProviders = remoteConfig.providers.map((p) => ({
-        id: p.id,
-        label: p.name,
-        name: p.name,
-        enabled: p.enabled,
-        priority: p.priority,
-        allowedHosts: p.allowedHosts,
-        timeoutMs: p.timeoutMs,
-        maxAttempts: p.maxAttempts,
-        cooldownMs: p.cooldownMs,
-      }));
-      const sanitizedRemote: Omit<RemoteStreamConfig, 'providers'> & { providers: typeof sanitizedProviders } = {
+      const sanitizedProviders = remoteConfig.providers.map((p) => {
+        const { apikey: _dropKey, ...safeParams } = p.defaultParams || {};
+        return {
+          id: p.id,
+          label: p.name,
+          name: p.name,
+          enabled: p.enabled,
+          priority: p.priority,
+          allowedHosts: p.allowedHosts,
+          timeoutMs: p.timeoutMs,
+          maxAttempts: p.maxAttempts,
+          cooldownMs: p.cooldownMs,
+          defaultParams: safeParams,
+          configured: p.id !== 'nexstream' || Boolean(streamingServersService.resolveEffectiveNexStreamKey(p.apiKey)),
+        };
+      });
+      const sanitizedRemote = {
         configVersion: remoteConfig.configVersion,
         featureFlags: remoteConfig.featureFlags,
         providers: sanitizedProviders,
@@ -334,9 +349,11 @@ sourcesRouter.get(
         featureFlags: remoteConfig.featureFlags,
         allowedHosts: extractAllowedHostsFromConfig(remoteConfig),
         providers: sanitizedProviders,
+        streamingServers: publicServers,
         config: {
           strategy: cfg.strategy,
           providers: sanitizedProviders,
+          streamingServers: publicServers,
           remoteConfig: sanitizedRemote,
         },
       });

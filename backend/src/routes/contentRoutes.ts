@@ -11,6 +11,7 @@ import {
 import { getConfigRevisionSync } from '../services/configRevisionService.js';
 import { getOrLoadCached } from '../services/responseCacheService.js';
 import { footerConfigService } from '../services/footerConfigService.js';
+import { streamingServersService } from '../services/streamingServersService.js';
 
 export const contentRouter = Router();
 
@@ -364,9 +365,10 @@ contentRouter.get('/home-curation', async (req, res, next) => {
 contentRouter.get('/settings', async (req, res, next) => {
   try {
     await sendWithEtagAndRamCache(req, res, 'settings', async () => {
-      const [settings, footerConfig] = await Promise.all([
+      const [settings, footerConfig, streamingServers] = await Promise.all([
         adminService.getSettings(),
         footerConfigService.getFooterConfig(),
+        streamingServersService.getPublicStreamingServers(),
       ]);
       const plansEnabled = settings.plans_enabled !== 'false';
       const rawApkUrl = (settings.apk_download_url || '').trim();
@@ -392,6 +394,7 @@ contentRouter.get('/settings', async (req, res, next) => {
         cashfreeEnabled: settings.cashfree_enabled === 'true',
         cashfreeEnvironment: settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production',
         footerConfig,
+        streamingServers,
       };
     });
   } catch (err) {

@@ -2331,7 +2331,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       tmdbIdCandidate?: string,
       season = 1,
       episodeNum = 1,
-      episodeIdParam?: string
+      episodeIdParam?: string,
+      progressSeconds = 0
     ): Promise<{
       mode: 'hls' | 'mp4' | 'iframe';
       tmdbId?: string;
@@ -2347,6 +2348,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           season,
           episode: episodeNum,
           episodeId: episodeIdParam,
+          progress: Math.floor(progressSeconds),
         });
         const mappedServers: PlayerServerOption[] = (authRes.sources || []).map((item) => ({
           id: item.id,
@@ -2487,13 +2489,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       // Source Engine v2 resolution (always query normalized providers; prioritize direct admin URL if set)
+      const epSavedProg = getProgress(content.id, ep.id);
+      const epProgressSec = epSavedProg && !epSavedProg.completed && (epSavedProg.percent || 0) < 90
+        ? Math.floor(epSavedProg.currentTime || 0)
+        : 0;
       const resolvedStream = await resolveSourcesFromEngine(
         content.id,
         'tv',
         resolvedTmdbId,
         ep.seasonNumber || 1,
         ep.episodeNumber || 1,
-        ep.id
+        ep.id,
+        epProgressSec
       );
       if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
       if (resolvedStream.servers.length > 0) {
@@ -2582,12 +2589,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       // Source Engine v2 resolution
+      const movieSavedProg = getProgress(content.id);
+      const movieProgressSec = movieSavedProg && !movieSavedProg.completed && (movieSavedProg.percent || 0) < 90
+        ? Math.floor(movieSavedProg.currentTime || 0)
+        : 0;
       const resolvedStream = await resolveSourcesFromEngine(
         content.id,
         'movie',
         resolvedTmdbId,
         1,
-        1
+        1,
+        undefined,
+        movieProgressSec
       );
       if (resolvedStream.tmdbId) resolvedTmdbId = resolvedStream.tmdbId;
       if (resolvedStream.servers.length > 0) {

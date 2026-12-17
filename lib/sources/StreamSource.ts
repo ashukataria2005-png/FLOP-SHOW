@@ -1,4 +1,4 @@
-export type ProviderId = 'moonflix' | 'bingeapi' | 'embedwave' | 'vidprime';
+export type ProviderId = 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream' | 'vidprime';
 
 export interface ProviderRemoteConfig {
   id: ProviderId;
@@ -11,6 +11,7 @@ export interface ProviderRemoteConfig {
   maxAttempts: number;
   cooldownMs: number;
   defaultParams: Record<string, string>;
+  apiKey?: string;
 }
 
 export interface StreamMediaRequest {

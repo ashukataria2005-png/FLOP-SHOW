@@ -243,6 +243,121 @@ function appendRevisionParam(targetUrl: string, rev: string): string {
   return `${targetUrl}${sep}_rev=${encodeURIComponent(rev)}`;
 }
 
+interface RefreshOutcome {
+  token: string | null;
+  explicitRevoked: boolean;
+}
+
+let activeUserRefreshPromise: Promise<RefreshOutcome> | null = null;
+let activeAdminRefreshPromise: Promise<RefreshOutcome> | null = null;
+
+const EXPLICIT_REVOKED_CODES = new Set([
+  'SESSION_REVOKED',
+  'INVALID_REFRESH_TOKEN',
+  'TOKEN_REUSE_DETECTED',
+  'SESSION_EXPIRED',
+  'UNAUTHORIZED',
+]);
+
+async function performSingleFlightRefresh(
+  isAdminEndpoint: boolean,
+  failedAccessToken: string | null
+): Promise<RefreshOutcome> {
+  const latestStored = isAdminEndpoint ? adminTokenStorage.get() : tokenStorage.get();
+  if (latestStored && failedAccessToken && latestStored !== failedAccessToken) {
+    return { token: latestStored, explicitRevoked: false };
+  }
+
+  const existingFlight = isAdminEndpoint ? activeAdminRefreshPromise : activeUserRefreshPromise;
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const refreshRun = (async (): Promise<RefreshOutcome> => {
+    try {
+      const currentAccess = isAdminEndpoint ? adminTokenStorage.get() : tokenStorage.get();
+      const scopedRefreshToken = isAdminEndpoint
+        ? adminTokenStorage.getRefresh()
+        : tokenStorage.getRefresh();
+
+      if (!currentAccess && !scopedRefreshToken) {
+        return { token: null, explicitRevoked: false };
+      }
+
+      const refreshHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Auth-Scope': isAdminEndpoint ? 'admin' : 'user',
+      };
+      if (currentAccess) refreshHeaders['Authorization'] = `Bearer ${currentAccess}`;
+      if (scopedRefreshToken) refreshHeaders['X-Refresh-Token'] = scopedRefreshToken;
+
+      const refreshResponse = await fetch(buildApiUrl('/auth/refresh'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: refreshHeaders,
+        body: JSON.stringify(
+          scopedRefreshToken
+            ? { refreshToken: scopedRefreshToken, scope: isAdminEndpoint ? 'admin' : 'user' }
+            : { scope: isAdminEndpoint ? 'admin' : 'user' }
+        ),
+      });
+
+      if (refreshResponse.ok) {
+        const refreshData = await refreshResponse.json().catch(() => ({}));
+        if (refreshData?.token) {
+          const freshToken = String(refreshData.token);
+          if (isAdminEndpoint) {
+            adminTokenStorage.set(freshToken);
+            if (refreshData.refreshToken) adminTokenStorage.setRefresh(refreshData.refreshToken);
+          } else {
+            tokenStorage.set(freshToken);
+            if (refreshData.refreshToken) tokenStorage.setRefresh(refreshData.refreshToken);
+          }
+          return { token: freshToken, explicitRevoked: false };
+        }
+        return { token: null, explicitRevoked: false };
+      }
+
+      // Only log out when /auth/refresh explicitly returns HTTP 401 with a revoked/invalid session code
+      if (refreshResponse.status === 401) {
+        const errBody = await refreshResponse.json().catch(() => ({}));
+        const errCode = String(errBody?.error?.code || errBody?.code || 'UNAUTHORIZED').toUpperCase();
+        if (EXPLICIT_REVOKED_CODES.has(errCode)) {
+          if (isAdminEndpoint) {
+            adminTokenStorage.clear();
+          } else {
+            tokenStorage.clear();
+          }
+          dispatchAuthExpiredEvent(isAdminEndpoint);
+          return { token: null, explicitRevoked: true };
+        }
+      }
+
+      // Never wipe tokens on 5xx, 429, or transient non-401 responses
+      return { token: null, explicitRevoked: false };
+    } catch {
+      // Never wipe tokens on network errors, cold-start timeouts, or aborted fetches
+      return { token: null, explicitRevoked: false };
+    }
+  })();
+
+  if (isAdminEndpoint) {
+    activeAdminRefreshPromise = refreshRun;
+  } else {
+    activeUserRefreshPromise = refreshRun;
+  }
+
+  try {
+    return await refreshRun;
+  } finally {
+    if (isAdminEndpoint && activeAdminRefreshPromise === refreshRun) {
+      activeAdminRefreshPromise = null;
+    } else if (!isAdminEndpoint && activeUserRefreshPromise === refreshRun) {
+      activeUserRefreshPromise = null;
+    }
+  }
+}
+
 /**
  * Standard HTTP Request Wrapper for FLOPSHOW API
  * Robust session handling:
@@ -379,7 +494,8 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 
   if (!response.ok) {
-    // If 401 Unauthorized, attempt rotating refresh ONCE before throwing or clearing session
+    // On 401 from a protected endpoint, attempt ONE single-flight silent refresh
+    // using a shared promise lock so concurrent requests never race each other.
     const scopedRefreshToken = isAdminEndpoint
       ? adminTokenStorage.getRefresh()
       : tokenStorage.getRefresh();
@@ -390,77 +506,26 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
       endpoint !== '/auth/refresh' &&
       (token || scopedRefreshToken)
     ) {
-      try {
-        const refreshHeaders: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-Auth-Scope': isAdminEndpoint ? 'admin' : 'user',
+      const outcome = await performSingleFlightRefresh(isAdminEndpoint, token);
+      if (outcome.token) {
+        const retryHeaders = {
+          ...headers,
+          'Authorization': `Bearer ${outcome.token}`,
         };
-        if (token) refreshHeaders['Authorization'] = `Bearer ${token}`;
-        if (scopedRefreshToken) refreshHeaders['X-Refresh-Token'] = scopedRefreshToken;
-
-        const refreshResponse = await fetch(buildApiUrl('/auth/refresh'), {
-          method: 'POST',
-          credentials: 'include',
-          headers: refreshHeaders,
-          body: JSON.stringify(
-            scopedRefreshToken
-              ? { refreshToken: scopedRefreshToken, scope: isAdminEndpoint ? 'admin' : 'user' }
-              : { scope: isAdminEndpoint ? 'admin' : 'user' }
-          ),
+        return await request<T>(endpoint, {
+          ...options,
+          headers: retryHeaders,
+          _isRetry: true,
         });
-
-        if (refreshResponse.ok) {
-          const refreshData = await refreshResponse.json().catch(() => ({}));
-          if (refreshData?.token) {
-            const freshToken = refreshData.token;
-            if (isAdminEndpoint) {
-              adminTokenStorage.set(freshToken);
-              adminTokenStorage.setRefresh(refreshData.refreshToken);
-            } else {
-              tokenStorage.set(freshToken);
-              tokenStorage.setRefresh(refreshData.refreshToken);
-            }
-
-            // Retry original request once with fresh token
-            const retryHeaders = {
-              ...headers,
-              'Authorization': `Bearer ${freshToken}`
-            };
-
-            return await request<T>(endpoint, {
-              ...options,
-              headers: retryHeaders,
-              _isRetry: true
-            });
-          }
-        } else if (refreshResponse.status === 401) {
-          if (isAdminEndpoint) {
-            adminTokenStorage.clear();
-          } else {
-            tokenStorage.clear();
-          }
-          dispatchAuthExpiredEvent(isAdminEndpoint);
-        }
-      } catch {
-        // Fall through to standard error throw below
       }
-    }
-
-    if (response.status === 401 && !isAuthLoginEndpoint) {
-      if (isAdminEndpoint) {
-        adminTokenStorage.clear();
-      } else {
-        tokenStorage.clear();
-      }
-      dispatchAuthExpiredEvent(isAdminEndpoint);
     }
 
     const message =
-      response.status === 401 && !isAuthLoginEndpoint
-        ? 'Session expired. Please sign in again.'
-        : data?.error?.message ||
-          data?.message ||
-          `HTTP ${response.status} from ${url}: ${bodySnippet || 'Request failed'}`;
+      data?.error?.message ||
+      data?.message ||
+      (response.status === 401 && !isAuthLoginEndpoint
+        ? 'Session check could not complete. Please retry.'
+        : `HTTP ${response.status} from ${url}: ${bodySnippet || 'Request failed'}`);
     const error = new Error(message);
     (error as any).status = response.status;
     (error as any).code = data?.error?.code;
@@ -1540,6 +1605,7 @@ export const api = {
       episode?: number;
       episodeId?: string;
       providerId?: string;
+      progress?: number;
     }) {
       const res = await request<{
         success: boolean;
@@ -1659,6 +1725,45 @@ export const api = {
       }>('/sources/config', {
         method: 'PUT',
         body: JSON.stringify(payload),
+      });
+    },
+
+    async getAdminStreamingServers() {
+      return request<{
+        success: boolean;
+        envFallbackConfigured: boolean;
+        servers: Array<{
+          id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
+          displayName: string;
+          enabled: boolean;
+          priority: number;
+          apiKey?: string;
+        }>;
+      }>('/admin/streaming-servers');
+    },
+
+    async updateAdminStreamingServers(
+      servers: Array<{
+        id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
+        displayName: string;
+        enabled: boolean;
+        priority: number;
+        apiKey?: string;
+      }>
+    ) {
+      return request<{
+        success: boolean;
+        message: string;
+        servers: Array<{
+          id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
+          displayName: string;
+          enabled: boolean;
+          priority: number;
+          apiKey?: string;
+        }>;
+      }>('/admin/streaming-servers', {
+        method: 'PUT',
+        body: JSON.stringify({ servers }),
       });
     },
 

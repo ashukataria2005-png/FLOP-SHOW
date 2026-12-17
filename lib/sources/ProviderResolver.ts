@@ -71,6 +71,7 @@ export class ProviderResolver {
   private attemptedOrder: ProviderId[] = [];
   private activeProviderId: ProviderId | null = null;
   private currentRequest: StreamMediaRequest | null = null;
+  private authorizedUrls: Partial<Record<ProviderId, string>> = {};
 
   constructor(
     initialConfig: RemoteStreamConfig = DEFAULT_REMOTE_STREAM_CONFIG,
@@ -78,6 +79,10 @@ export class ProviderResolver {
   ) {
     this.config = normalizeRemoteStreamConfig(initialConfig);
     this.cooldowns = cooldownStore;
+  }
+
+  setAuthorizedUrls(urls: Partial<Record<ProviderId, string>>): void {
+    this.authorizedUrls = { ...urls };
   }
 
   updateConfig(nextConfig: RemoteStreamConfig): void {
@@ -118,6 +123,15 @@ export class ProviderResolver {
 
       const adapter = getStreamAdapter(provider.id);
       if (!adapter.canResolve(req)) return false;
+
+      if (
+        provider.id === 'nexstream' &&
+        !provider.apiKey &&
+        !provider.defaultParams?.apikey &&
+        !this.authorizedUrls.nexstream
+      ) {
+        return false;
+      }
 
       if (!options?.ignoreCooldowns && this.cooldowns.isInCooldown(provider.id)) {
         return false;
@@ -167,10 +181,13 @@ export class ProviderResolver {
         ? { ...req, preferredSubServer: subServerOverride }
         : req;
     const built = adapter.buildEmbedUrl(effectiveReq, providerConfig);
+    const authorizedOverride =
+      subServerOverride === undefined ? this.authorizedUrls[providerConfig.id] : undefined;
+    const resolvedUrl = built.url || authorizedOverride || '';
     return {
       source: {
         ...built,
-        url: appendAttemptCacheBuster(built.url, attemptNumber),
+        url: resolvedUrl ? appendAttemptCacheBuster(resolvedUrl, attemptNumber) : '',
       },
       providerConfig,
       attemptNumber,

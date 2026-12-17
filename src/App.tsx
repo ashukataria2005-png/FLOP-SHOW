@@ -570,6 +570,25 @@ const AppContent: React.FC = () => {
   // Sync state when user navigates using browser back/forward buttons
   useEffect(() => {
     const handlePopState = () => {
+      // If fullscreen or landscape mode is currently active, Back exits ONLY fullscreen/landscape
+      // without navigating away from DetailsPage and without pausing/stopping playback.
+      const isDomFs =
+        typeof document !== 'undefined' &&
+        Boolean(
+          document.fullscreenElement ||
+          (document as any).webkitFullscreenElement ||
+          (document as any).mozFullScreenElement ||
+          (document as any).msFullscreenElement
+        );
+      if (isDomFs || (typeof window !== 'undefined' && (window as any).__FLOPSHOW_FULLSCREEN_ACTIVE__)) {
+        try {
+          window.dispatchEvent(new Event('flopshow:exit-fullscreen-keep-playing'));
+        } catch {
+          // ignore dispatch failures
+        }
+        return;
+      }
+
       const route = pathToTab(window.location.pathname);
       const q = parseQueryParams(window.location.search);
       pendingPlayRef.current = q;

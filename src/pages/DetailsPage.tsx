@@ -1185,10 +1185,44 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     void exitLandscapeFullscreen();
   }, [setIsInlinePlayerActive, clearPlaybackTimers]);
 
-  // Portrait-First -> Fullscreen Landscape -> Back/Exit stops playback back to Portrait banner
+  const exitFullscreenToInlinePortrait = useCallback(() => {
+    if (fsExitConfirmTimerRef.current !== null) {
+      window.clearTimeout(fsExitConfirmTimerRef.current);
+      fsExitConfirmTimerRef.current = null;
+    }
+    wasInlineFullscreenRef.current = false;
+    setIsHeroFullscreen(false);
+    if (typeof window !== 'undefined') {
+      (window as any).__FLOPSHOW_FULLSCREEN_ACTIVE__ = false;
+      try {
+        (window as any).AndroidBridge?.setLandscapeFullscreenActive?.(false);
+      } catch {}
+    }
+    void exitLandscapeFullscreen();
+  }, []);
+
+  // Track landscape/fullscreen state for hardware Back interception & Android WebView orientation guard
   useEffect(() => {
-    const handleExitFullscreenStop = () => {
-      stopInlinePlaybackToBanner();
+    if (typeof window === 'undefined') return;
+    (window as any).__FLOPSHOW_FULLSCREEN_ACTIVE__ = isHeroFullscreen;
+    try {
+      (window as any).AndroidBridge?.setLandscapeFullscreenActive?.(isHeroFullscreen);
+    } catch {}
+    if (isHeroFullscreen && !(window.history.state && (window.history.state as any).flopshowFullscreen)) {
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), flopshowFullscreen: true },
+          '',
+          window.location.href
+        );
+      } catch {}
+    }
+  }, [isHeroFullscreen]);
+
+  // Portrait-First -> Fullscreen Landscape -> Back exits ONLY fullscreen and keeps playing inline in Portrait
+  useEffect(() => {
+    const handleExitFullscreenKeepPlaying = () => {
+      exitFullscreenToInlinePortrait();
     };
     const handleFullscreenChange = () => {
       const isFs = Boolean(
@@ -1217,13 +1251,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             (document as any).msFullscreenElement
           );
           if (stillNotFs && wasInlineFullscreenRef.current) {
-            stopInlinePlaybackToBanner();
+            exitFullscreenToInlinePortrait();
           }
         }, 250);
       }
     };
 
-    window.addEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenStop);
+    window.addEventListener('flopshow:exit-fullscreen-keep-playing', handleExitFullscreenKeepPlaying);
+    window.addEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenKeepPlaying);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     document.addEventListener('mozfullscreenchange', handleFullscreenChange);
@@ -1233,13 +1268,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         window.clearTimeout(fsExitConfirmTimerRef.current);
         fsExitConfirmTimerRef.current = null;
       }
-      window.removeEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenStop);
+      window.removeEventListener('flopshow:exit-fullscreen-keep-playing', handleExitFullscreenKeepPlaying);
+      window.removeEventListener('flopshow:exit-fullscreen-stop', handleExitFullscreenKeepPlaying);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
       document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
     };
-  }, [stopInlinePlaybackToBanner]);
+  }, [exitFullscreenToInlinePortrait]);
 
   // Block casual DevTools/view-source inspection shortcuts during active playback
   useEffect(() => {
@@ -1884,6 +1920,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             frameBorder="0"
             referrerPolicy="origin"
             loading="eager"
+            {...(remoteStreamConfig.providers.find((p) => p.id === (activeBuiltSource?.providerId || activeProviderId))?.popupShield
+              ? { sandbox: 'allow-scripts allow-same-origin allow-forms allow-presentation' }
+              : {})}
             onLoad={() => {
               iframeLoadedRef.current = true;
               iframeErroredRef.current = false;
@@ -2209,7 +2248,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               position: 'absolute',
               top: '14px',
               right: '16px',
-              zIndex: 65,
+              zIndex: 9999,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'flex-end',
@@ -2217,8 +2256,8 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
               pointerEvents: 'none',
             }}
           >
-            {remoteStreamConfig.featureFlags.allowManualServerSwitch && manualSwitchOptions.length > 0 && (
-              <div style={{ position: 'relative', pointerEvents: 'auto' }}>
+            {remoteStreamConfig.featureFlags.allowManualServerSwitch !== false && manualSwitchOptions.length > 0 && (
+              <div style={{ position: 'relative', pointerEvents: 'auto', zIndex: 9999 }}>
                 <button
                   type="button"
                   onClick={() => setIsServerMenuOpen((prev) => !prev)}
@@ -2240,7 +2279,9 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   }}
                 >
                   <Server size={13} color="#F5C518" />
-                  <span>Switch Server</span>
+                  <span>
+                    {manualSwitchOptions.find((opt) => opt.id === activeProviderId)?.name || 'Switch Server'}
+                  </span>
                   <ChevronDown size={13} />
                 </button>
 
@@ -2259,7 +2300,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '6px',
-                      zIndex: 60,
+                      zIndex: 10000,
                     }}
                   >
                     {manualSwitchOptions.map((opt) => {

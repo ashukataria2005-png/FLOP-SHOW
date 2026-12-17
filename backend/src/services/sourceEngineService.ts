@@ -319,12 +319,13 @@ export async function getSourceEngineConfig(): Promise<SourceEngineConfig> {
                 name: managed?.displayName || p.label,
                 enabled: managed !== undefined ? managed.enabled : p.enabled,
                 priority: managed !== undefined ? managed.priority : p.priority,
-                baseUrl: p.baseUrl,
+                baseUrl: managed?.baseUrl || p.baseUrl,
                 allowedHosts: p.allowedHosts ?? [],
-                timeoutMs: p.timeoutMs ?? 12000,
+                timeoutMs: managed?.timeoutMs || p.timeoutMs || 12000,
                 maxAttempts: p.maxAttempts ?? 2,
                 cooldownMs: p.cooldownMs ?? 600000,
                 defaultParams: p.defaultParams ?? {},
+                popupShield: managed !== undefined ? Boolean(managed.popupShield) : Boolean(p.popupShield),
                 ...(typeof nexKey === 'string' ? { apiKey: nexKey } : {}),
               };
             }),
@@ -353,6 +354,9 @@ export async function getSourceEngineConfig(): Promise<SourceEngineConfig> {
           name: managed?.displayName || p.name,
           enabled: managed !== undefined ? managed.enabled : p.enabled,
           priority: managed !== undefined ? managed.priority : p.priority,
+          ...(managed?.baseUrl ? { baseUrl: managed.baseUrl } : {}),
+          ...(managed?.timeoutMs ? { timeoutMs: managed.timeoutMs } : {}),
+          popupShield: managed !== undefined ? Boolean(managed.popupShield) : Boolean(p.popupShield),
           ...(typeof nexKey === 'string' ? { apiKey: nexKey } : {}),
         };
       }),
@@ -424,6 +428,7 @@ export async function saveSourceEngineConfig(next: {
       maxAttempts: p.maxAttempts ?? 2,
       cooldownMs: p.cooldownMs ?? 600000,
       defaultParams: p.defaultParams ?? {},
+      popupShield: Boolean(p.popupShield),
       ...(typeof p.apiKey === 'string' ? { apiKey: p.apiKey } : {}),
     })),
   });
@@ -453,6 +458,9 @@ export async function saveSourceEngineConfig(next: {
         displayName: remoteMatch?.label || prevManaged?.displayName || id,
         enabled: remoteMatch ? remoteMatch.enabled : prevManaged?.enabled ?? true,
         priority: remoteMatch ? remoteMatch.priority : prevManaged?.priority ?? 99,
+        popupShield: remoteMatch ? Boolean(remoteMatch.popupShield) : Boolean(prevManaged?.popupShield),
+        ...(remoteMatch?.baseUrl ? { baseUrl: remoteMatch.baseUrl } : {}),
+        ...(remoteMatch?.timeoutMs ? { timeoutMs: remoteMatch.timeoutMs } : {}),
         ...(id === 'nexstream'
           ? {
               apiKey:

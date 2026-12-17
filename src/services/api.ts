@@ -372,6 +372,10 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     endpoint.startsWith('/admin') ||
     endpoint.startsWith('admin') ||
     endpoint.includes('/admin') ||
+    endpoint === '/sources/config' ||
+    endpoint.startsWith('/sources/config?') ||
+    endpoint === '/sources/test' ||
+    endpoint.startsWith('/sources/test?') ||
     endpoint.includes('admin-quick-login');
 
   const isAuthLoginEndpoint =
@@ -1733,38 +1737,86 @@ export const api = {
       return request<{
         success: boolean;
         envFallbackConfigured: boolean;
+        upstreamConfigured?: boolean;
+        strategy?: SourceStrategy;
+        featureFlags?: {
+          enableHindiPrimaryProvider: boolean;
+          enableAutoFailover: boolean;
+          forceLegacyVidPrime: boolean;
+          allowManualServerSwitch: boolean;
+        };
+        testTmdbId?: string;
         servers: Array<{
           id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
           displayName: string;
           enabled: boolean;
           priority: number;
           apiKey?: string;
+          popupShield?: boolean;
+          baseUrl?: string;
+          timeoutMs?: number;
         }>;
       }>('/admin/streaming-servers');
     },
 
     async updateAdminStreamingServers(
-      servers: Array<{
-        id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
-        displayName: string;
-        enabled: boolean;
-        priority: number;
-        apiKey?: string;
-      }>
+      payload:
+        | Array<{
+            id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
+            displayName: string;
+            enabled: boolean;
+            priority: number;
+            apiKey?: string;
+            popupShield?: boolean;
+            baseUrl?: string;
+            timeoutMs?: number;
+          }>
+        | {
+            servers: Array<{
+              id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
+              displayName: string;
+              enabled: boolean;
+              priority: number;
+              apiKey?: string;
+              popupShield?: boolean;
+              baseUrl?: string;
+              timeoutMs?: number;
+            }>;
+            strategy?: SourceStrategy;
+            featureFlags?: {
+              enableHindiPrimaryProvider: boolean;
+              enableAutoFailover: boolean;
+              forceLegacyVidPrime: boolean;
+              allowManualServerSwitch: boolean;
+            };
+            testTmdbId?: string;
+          }
     ) {
+      const bodyPayload = Array.isArray(payload) ? { servers: payload } : payload;
       return request<{
         success: boolean;
         message: string;
+        strategy?: SourceStrategy;
+        featureFlags?: {
+          enableHindiPrimaryProvider: boolean;
+          enableAutoFailover: boolean;
+          forceLegacyVidPrime: boolean;
+          allowManualServerSwitch: boolean;
+        };
+        testTmdbId?: string;
         servers: Array<{
           id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
           displayName: string;
           enabled: boolean;
           priority: number;
           apiKey?: string;
+          popupShield?: boolean;
+          baseUrl?: string;
+          timeoutMs?: number;
         }>;
       }>('/admin/streaming-servers', {
         method: 'PUT',
-        body: JSON.stringify({ servers }),
+        body: JSON.stringify(bodyPayload),
       });
     },
 

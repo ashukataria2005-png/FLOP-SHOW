@@ -11,6 +11,7 @@ import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { AdPreroll } from './AdPreroll';
 import { shouldPlayFirstPartyAd, markFirstPartyAdPlayed } from '../../utils/adSessionTracker';
+import { getCachedRemoteStreamConfig } from '../../../lib/sources/remoteStreamConfig';
 import {
   usePopupBlocker,
   exitLandscapeFullscreen,
@@ -291,18 +292,47 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const inlineRef = useRef(Boolean(inline));
+  inlineRef.current = Boolean(inline);
+
   // Portrait-First Playback:
   // Playback begins cleanly in Portrait mode; only tapping Fullscreen enters Landscape.
-  // Exiting fullscreen restores Portrait mode and stops playback.
+  // Exiting fullscreen/landscape restores Portrait seamlessly and KEEPS PLAYING.
   useEffect(() => {
     return () => {
+      if (typeof window !== 'undefined') {
+        (window as any).__FLOPSHOW_FULLSCREEN_ACTIVE__ = false;
+        try {
+          (window as any).AndroidBridge?.setLandscapeFullscreenActive?.(false);
+        } catch {}
+      }
       void exitLandscapeFullscreen();
     };
   }, []);
 
-  // Sync fullscreen state; exiting fullscreen restores Portrait & stops playback
+  // Track landscape/fullscreen state for hardware Back interception & Android orientation restore
   useEffect(() => {
-    const stopPlaybackOnExit = () => {
+    const active = Boolean(isFullscreen || cssRotated);
+    if (typeof window !== 'undefined') {
+      (window as any).__FLOPSHOW_FULLSCREEN_ACTIVE__ = active;
+      try {
+        (window as any).AndroidBridge?.setLandscapeFullscreenActive?.(active);
+      } catch {}
+      if (active && !(window.history.state && (window.history.state as any).flopshowFullscreen)) {
+        try {
+          window.history.pushState(
+            { ...(window.history.state || {}), flopshowFullscreen: true },
+            '',
+            window.location.href
+          );
+        } catch {}
+      }
+    }
+  }, [isFullscreen, cssRotated]);
+
+  // Sync fullscreen state; Back/Exit returns to Portrait mode cleanly without stopping or pausing playback
+  useEffect(() => {
+    const exitFullscreenKeepPlaying = () => {
       if (fsExitConfirmTimerRef.current !== null) {
         window.clearTimeout(fsExitConfirmTimerRef.current);
         fsExitConfirmTimerRef.current = null;
@@ -310,11 +340,13 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       wasInFullscreenRef.current = false;
       setIsFullscreen(false);
       setCssRotated(false);
-      void exitLandscapeFullscreen();
-      if (videoRef.current && !isYouTube && !isEmbed) {
-        recordProgress(videoRef.current.currentTime, videoRef.current.duration);
+      if (typeof window !== 'undefined') {
+        (window as any).__FLOPSHOW_FULLSCREEN_ACTIVE__ = false;
+        try {
+          (window as any).AndroidBridge?.setLandscapeFullscreenActive?.(false);
+        } catch {}
       }
-      onClose();
+      void exitLandscapeFullscreen();
     };
 
     const handleFullscreenChange = () => {
@@ -345,7 +377,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             (document as any).msFullscreenElement
           );
           if (stillNotFs && wasInFullscreenRef.current) {
-            stopPlaybackOnExit();
+            exitFullscreenKeepPlaying();
           }
         }, 250);
       } else {
@@ -356,7 +388,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     document.addEventListener('mozfullscreenchange', handleFullscreenChange);
     document.addEventListener('MSFullscreenChange', handleFullscreenChange);
-    window.addEventListener('flopshow:exit-fullscreen-stop', stopPlaybackOnExit);
+    window.addEventListener('flopshow:exit-fullscreen-keep-playing', exitFullscreenKeepPlaying);
+    window.addEventListener('flopshow:exit-fullscreen-stop', exitFullscreenKeepPlaying);
 
     const video = videoRef.current;
     const handleWebkitBeginFs = () => {
@@ -374,7 +407,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         }
         fsExitConfirmTimerRef.current = window.setTimeout(() => {
           fsExitConfirmTimerRef.current = null;
-          stopPlaybackOnExit();
+          exitFullscreenKeepPlaying();
         }, 250);
       } else {
         setIsFullscreen(false);
@@ -395,7 +428,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
       document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
-      window.removeEventListener('flopshow:exit-fullscreen-stop', stopPlaybackOnExit);
+      window.removeEventListener('flopshow:exit-fullscreen-keep-playing', exitFullscreenKeepPlaying);
+      window.removeEventListener('flopshow:exit-fullscreen-stop', exitFullscreenKeepPlaying);
       if (video) {
         video.removeEventListener('webkitbeginfullscreen', handleWebkitBeginFs);
         video.removeEventListener('webkitendfullscreen', handleWebkitEndFs);
@@ -1254,6 +1288,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             frameBorder="0"
             referrerPolicy="origin"
             loading="eager"
+            {...(getCachedRemoteStreamConfig().providers.find((p) => p.id === activeServer?.provider)?.popupShield
+              ? { sandbox: 'allow-scripts allow-same-origin allow-forms allow-presentation' }
+              : {})}
             onLoad={() => {
               embedLoadedRef.current = true;
             }}
@@ -1680,8 +1717,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           alignItems: 'flex-start',
           justifyContent: 'space-between',
           gap: '10px',
-          zIndex: 60,
-          opacity: (showControls || isEmbed || isYouTube || showServerMenu || Boolean(errorMessage)) ? 1 : 0,
+          zIndex: 9999,
+          opacity: (showControls || isEmbed || isYouTube || isFullscreen || cssRotated || showServerMenu || Boolean(errorMessage)) ? 1 : 0,
           transition: 'opacity 0.3s ease',
           pointerEvents: 'none'
         }}
@@ -1695,6 +1732,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
               position: 'relative',
               pointerEvents: (showControls || isEmbed || isYouTube || showServerMenu || isFullscreen || cssRotated) ? 'auto' : 'none',
               flexShrink: 0,
+              zIndex: 9999,
             }}
             onClick={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
@@ -1746,7 +1784,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '5px',
-                  zIndex: 75,
+                  zIndex: 10000,
                 }}
               >
                 {serverOptions.map((srv) => {

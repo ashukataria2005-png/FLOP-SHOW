@@ -71,6 +71,7 @@ export interface ProviderConfig {
   defaultParams?: Record<string, string>;
   apiKey?: string;
   configured?: boolean;
+  popupShield?: boolean;
 }
 
 export interface NormalizedSourceItem {
@@ -129,6 +130,7 @@ function toProviderConfig(remote: ProviderRemoteConfig): ProviderConfig {
     defaultParams: { ...remote.defaultParams },
     ...(typeof remote.apiKey === 'string' ? { apiKey: remote.apiKey } : {}),
     ...(typeof remote.configured === 'boolean' ? { configured: remote.configured } : {}),
+    ...(typeof remote.popupShield === 'boolean' ? { popupShield: remote.popupShield } : {}),
   };
 }
 
@@ -524,6 +526,11 @@ export function mergeWithDefaultProviders(
         : typeof base.configured === 'boolean'
           ? { configured: base.configured }
           : {}),
+      ...(typeof raw.popupShield === 'boolean'
+        ? { popupShield: raw.popupShield }
+        : typeof base.popupShield === 'boolean'
+          ? { popupShield: base.popupShield }
+          : {}),
     });
   }
 
@@ -559,6 +566,7 @@ export function toRemoteStreamConfig(cfg: Partial<SourceEngineConfig> | undefine
       defaultParams: p.defaultParams ?? {},
       ...(typeof p.apiKey === 'string' ? { apiKey: p.apiKey } : {}),
       ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
+      ...(typeof p.popupShield === 'boolean' ? { popupShield: p.popupShield } : {}),
     })),
   });
 }

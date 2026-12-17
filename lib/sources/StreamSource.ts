@@ -13,6 +13,7 @@ export interface ProviderRemoteConfig {
   defaultParams: Record<string, string>;
   apiKey?: string;
   configured?: boolean;
+  popupShield?: boolean;
 }
 
 export interface StreamMediaRequest {

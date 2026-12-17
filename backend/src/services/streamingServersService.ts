@@ -1,7 +1,8 @@
 import { getAdapter } from '../db/adapter.js';
 import { bumpConfigRevision } from './configRevisionService.js';
 import { getOrLoadCached, invalidateResponseCache } from './responseCacheService.js';
-import { DEFAULT_REMOTE_STREAM_CONFIG, normalizeRemoteStreamConfig } from '../../../lib/sources/remoteStreamConfig.js';
+import { DEFAULT_REMOTE_STREAM_CONFIG, normalizeRemoteStreamConfig, StreamFeatureFlags } from '../../../lib/sources/remoteStreamConfig.js';
+import { isSourceEngineConfigured } from '../config/env.js';
 
 export type ManagedServerId = 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
 
@@ -11,6 +12,9 @@ export interface StreamingServerConfigItem {
   enabled: boolean;
   priority: number;
   apiKey?: string;
+  popupShield?: boolean;
+  baseUrl?: string;
+  timeoutMs?: number;
 }
 
 export interface PublicStreamingServerItem {
@@ -19,6 +23,7 @@ export interface PublicStreamingServerItem {
   enabled: boolean;
   priority: number;
   configured: boolean;
+  popupShield: boolean;
 }
 
 export const STREAMING_SERVERS_SETTING_KEY = 'streaming_servers_config';
@@ -63,6 +68,13 @@ function normalizeServerList(rawList: unknown, existingServers?: StreamingServer
     const enabled = typeof (row as any).enabled === 'boolean' ? (row as any).enabled : (prev?.enabled ?? def.enabled);
     const rawPriority = Number((row as any).priority);
     const priority = Number.isFinite(rawPriority) && rawPriority >= 1 ? Math.floor(rawPriority) : i + 1;
+    const popupShield = typeof (row as any).popupShield === 'boolean'
+      ? (row as any).popupShield
+      : Boolean(prev?.popupShield);
+    const rawBaseUrl = typeof (row as any).baseUrl === 'string' ? (row as any).baseUrl.trim().replace(/\/+$/, '') : '';
+    const baseUrl = /^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : prev?.baseUrl;
+    const rawTimeout = Number((row as any).timeoutMs);
+    const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 3000 ? Math.min(60000, Math.floor(rawTimeout)) : prev?.timeoutMs;
 
     let apiKey: string | undefined;
     if (rawId === 'nexstream') {
@@ -79,6 +91,9 @@ function normalizeServerList(rawList: unknown, existingServers?: StreamingServer
       displayName: displayName.slice(0, 60),
       enabled,
       priority,
+      popupShield,
+      ...(baseUrl ? { baseUrl } : {}),
+      ...(timeoutMs ? { timeoutMs } : {}),
       ...(rawId === 'nexstream' ? { apiKey: apiKey ?? '' } : {}),
     });
   }
@@ -88,7 +103,16 @@ function normalizeServerList(rawList: unknown, existingServers?: StreamingServer
       const prev = existingById.get(def.id);
       mergedById.set(def.id, {
         ...def,
-        ...(prev ? { displayName: prev.displayName, enabled: prev.enabled, priority: prev.priority } : {}),
+        ...(prev
+          ? {
+              displayName: prev.displayName,
+              enabled: prev.enabled,
+              priority: prev.priority,
+              popupShield: Boolean(prev.popupShield),
+              ...(prev.baseUrl ? { baseUrl: prev.baseUrl } : {}),
+              ...(prev.timeoutMs ? { timeoutMs: prev.timeoutMs } : {}),
+            }
+          : { popupShield: false }),
         ...(def.id === 'nexstream' ? { apiKey: prev?.apiKey || '' } : {}),
       });
     }
@@ -142,15 +166,67 @@ export const streamingServersService = {
   async getAdminStreamingServers(): Promise<{
     servers: StreamingServerConfigItem[];
     envFallbackConfigured: boolean;
+    upstreamConfigured: boolean;
+    strategy: 'direct-only' | 'direct-then-iframe' | 'iframe-only';
+    featureFlags: StreamFeatureFlags;
+    testTmdbId: string;
   }> {
     const servers = await this.getStreamingServersConfig();
     const envKey = (process.env.NEXSTREAM_API_KEY || '').trim();
+    let strategy: 'direct-only' | 'direct-then-iframe' | 'iframe-only' = 'direct-then-iframe';
+    let featureFlags: StreamFeatureFlags = { ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags };
+    let testTmdbId = '27205';
+    let sourceProviders: any[] = [];
+    try {
+      const db = getAdapter();
+      const { rows } = await db.query(
+        `SELECT value FROM app_settings WHERE key = ? LIMIT 1;`,
+        [SOURCE_CONFIG_SETTING_KEY]
+      );
+      const rawStr = typeof (rows?.[0] as any)?.value === 'string' ? (rows[0] as any).value : '';
+      if (rawStr) {
+        const parsed = JSON.parse(rawStr) as any;
+        if (parsed?.strategy === 'direct-only' || parsed?.strategy === 'iframe-only' || parsed?.strategy === 'direct-then-iframe') {
+          strategy = parsed.strategy;
+        }
+        if (parsed?.featureFlags && typeof parsed.featureFlags === 'object') {
+          featureFlags = {
+            ...featureFlags,
+            ...(typeof parsed.featureFlags.enableHindiPrimaryProvider === 'boolean' ? { enableHindiPrimaryProvider: parsed.featureFlags.enableHindiPrimaryProvider } : {}),
+            ...(typeof parsed.featureFlags.enableAutoFailover === 'boolean' ? { enableAutoFailover: parsed.featureFlags.enableAutoFailover } : {}),
+            ...(typeof parsed.featureFlags.forceLegacyVidPrime === 'boolean' ? { forceLegacyVidPrime: parsed.featureFlags.forceLegacyVidPrime } : {}),
+            ...(typeof parsed.featureFlags.allowManualServerSwitch === 'boolean' ? { allowManualServerSwitch: parsed.featureFlags.allowManualServerSwitch } : {}),
+          };
+        }
+        if (typeof parsed?.testTmdbId === 'string' && /^\d+$/.test(parsed.testTmdbId.trim())) {
+          testTmdbId = parsed.testTmdbId.trim();
+        }
+        if (Array.isArray(parsed?.providers)) {
+          sourceProviders = parsed.providers;
+        }
+      }
+    } catch {
+      // use defaults safely
+    }
+
+    const bySourceId = new Map<string, any>(sourceProviders.map((p: any) => [p?.id, p]));
     return {
-      servers: servers.map((s) => ({
-        ...s,
-        ...(s.id === 'nexstream' ? { apiKey: s.apiKey || '' } : {}),
-      })),
+      servers: servers.map((s) => {
+        const def = DEFAULT_REMOTE_STREAM_CONFIG.providers.find((p) => p.id === s.id);
+        const src = bySourceId.get(s.id);
+        return {
+          ...s,
+          popupShield: Boolean(s.popupShield ?? src?.popupShield ?? false),
+          baseUrl: s.baseUrl || src?.baseUrl || def?.baseUrl || '',
+          timeoutMs: s.timeoutMs || src?.timeoutMs || def?.timeoutMs || 12000,
+          ...(s.id === 'nexstream' ? { apiKey: s.apiKey || '' } : {}),
+        };
+      }),
       envFallbackConfigured: Boolean(envKey),
+      upstreamConfigured: isSourceEngineConfigured(),
+      strategy,
+      featureFlags,
+      testTmdbId,
     };
   },
 
@@ -162,12 +238,23 @@ export const streamingServersService = {
       enabled: s.enabled,
       priority: s.priority,
       configured: s.id !== 'nexstream' || Boolean(this.resolveEffectiveNexStreamKey(s.apiKey)),
+      popupShield: Boolean(s.popupShield),
     }));
   },
 
   async saveStreamingServersConfig(
-    inputServers: Array<Partial<StreamingServerConfigItem>>
-  ): Promise<StreamingServerConfigItem[]> {
+    inputServers: Array<Partial<StreamingServerConfigItem>>,
+    meta?: {
+      strategy?: 'direct-only' | 'direct-then-iframe' | 'iframe-only';
+      featureFlags?: Partial<StreamFeatureFlags>;
+      testTmdbId?: string;
+    }
+  ): Promise<{
+    servers: StreamingServerConfigItem[];
+    strategy: 'direct-only' | 'direct-then-iframe' | 'iframe-only';
+    featureFlags: StreamFeatureFlags;
+    testTmdbId: string;
+  }> {
     const existing = await this.getStreamingServersConfig();
     const normalized = normalizeServerList(inputServers, existing);
     const db = getAdapter();
@@ -180,7 +267,11 @@ export const streamingServersService = {
       [STREAMING_SERVERS_SETTING_KEY, JSON.stringify(normalized), now]
     );
 
-    // Synchronize source_engine_v2_config seamlessly so ProviderResolver & SourceEngine use identical order, names, enabled state & NexStream key
+    let effectiveStrategy: 'direct-only' | 'direct-then-iframe' | 'iframe-only' = 'direct-then-iframe';
+    let effectiveFlags: StreamFeatureFlags = { ...DEFAULT_REMOTE_STREAM_CONFIG.featureFlags };
+    let effectiveTestTmdbId = '27205';
+
+    // Synchronize source_engine_v2_config seamlessly so ProviderResolver & SourceEngine use identical order, names, enabled state, popupShield & NexStream key
     try {
       const { rows } = await db.query(
         `SELECT value FROM app_settings WHERE key = ? LIMIT 1;`,
@@ -189,6 +280,40 @@ export const streamingServersService = {
       const rawExisting = typeof (rows?.[0] as any)?.value === 'string' ? (rows[0] as any).value : '';
       const parsedExisting = rawExisting ? JSON.parse(rawExisting) : {};
       const byId = new Map(normalized.map((s) => [s.id, s]));
+
+      effectiveStrategy =
+        meta?.strategy === 'direct-only' || meta?.strategy === 'iframe-only' || meta?.strategy === 'direct-then-iframe'
+          ? meta.strategy
+          : parsedExisting?.strategy === 'direct-only' || parsedExisting?.strategy === 'iframe-only' || parsedExisting?.strategy === 'direct-then-iframe'
+            ? parsedExisting.strategy
+            : 'direct-then-iframe';
+
+      const prevFlags = parsedExisting?.featureFlags || DEFAULT_REMOTE_STREAM_CONFIG.featureFlags;
+      effectiveFlags = {
+        enableHindiPrimaryProvider:
+          typeof meta?.featureFlags?.enableHindiPrimaryProvider === 'boolean'
+            ? meta.featureFlags.enableHindiPrimaryProvider
+            : Boolean(prevFlags.enableHindiPrimaryProvider ?? true),
+        enableAutoFailover:
+          typeof meta?.featureFlags?.enableAutoFailover === 'boolean'
+            ? meta.featureFlags.enableAutoFailover
+            : Boolean(prevFlags.enableAutoFailover ?? true),
+        forceLegacyVidPrime:
+          typeof meta?.featureFlags?.forceLegacyVidPrime === 'boolean'
+            ? meta.featureFlags.forceLegacyVidPrime
+            : Boolean(prevFlags.forceLegacyVidPrime ?? false),
+        allowManualServerSwitch:
+          typeof meta?.featureFlags?.allowManualServerSwitch === 'boolean'
+            ? meta.featureFlags.allowManualServerSwitch
+            : Boolean(prevFlags.allowManualServerSwitch ?? true),
+      };
+
+      effectiveTestTmdbId =
+        typeof meta?.testTmdbId === 'string' && /^\d+$/.test(meta.testTmdbId.trim())
+          ? meta.testTmdbId.trim()
+          : typeof parsedExisting?.testTmdbId === 'string' && /^\d+$/.test(parsedExisting.testTmdbId.trim())
+            ? parsedExisting.testTmdbId.trim()
+            : '27205';
 
       const existingProviders = Array.isArray(parsedExisting?.providers)
         ? parsedExisting.providers
@@ -207,19 +332,22 @@ export const streamingServersService = {
           label: managed.displayName,
           enabled: managed.enabled,
           priority: managed.priority,
+          popupShield: Boolean(managed.popupShield),
+          ...(managed.baseUrl ? { baseUrl: managed.baseUrl } : {}),
+          ...(managed.timeoutMs ? { timeoutMs: managed.timeoutMs } : {}),
           ...(def.id === 'nexstream' ? { apiKey: managed.apiKey || '' } : {}),
         };
       });
 
       const syncedRemote = normalizeRemoteStreamConfig({
         configVersion: (Number(parsedExisting?.configVersion) || 1) + 1,
-        featureFlags: parsedExisting?.featureFlags || DEFAULT_REMOTE_STREAM_CONFIG.featureFlags,
+        featureFlags: effectiveFlags,
         providers: updatedProviders,
       });
 
       const syncedSourceCfg = {
         configVersion: syncedRemote.configVersion,
-        strategy: parsedExisting?.strategy || 'direct-then-iframe',
+        strategy: effectiveStrategy,
         featureFlags: syncedRemote.featureFlags,
         providers: syncedRemote.providers.map((p) => ({
           id: p.id,
@@ -235,9 +363,10 @@ export const streamingServersService = {
           maxAttempts: p.maxAttempts,
           cooldownMs: p.cooldownMs,
           defaultParams: p.defaultParams,
+          popupShield: Boolean(p.popupShield),
           ...(typeof p.apiKey === 'string' ? { apiKey: p.apiKey } : {}),
         })),
-        testTmdbId: parsedExisting?.testTmdbId || '27205',
+        testTmdbId: effectiveTestTmdbId,
       };
 
       await db.run(
@@ -252,6 +381,11 @@ export const streamingServersService = {
 
     invalidateResponseCache();
     await bumpConfigRevision().catch(() => {});
-    return normalized;
+    return {
+      servers: normalized,
+      strategy: effectiveStrategy,
+      featureFlags: effectiveFlags,
+      testTmdbId: effectiveTestTmdbId,
+    };
   },
 };

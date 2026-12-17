@@ -868,7 +868,11 @@ adminRouter.put('/streaming-servers', requirePermission('settings'), async (req:
       res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'servers array is required.' } });
       return;
     }
-    const servers = await streamingServersService.saveStreamingServersConfig(rawServers);
+    const result = await streamingServersService.saveStreamingServersConfig(rawServers, {
+      strategy: req.body?.strategy,
+      featureFlags: req.body?.featureFlags,
+      testTmdbId: req.body?.testTmdbId,
+    });
     invalidateSourceEngineCache();
     void recordAdminAuditLog({
       adminId: req.user!.id,
@@ -876,14 +880,21 @@ adminRouter.put('/streaming-servers', requirePermission('settings'), async (req:
       targetType: 'app_settings',
       targetId: 'streaming_servers_config',
       details: {
-        order: servers.map((s) => ({ id: s.id, displayName: s.displayName, enabled: s.enabled, priority: s.priority })),
+        order: result.servers.map((s) => ({
+          id: s.id,
+          displayName: s.displayName,
+          enabled: s.enabled,
+          priority: s.priority,
+          popupShield: Boolean(s.popupShield),
+        })),
+        strategy: result.strategy,
       },
       req,
     });
     res.json({
       success: true,
-      message: 'Streaming server priority, names, and keys saved cleanly.',
-      servers,
+      message: 'Streaming servers, strategy & keys saved cleanly.',
+      ...result,
     });
   } catch (err) {
     next(err);

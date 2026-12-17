@@ -186,16 +186,41 @@ export function usePopupBlocker(
       }
     };
 
+    const navigationObj = (window as any).navigation;
+    const handleNavigateEvent = (e: any) => {
+      if ((window as any).__FLOPSHOW_ALLOW_UNLOAD__) return;
+      try {
+        const destUrl = typeof e?.destination?.url === 'string' ? e.destination.url : '';
+        if (!destUrl) return;
+        const parsed = new URL(destUrl, window.location.origin);
+        // Never block SPA history mutations inside our own host
+        if (parsed.origin === window.location.origin) return;
+        if (!isHostWhitelisted(parsed.hostname.toLowerCase(), [...FIRST_PARTY_ALLOWED_HOSTS, window.location.hostname.toLowerCase()])) {
+          if (e.cancelable && typeof e.preventDefault === 'function') {
+            e.preventDefault();
+          }
+        }
+      } catch {
+        // Ignore non-standard navigation events
+      }
+    };
+
     document.addEventListener('click', handlePopupLinkEvent, true);
     document.addEventListener('auxclick', handlePopupLinkEvent, true);
     window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('blur', handleWindowBlur);
+    if (navigationObj && typeof navigationObj.addEventListener === 'function') {
+      navigationObj.addEventListener('navigate', handleNavigateEvent);
+    }
 
     return () => {
       document.removeEventListener('click', handlePopupLinkEvent, true);
       document.removeEventListener('auxclick', handlePopupLinkEvent, true);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('blur', handleWindowBlur);
+      if (navigationObj && typeof navigationObj.removeEventListener === 'function') {
+        navigationObj.removeEventListener('navigate', handleNavigateEvent);
+      }
       try {
         Object.defineProperty(window, 'open', {
           configurable: true,

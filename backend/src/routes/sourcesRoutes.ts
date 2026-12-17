@@ -332,6 +332,7 @@ sourcesRouter.get(
           maxAttempts: p.maxAttempts,
           cooldownMs: p.cooldownMs,
           defaultParams: safeParams,
+          popupShield: Boolean(p.popupShield),
           configured: p.id !== 'nexstream' || Boolean(streamingServersService.resolveEffectiveNexStreamKey(p.apiKey)),
         };
       });

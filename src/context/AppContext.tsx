@@ -1219,6 +1219,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                     cooldownMs: p.cooldownMs ?? 600000,
                     defaultParams: p.defaultParams ?? {},
                     ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
+                    ...(typeof p.popupShield === 'boolean' ? { popupShield: p.popupShield } : {}),
                   })),
                 })
               : null;
@@ -1481,6 +1482,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 cooldownMs: p.cooldownMs ?? 600000,
                 defaultParams: p.defaultParams ?? {},
                 ...(typeof p.configured === 'boolean' ? { configured: p.configured } : {}),
+                ...(typeof p.popupShield === 'boolean' ? { popupShield: p.popupShield } : {}),
               })),
             });
         const sig = JSON.stringify({

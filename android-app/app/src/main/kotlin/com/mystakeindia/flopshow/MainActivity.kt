@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private var otaDownloading = false
     private var hasPausedOnce = false
     private var isWebPlayerActive = false
+    private var isWebLandscapeFullscreen = false
     private var isWebMenuOpen = false
 
     private fun withFreshCacheBuster(rawUrl: String): String {
@@ -281,6 +282,8 @@ class MainActivity : Activity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
+                // Strictly block all popup/new-tab windows from third-party embeds (e.g. NexStream)
+                // without applying iframe sandbox attributes that trigger provider anti-sandbox blocks.
                 return false
             }
 
@@ -291,6 +294,7 @@ class MainActivity : Activity() {
                 }
                 customView = view
                 customViewCallback = callback
+                isWebLandscapeFullscreen = true
                 stopRefreshingSpinner()
                 swipeRefreshLayout.isEnabled = false
                 rootContainer.addView(
@@ -305,7 +309,7 @@ class MainActivity : Activity() {
             }
 
             override fun onHideCustomView() {
-                exitCustomFullscreenAndStopPlayback()
+                exitCustomFullscreenKeepPlaying()
             }
         }
 
@@ -545,6 +549,20 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun setLandscapeFullscreenActive(active: Boolean) {
+            mainHandler.post {
+                isWebLandscapeFullscreen = active
+                if (active) {
+                    swipeRefreshLayout.isEnabled = false
+                } else {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    swipeRefreshLayout.isEnabled = (customView == null && !isWebPlayerActive && !isWebMenuOpen && webView.scrollY == 0)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun setPullToRefreshEnabled(enabled: Boolean) {
             mainHandler.post {
                 isWebMenuOpen = !enabled
@@ -617,7 +635,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun exitCustomFullscreenAndStopPlayback() {
+    private fun exitCustomFullscreenKeepPlaying() {
         val view = customView
         if (view != null) {
             rootContainer.removeView(view)
@@ -625,12 +643,13 @@ class MainActivity : Activity() {
             customViewCallback?.onCustomViewHidden()
             customViewCallback = null
         }
+        isWebLandscapeFullscreen = false
         swipeRefreshLayout.isEnabled = (!isWebMenuOpen && !isWebPlayerActive && webView.scrollY == 0)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         try {
             webView.evaluateJavascript(
-                "window.dispatchEvent(new Event('flopshow:exit-fullscreen-stop'));",
+                "window.dispatchEvent(new Event('flopshow:exit-fullscreen-keep-playing'));",
                 null
             )
         } catch (_: Exception) {}
@@ -639,7 +658,20 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (customView != null) {
-            exitCustomFullscreenAndStopPlayback()
+            exitCustomFullscreenKeepPlaying()
+            return
+        }
+        if (isWebLandscapeFullscreen) {
+            isWebLandscapeFullscreen = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            swipeRefreshLayout.isEnabled = (!isWebMenuOpen && !isWebPlayerActive && webView.scrollY == 0)
+            try {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('flopshow:exit-fullscreen-keep-playing'));",
+                    null
+                )
+            } catch (_: Exception) {}
             return
         }
         if (webView.canGoBack()) {

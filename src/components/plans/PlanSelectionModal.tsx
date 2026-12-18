@@ -34,7 +34,7 @@ export const PlanSelectionModal: React.FC = () => {
     refreshMonetizationConfig
   } = useApp();
 
-  const [activeTier, setActiveTier] = useState<'single' | 'watch_pass' | 'vip'>('single');
+  const [activeTier, setActiveTier] = useState<'single' | 'watch_pass' | 'vip'>('watch_pass');
   const [selectedPassPlan, setSelectedPassPlan] = useState<'PASS_24H' | 'PASS_3D' | 'PASS_7D' | 'PASS_15D'>('PASS_7D');
   const [selectedVipPlan, setSelectedVipPlan] = useState<'MONTHLY' | '3_MONTHS' | 'YEARLY'>('3_MONTHS');
 
@@ -90,7 +90,7 @@ export const PlanSelectionModal: React.FC = () => {
     type: 'movie',
     backdropUrl: '',
     posterUrl: '',
-    description: 'Full access to all 300+ movies and web series on FLOPSHOW.',
+    description: 'Full access to all movies and web series on FLOPSHOW.',
     about: 'Full catalog streaming pass',
     rating: 9.0,
     releaseYear: 2026,
@@ -455,7 +455,7 @@ export const PlanSelectionModal: React.FC = () => {
                     textTransform: 'uppercase'
                   }}
                 >
-                  {isGeneralMode ? 'All 300+ Catalog Titles' : item.title}
+                  {isGeneralMode ? 'All Catalog Titles' : item.title}
                 </span>
               </div>
               <p style={{ fontSize: '12px', color: '#9CA3AF', margin: '2px 0 0' }}>

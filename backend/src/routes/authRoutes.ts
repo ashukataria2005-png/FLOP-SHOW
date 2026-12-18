@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { authService } from '../services/authService.js';
 import { appInstallService } from '../services/appInstallService.js';
+import { otpService } from '../services/otpService.js';
 import { walletService } from '../services/walletService.js';
 import { sessionService } from '../services/sessionService.js';
 import { purchaseRepository } from '../repositories/purchaseRepository.js';
@@ -430,6 +431,75 @@ authRouter.put('/profile', requireAuth, async (req: AuthenticatedRequest, res: R
     const { name, email, phone } = req.body || {};
     const user = await authService.updateProfile(req.user!.id, name, email, phone);
     res.json({ success: true, user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 2-Step OTP Flow for Profile Email / Mobile Change
+authRouter.post('/profile-change/send-current-otp', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const channel = req.body?.channel === 'sms' ? 'sms' : 'email';
+    const challenge = await otpService.sendStep1CurrentContactOtp({
+      userId: req.user!.id,
+      channel,
+    });
+    res.json({ success: true, ...challenge });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/profile-change/verify-current-otp', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const challengeId = String(req.body?.challengeId || '').trim();
+    const otp = String(req.body?.otp || '').trim();
+    const result = await otpService.verifyStep1CurrentContactOtp({
+      userId: req.user!.id,
+      challengeId,
+      otp,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/profile-change/send-new-otp', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const step1Token = String(req.body?.step1Token || '').trim();
+    const field = req.body?.field === 'phone' ? 'phone' : 'email';
+    const newValue = String(req.body?.newValue || '').trim();
+    const challenge = await otpService.sendStep2NewContactOtp({
+      userId: req.user!.id,
+      step1Token,
+      field,
+      newValue,
+    });
+    res.json({ success: true, ...challenge });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/profile-change/complete', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const challengeId = String(req.body?.challengeId || '').trim();
+    const step1Token = String(req.body?.step1Token || '').trim();
+    const otp = String(req.body?.otp || '').trim();
+    const updatedInfo = await otpService.completeStep2ContactUpdate({
+      userId: req.user!.id,
+      challengeId,
+      step1Token,
+      otp,
+    });
+    const user = await authService.getUserProfile(req.user!.id);
+    res.json({
+      success: true,
+      message: `${updatedInfo.field === 'phone' ? 'Mobile number' : 'Email address'} updated and verified successfully!`,
+      ...updatedInfo,
+      user,
+    });
   } catch (err) {
     next(err);
   }

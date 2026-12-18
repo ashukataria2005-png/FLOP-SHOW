@@ -361,7 +361,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
           }}
         >
           <Gift size={15} />
-          <span>100% Free ({freeCountDisplay})</span>
+          <span>100% Free</span>
         </button>
 
         <button
@@ -404,7 +404,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
                 Dedicated 100% Free Section
               </div>
               <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                {freeCountDisplay} titles are currently completely free to stream without payments.
+                Curated movies &amp; web series available completely free to stream without payments.
               </div>
             </div>
           </div>
@@ -474,8 +474,17 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onSelectItem, initialFil
           {priceFilter === 'free' && (
             <span style={{ color: '#10B981', fontWeight: 700 }}>[100% FREE]</span>
           )}
-          Found <strong style={{ color: '#FFFFFF' }}>{serverItems !== null ? serverTotal : filteredItems.length}</strong> title
-          {(serverItems !== null ? serverTotal : filteredItems.length) === 1 ? '' : 's'}
+          <span>
+            {query.trim()
+              ? `Search Results for "${query.trim()}"`
+              : priceFilter === 'free'
+              ? 'Free Movies & Web Series'
+              : typeFilter === 'movie'
+              ? 'Browse Movies'
+              : typeFilter === 'series'
+              ? 'Browse Web Series'
+              : 'Browse Catalog'}
+          </span>
           {serverLoading && <Loader2 size={14} className="animate-spin" color="var(--brand-gold)" />}
         </span>
 

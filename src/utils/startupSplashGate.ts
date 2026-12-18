@@ -144,9 +144,24 @@ export function evaluateStartupSplashGate(params: {
 
 export function evaluateStartupSplashGateFromBrowser(): SplashGateDecision {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
-  return evaluateStartupSplashGate({
+  const cachedConfig = readCachedStartupSplashConfig();
+  const sessionSeen = readStartupSplashSessionSeen();
+  const decision = evaluateStartupSplashGate({
     pathname,
-    cachedConfig: readCachedStartupSplashConfig(),
-    sessionSeen: readStartupSplashSessionSeen(),
+    cachedConfig,
+    sessionSeen,
   });
+  try {
+    console.debug('[SplashGate] evaluate', {
+      pathname,
+      shouldShowGate: decision.shouldShowGate,
+      reason: decision.reason,
+      enabled: cachedConfig?.enabled ?? null,
+      mode: cachedConfig?.mode ?? null,
+      sessionSeen,
+    });
+  } catch {
+    // Ignore console errors in restricted environments
+  }
+  return decision;
 }

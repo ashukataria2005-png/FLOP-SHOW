@@ -10,6 +10,7 @@ import { contentRouter } from './routes/contentRoutes.js';
 import { purchaseRouter } from './routes/purchaseRoutes.js';
 import { walletRouter } from './routes/walletRoutes.js';
 import { libraryRouter } from './routes/libraryRoutes.js';
+import { requireAuth, AuthenticatedRequest } from './middlewares/authMiddleware.js';
 import { adminRouter } from './routes/adminRoutes.js';
 import { mediaRouter } from './routes/mediaRoutes.js';
 import { paymentRouter, telegramWebhookHandler } from './routes/paymentRoutes.js';
@@ -673,11 +674,9 @@ export function createServer(): Express {
   app.get('/api/app/download-apk', apkDownloadHandler);
   app.head('/api/app/download-apk', apkDownloadHandler);
 
-  // Public APK Download Attribution Tracking (Popup vs Direct)
+  // Public APK Download Telemetry (download click NEVER grants free Watchpass)
   app.post('/api/app/track-download', async (req: Request, res: Response) => {
     try {
-      const rawSource = String(req.body?.source || '').trim().toLowerCase();
-      const source = rawSource === 'popup' ? 'popup' : 'direct';
       const ipAddress = normalizeRequestIp(req);
       let userId: string | null = null;
       const authHeader = req.headers.authorization;
@@ -690,14 +689,40 @@ export function createServer(): Express {
         }
       }
       await appInstallService.trackDownload({
-        source,
+        source: 'unified',
         userId,
         ipAddress,
         userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '',
       });
       res.status(200).json({ success: true });
-    } catch (err: any) {
+    } catch {
       res.status(200).json({ success: false });
+    }
+  });
+
+  // Social Media Rewards Endpoints (permanent handle anti-abuse protection)
+  app.get('/api/rewards/social-status', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const data = await appInstallService.getSocialRewardStatus(req.user!.id);
+      res.json({ success: true, ...data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/rewards/claim-social', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const platform = String(req.body?.platform || '').trim().toLowerCase() as any;
+      const handleOrId = String(req.body?.handleOrId ?? req.body?.handle ?? '').trim();
+      const result = await appInstallService.claimSocialReward({
+        req,
+        userId: req.user!.id,
+        platform,
+        handleOrId,
+      });
+      res.json({ success: true, ...result });
+    } catch (err) {
+      next(err);
     }
   });
 

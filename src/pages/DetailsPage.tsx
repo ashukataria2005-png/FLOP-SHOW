@@ -55,7 +55,6 @@ import {
   Plus,
   Check,
   Star,
-  Video,
   Clock,
   Zap,
   Download,
@@ -67,7 +66,8 @@ import {
   RotateCcw,
   Server,
   Flag,
-  ChevronDown
+  ChevronDown,
+  Tag
 } from 'lucide-react';
 
 interface DetailsPageProps {
@@ -131,7 +131,6 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
     isOwned,
     openPlanSelector,
     startPlaying,
-    playTrailer,
     inMyList,
     toggleMyList,
     activeEpisode,
@@ -2785,15 +2784,21 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             </>
           )}
 
-          {/* Watch Trailer CTA */}
-          {Boolean(currentItem.trailerUrl) && (
+          {/* Buy Movie / Series CTA */}
+          {plansEnabled && !isFreeItem && !owned && (
             <button
-              onClick={() => playTrailer(currentItem)}
+              type="button"
+              onClick={() => openPlanSelector(currentItem)}
               className="btn btn-secondary btn-lg"
-              style={{ minWidth: '150px' }}
+              style={{
+                minWidth: '150px',
+                borderColor: 'rgba(16, 185, 129, 0.45)',
+                backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                color: '#34D399'
+              }}
             >
-              <Video size={18} color="var(--brand-gold, #F5C518)" />
-              <span>Watch Trailer</span>
+              <Tag size={17} color="#34D399" />
+              <span>{currentItem.type === 'series' ? 'Buy Series' : 'Buy Movie'}</span>
             </button>
           )}
 

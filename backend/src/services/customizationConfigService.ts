@@ -568,8 +568,13 @@ export const customizationConfigService = {
         const { rows } = await db.query(
           `SELECT id, slug, title, description, poster, backdrop
            FROM content
-           WHERE status = 'PUBLISHED' AND trending_position = 1
-           ORDER BY updated_at DESC
+           WHERE status = 'PUBLISHED'
+             AND COALESCE(LOWER(type), 'movie') IN ('movie', 'series')
+           ORDER BY
+             CASE WHEN trending_position = 1 THEN 0 WHEN trending_position IS NOT NULL THEN trending_position ELSE 99 END ASC,
+             COALESCE(display_priority, 0) DESC,
+             COALESCE(rating, 0) DESC,
+             updated_at DESC
            LIMIT 1;`
         );
         const top1 = (rows?.[0] as any) || null;

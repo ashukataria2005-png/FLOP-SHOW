@@ -110,6 +110,128 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
   const [editEmail, setEditEmail] = useState(user.email);
   const [editPhone, setEditPhone] = useState(user.phone || '');
 
+  // 2-Step OTP Contact Change Wizard State
+  const [otpWizardOpen, setOtpWizardOpen] = useState(false);
+  const [otpField, setOtpField] = useState<'email' | 'phone'>('email');
+  const [otpStep, setOtpStep] = useState<1 | 2>(1);
+  const [step1Channel, setStep1Channel] = useState<'email' | 'sms'>(() =>
+    user.email && !user.email.endsWith('@flopshow.user') ? 'email' : 'sms'
+  );
+  const [step1ChallengeId, setStep1ChallengeId] = useState('');
+  const [step1MaskedTarget, setStep1MaskedTarget] = useState('');
+  const [step1OtpInput, setStep1OtpInput] = useState('');
+  const [step1Token, setStep1Token] = useState('');
+  const [step2NewValue, setStep2NewValue] = useState('');
+  const [step2ChallengeId, setStep2ChallengeId] = useState('');
+  const [step2MaskedTarget, setStep2MaskedTarget] = useState('');
+  const [step2OtpInput, setStep2OtpInput] = useState('');
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+
+  const openContactOtpWizard = (targetField: 'email' | 'phone', prefillNewValue?: string) => {
+    const hasEmail = Boolean(user.email && !user.email.endsWith('@flopshow.user'));
+    const hasPhone = Boolean(user.phone && /^[6-9]\d{9}$/.test(user.phone));
+    setOtpField(targetField);
+    setOtpStep(1);
+    setStep1Channel(hasEmail ? 'email' : hasPhone ? 'sms' : 'email');
+    setStep1ChallengeId('');
+    setStep1MaskedTarget('');
+    setStep1OtpInput('');
+    setStep1Token('');
+    setStep2NewValue(prefillNewValue || '');
+    setStep2ChallengeId('');
+    setStep2MaskedTarget('');
+    setStep2OtpInput('');
+    setOtpError(null);
+    setOtpWizardOpen(true);
+  };
+
+  const handleSendStep1Otp = async () => {
+    setOtpError(null);
+    setOtpLoading(true);
+    try {
+      const res = await api.auth.sendCurrentContactOtp(step1Channel);
+      setStep1ChallengeId(res.challengeId);
+      setStep1MaskedTarget(res.maskedTarget);
+      showToast(`Step 1 OTP sent to ${res.maskedTarget}`, 'success');
+    } catch (err: any) {
+      setOtpError(err?.message || 'Failed to send Step 1 OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleVerifyStep1Otp = async () => {
+    if (!step1ChallengeId) {
+      setOtpError('Send OTP to your current contact first.');
+      return;
+    }
+    if (step1OtpInput.trim().length < 4) {
+      setOtpError('Enter the OTP sent to your current contact.');
+      return;
+    }
+    setOtpError(null);
+    setOtpLoading(true);
+    try {
+      const res = await api.auth.verifyCurrentContactOtp(step1ChallengeId, step1OtpInput.trim());
+      setStep1Token(res.step1Token);
+      setOtpStep(2);
+      showToast('Current contact verified! Now enter and verify your new contact.', 'success');
+    } catch (err: any) {
+      setOtpError(err?.message || 'Step 1 OTP verification failed.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleSendStep2Otp = async () => {
+    const cleanVal = step2NewValue.trim();
+    if (!cleanVal) {
+      setOtpError(otpField === 'phone' ? 'Enter new 10-digit mobile number.' : 'Enter new email address.');
+      return;
+    }
+    setOtpError(null);
+    setOtpLoading(true);
+    try {
+      const res = await api.auth.sendNewContactOtp(step1Token, otpField, cleanVal);
+      setStep2ChallengeId(res.challengeId);
+      setStep2MaskedTarget(res.maskedTarget);
+      showToast(`Step 2 OTP sent to ${res.maskedTarget}`, 'success');
+    } catch (err: any) {
+      setOtpError(err?.message || 'Failed to send Step 2 OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleCompleteStep2Update = async () => {
+    if (!step2ChallengeId) {
+      setOtpError('Send OTP to your new contact first.');
+      return;
+    }
+    if (step2OtpInput.trim().length < 4) {
+      setOtpError('Enter the Step 2 OTP received on your new contact.');
+      return;
+    }
+    setOtpError(null);
+    setOtpLoading(true);
+    try {
+      const res = await api.auth.completeContactUpdate(step2ChallengeId, step1Token, step2OtpInput.trim());
+      updateProfile(
+        res.user?.name || user.name,
+        res.user?.email || (otpField === 'email' ? res.target : user.email),
+        res.user?.phone ?? (otpField === 'phone' ? res.target : user.phone)
+      );
+      setOtpWizardOpen(false);
+      setIsEditing(false);
+      showToast(res.message || 'Account contact verified and updated!', 'success');
+    } catch (err: any) {
+      setOtpError(err?.message || 'Step 2 OTP verification failed.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
   useEffect(() => {
     setEditName(user.name);
     setEditEmail(user.email);
@@ -199,17 +321,37 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
       showToast('Please enter a valid 10-digit Indian mobile number.', 'error');
       return;
     }
+    const emailChanged = editEmail.trim().toLowerCase() !== (user.email || '').trim().toLowerCase();
+    const phoneChanged = (normalizedPhone || '') !== (user.phone || '');
+
+    if (isAuthenticated && (emailChanged || phoneChanged)) {
+      if (editName.trim() !== user.name) {
+        try {
+          await api.auth.updateProfile(editName.trim(), user.email, undefined);
+          updateProfile(editName.trim(), user.email, user.phone || null);
+        } catch {
+          // continue cleanly to OTP wizard
+        }
+      }
+      if (emailChanged) {
+        openContactOtpWizard('email', editEmail.trim());
+      } else {
+        openContactOtpWizard('phone', normalizedPhone);
+      }
+      return;
+    }
+
     try {
       if (isAuthenticated) {
         const res = await api.auth.updateProfile(
           editName.trim(),
-          editEmail.trim(),
-          normalizedPhone || undefined
+          user.email,
+          undefined
         );
         updateProfile(
           res?.user?.name || editName.trim(),
-          res?.user?.email || editEmail.trim(),
-          res?.user?.phone ?? (normalizedPhone || null)
+          res?.user?.email || user.email,
+          res?.user?.phone ?? (user.phone || null)
         );
       } else {
         updateProfile(editName.trim(), editEmail.trim(), normalizedPhone || null);
@@ -1091,7 +1233,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                         </span>
                       </div>
                       <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-                        Unlimited streaming of all 300+ movies and web series unlocked. Full HD &amp; 4K streaming.
+                        Unlimited streaming of all movies and web series unlocked. Full HD &amp; 4K streaming.
                       </p>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '18px', fontSize: '13px', color: '#D1D5DB' }}>
                         {activeSubscription.start_date && (
@@ -1785,19 +1927,41 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
                   </div>
                 </div>
                 <div style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', padding: '12px 16px', borderRadius: '12px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-                    Email
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
+                      Email
+                    </span>
+                    {isAuthenticated && (
+                      <button
+                        type="button"
+                        onClick={() => openContactOtpWizard('email')}
+                        style={{ background: 'none', border: 'none', color: '#F5C518', fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        Change (2-Step OTP)
+                      </button>
+                    )}
+                  </div>
                   <div style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF', marginTop: '2px' }}>
                     {user.email}
                   </div>
                 </div>
                 <div style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', padding: '12px 16px', borderRadius: '12px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-                    Mobile Number
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
+                      Mobile Number
+                    </span>
+                    {isAuthenticated && (
+                      <button
+                        type="button"
+                        onClick={() => openContactOtpWizard('phone')}
+                        style={{ background: 'none', border: 'none', color: '#F5C518', fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        Change (2-Step OTP)
+                      </button>
+                    )}
+                  </div>
                   <div style={{ fontSize: '14px', fontWeight: 700, color: user.phone ? '#FFFFFF' : 'var(--text-secondary)', marginTop: '2px', fontFamily: user.phone ? 'monospace' : 'inherit' }}>
-                    {user.phone ? `+91 ${user.phone}` : 'Not added (click Edit Info)'}
+                    {user.phone ? `+91 ${user.phone}` : 'Not added (click Change OTP)'}
                   </div>
                 </div>
                 <div style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', padding: '12px 16px', borderRadius: '12px' }}>
@@ -2483,6 +2647,236 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
         </div>
       )}
 
+
+      {/* 2-Step OTP Contact Update Wizard Modal */}
+      {otpWizardOpen && (
+        <div
+          onClick={() => setOtpWizardOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9600,
+            backgroundColor: 'rgba(5, 5, 10, 0.86)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '420px',
+              borderRadius: '18px',
+              backgroundColor: '#12121A',
+              border: '1px solid rgba(245, 197, 24, 0.35)',
+              padding: '22px',
+              color: '#FFFFFF',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.9)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: '#F5C518', textTransform: 'uppercase' }}>
+                  Step {otpStep} of 2 • 2-Step OTP Verification
+                </div>
+                <h3 style={{ fontSize: '17px', fontWeight: 900, margin: '4px 0 0', color: '#FFFFFF' }}>
+                  Change {otpField === 'phone' ? 'Mobile Number' : 'Email Address'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOtpWizardOpen(false)}
+                style={{
+                  background: 'rgba(255,255,255,0.08)',
+                  border: 'none',
+                  color: '#D1D5DB',
+                  borderRadius: '8px',
+                  padding: '6px 10px',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                }}
+              >
+                Close
+              </button>
+            </div>
+
+            {otpError && (
+              <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '10px', backgroundColor: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#FCA5A5', fontSize: '12.5px' }}>
+                {otpError}
+              </div>
+            )}
+
+            {otpStep === 1 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: 0, lineHeight: 1.45 }}>
+                  Step 1: Verify ownership by sending an OTP to your <strong style={{ color: '#FFFFFF' }}>current</strong> email or mobile number.
+                </p>
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setStep1Channel('email')}
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      borderRadius: '9px',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      backgroundColor: step1Channel === 'email' ? 'rgba(245, 197, 24, 0.2)' : 'rgba(255,255,255,0.05)',
+                      border: step1Channel === 'email' ? '1px solid #F5C518' : '1px solid rgba(255,255,255,0.12)',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    Current Email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep1Channel('sms')}
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      borderRadius: '9px',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      backgroundColor: step1Channel === 'sms' ? 'rgba(245, 197, 24, 0.2)' : 'rgba(255,255,255,0.05)',
+                      border: step1Channel === 'sms' ? '1px solid #F5C518' : '1px solid rgba(255,255,255,0.12)',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    Current Mobile
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={otpLoading}
+                  onClick={() => void handleSendStep1Otp()}
+                  className="btn btn-secondary btn-sm"
+                  style={{ width: '100%', justifyContent: 'center' }}
+                >
+                  {otpLoading ? 'Sending OTP...' : step1ChallengeId ? 'Resend Current Contact OTP' : 'Send OTP to Current Contact'}
+                </button>
+
+                {step1ChallengeId && (
+                  <>
+                    <div style={{ fontSize: '12px', color: '#34D399' }}>
+                      OTP sent to <strong>{step1MaskedTarget}</strong>
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={step1OtpInput}
+                      onChange={(e) => setStep1OtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Enter 6-digit Step 1 OTP"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.15)',
+                        color: '#FFFFFF',
+                        fontSize: '15px',
+                        letterSpacing: '0.2em',
+                        textAlign: 'center',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={otpLoading}
+                      onClick={() => void handleVerifyStep1Otp()}
+                      className="btn btn-primary btn-sm"
+                      style={{ width: '100%', justifyContent: 'center' }}
+                    >
+                      Verify Current OTP &amp; Continue to Step 2
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: 0, lineHeight: 1.45 }}>
+                  Step 2: Enter your <strong style={{ color: '#FFFFFF' }}>new {otpField === 'phone' ? '10-digit mobile number' : 'email address'}</strong> and verify its OTP to apply the update.
+                </p>
+
+                <input
+                  type={otpField === 'phone' ? 'tel' : 'email'}
+                  inputMode={otpField === 'phone' ? 'numeric' : 'email'}
+                  maxLength={otpField === 'phone' ? 10 : 160}
+                  value={step2NewValue}
+                  onChange={(e) =>
+                    setStep2NewValue(
+                      otpField === 'phone'
+                        ? e.target.value.replace(/\D/g, '').slice(0, 10)
+                        : e.target.value
+                    )
+                  }
+                  placeholder={otpField === 'phone' ? 'Enter new 10-digit mobile' : 'Enter new email address'}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.15)',
+                    color: '#FFFFFF',
+                    fontSize: '14px',
+                  }}
+                />
+
+                <button
+                  type="button"
+                  disabled={otpLoading}
+                  onClick={() => void handleSendStep2Otp()}
+                  className="btn btn-secondary btn-sm"
+                  style={{ width: '100%', justifyContent: 'center' }}
+                >
+                  {otpLoading ? 'Sending OTP...' : step2ChallengeId ? 'Resend New Contact OTP' : 'Send OTP to New Contact'}
+                </button>
+
+                {step2ChallengeId && (
+                  <>
+                    <div style={{ fontSize: '12px', color: '#34D399' }}>
+                      Step 2 OTP sent to <strong>{step2MaskedTarget}</strong>
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={step2OtpInput}
+                      onChange={(e) => setStep2OtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Enter 6-digit Step 2 OTP"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.15)',
+                        color: '#FFFFFF',
+                        fontSize: '15px',
+                        letterSpacing: '0.2em',
+                        textAlign: 'center',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={otpLoading}
+                      onClick={() => void handleCompleteStep2Update()}
+                      className="btn btn-primary btn-sm"
+                      style={{ width: '100%', justifyContent: 'center' }}
+                    >
+                      Verify Step 2 OTP &amp; Save Change
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
     </div>
   );

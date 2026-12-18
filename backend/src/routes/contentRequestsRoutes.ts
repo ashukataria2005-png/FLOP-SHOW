@@ -16,7 +16,7 @@ contentRequestsRouter.post('/', requireAuth, async (req: AuthenticatedRequest, r
     });
     res.status(201).json({
       success: true,
-      message: 'Request submitted! 1 hour ke andar movie/series add ho sakti hai.',
+      message: 'Request submitted! Your title will be added within 5 minutes.',
       request: requestRecord,
     });
   } catch (err) {

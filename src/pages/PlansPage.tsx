@@ -89,7 +89,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
   const [watchPassPlans, setWatchPassPlans] = useState<WatchPassPlanTemplate[]>(
     () => (liveWatchPassPlans.length > 0 ? (liveWatchPassPlans as WatchPassPlanTemplate[]) : DEFAULT_WATCH_PASS_PLANS)
   );
-  const [openSectionId, setOpenSectionId] = useState<'single' | 'watch_pass' | 'vip' | null>(null);
+  const [openSectionId, setOpenSectionId] = useState<'single' | 'watch_pass' | 'vip' | null>('watch_pass');
   const toggleSection = (key: 'single' | 'watch_pass' | 'vip') => {
     setOpenSectionId((prev) => (prev === key ? null : key));
   };
@@ -175,7 +175,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ onNavigate }) => {
         </div>
       )}
 
-      {/* 3 Single-Open Collapsible Accordion Sections (all collapsed by default) */}
+      {/* 3 Single-Open Collapsible Accordion Sections (Watch Passes open by default) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {/* 1. SINGLE TITLE */}
         <div

@@ -1,0 +1,416 @@
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  CheckCircle2,
+  ExternalLink,
+  Gift,
+  Instagram,
+  Loader2,
+  Send,
+  Share2,
+  Sparkles,
+  X,
+  Youtube,
+} from 'lucide-react';
+import { api } from '../../services/api';
+import { useApp } from '../../context/AppContext';
+import { openExternalSocialUrl } from '../../utils/socials';
+
+interface SocialPlatformCard {
+  platform: 'instagram' | 'youtube' | 'telegram' | 'facebook';
+  label: string;
+  enabled: boolean;
+  passType: string;
+  actionUrl: string;
+  claimed: boolean;
+  claimStatus: string | null;
+  handleOrId: string | null;
+}
+
+const PASS_LABEL: Record<string, string> = {
+  PASS_24H: 'Free 24hr Watchpass',
+  PASS_3D: 'Free 3-Day Watchpass',
+  PASS_7D: 'Free 7-Day Watchpass',
+  PASS_15D: 'Free 15-Day Watchpass',
+  PASS_30D: 'Free 30-Day Watchpass',
+};
+
+const PLATFORM_META: Record<
+  SocialPlatformCard['platform'],
+  { color: string; bg: string; placeholder: string }
+> = {
+  instagram: {
+    color: '#F472B6',
+    bg: 'rgba(244, 114, 182, 0.14)',
+    placeholder: 'Your Instagram @username',
+  },
+  youtube: {
+    color: '#F87171',
+    bg: 'rgba(248, 113, 113, 0.14)',
+    placeholder: 'Your YouTube @handle',
+  },
+  telegram: {
+    color: '#38BDF8',
+    bg: 'rgba(56, 189, 248, 0.14)',
+    placeholder: 'Your Telegram @username',
+  },
+  facebook: {
+    color: '#60A5FA',
+    bg: 'rgba(96, 165, 250, 0.14)',
+    placeholder: 'Your Facebook profile name / ID',
+  },
+};
+
+function renderPlatformIcon(platform: SocialPlatformCard['platform']) {
+  const color = PLATFORM_META[platform].color;
+  if (platform === 'instagram') return <Instagram size={18} color={color} />;
+  if (platform === 'youtube') return <Youtube size={18} color={color} />;
+  if (platform === 'telegram') return <Send size={18} color={color} />;
+  return <Share2 size={18} color={color} />;
+}
+
+export const ApkRewardCelebrationModal: React.FC = () => {
+  const {
+    isApkRewardModalOpen,
+    apkRewardMessage,
+    closeApkRewardModal,
+    refreshWatchPassStatus,
+    refreshSubscriptionStatus,
+    showToast,
+  } = useApp();
+
+  const [loading, setLoading] = useState(false);
+  const [platforms, setPlatforms] = useState<SocialPlatformCard[]>([]);
+  const [handles, setHandles] = useState<Record<string, string>>({});
+  const [claimingPlatform, setClaimingPlatform] = useState<string | null>(null);
+
+  const loadSocialTasks = async () => {
+    setLoading(true);
+    try {
+      const res = await api.rewards.getSocialStatus();
+      if (Array.isArray(res?.platforms)) {
+        setPlatforms(res.platforms);
+      }
+    } catch {
+      // ignore cleanly
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isApkRewardModalOpen) {
+      void loadSocialTasks();
+    }
+  }, [isApkRewardModalOpen]);
+
+  if (!isApkRewardModalOpen || typeof document === 'undefined') {
+    return null;
+  }
+
+  const handleClaim = async (plat: SocialPlatformCard['platform']) => {
+    const raw = (handles[plat] || '').trim();
+    if (raw.length < 2) {
+      showToast('Enter your handle or username to claim the Watchpass.', 'error');
+      return;
+    }
+    setClaimingPlatform(plat);
+    try {
+      const res = await api.rewards.claimSocial(plat, raw);
+      showToast(res.message || 'Bonus Watchpass activated!', 'success', 3500);
+      await Promise.allSettled([
+        loadSocialTasks(),
+        refreshWatchPassStatus(),
+        refreshSubscriptionStatus(),
+      ]);
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to claim social reward.', 'error');
+    } finally {
+      setClaimingPlatform(null);
+    }
+  };
+
+  const enabledPlatforms = platforms.filter((p) => p.enabled);
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Free Watch Pass Activated"
+      onClick={closeApkRewardModal}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 9800,
+        backgroundColor: 'rgba(4, 4, 9, 0.86)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '16px',
+        overflowY: 'auto',
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: '480px',
+          maxHeight: '90vh',
+          overflowY: 'auto',
+          borderRadius: '20px',
+          background: 'linear-gradient(170deg, #171725 0%, #0C0C12 100%)',
+          border: '1px solid rgba(245, 197, 24, 0.42)',
+          boxShadow: '0 26px 70px rgba(0, 0, 0, 0.9)',
+          padding: '22px',
+          color: '#FFFFFF',
+          position: 'relative',
+          boxSizing: 'border-box',
+        }}
+      >
+        <button
+          type="button"
+          onClick={closeApkRewardModal}
+          aria-label="Close Reward Modal"
+          style={{
+            position: 'absolute',
+            top: '14px',
+            right: '14px',
+            width: '32px',
+            height: '32px',
+            borderRadius: '50%',
+            backgroundColor: 'rgba(255, 255, 255, 0.08)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            color: '#D1D5DB',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <X size={16} />
+        </button>
+
+        {/* Celebration Hero Banner */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+            paddingBottom: '16px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.09)',
+          }}
+        >
+          <div
+            style={{
+              width: '54px',
+              height: '54px',
+              borderRadius: '16px',
+              background: 'linear-gradient(135deg, #34D399 0%, #10B981 100%)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '12px',
+              boxShadow: '0 10px 26px rgba(16, 185, 129, 0.35)',
+            }}
+          >
+            <Gift size={26} color="#042F2E" />
+          </div>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '3px 10px',
+              borderRadius: '999px',
+              backgroundColor: 'rgba(16, 185, 129, 0.16)',
+              border: '1px solid rgba(16, 185, 129, 0.38)',
+              color: '#34D399',
+              fontSize: '10.5px',
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              textTransform: 'uppercase',
+              marginBottom: '8px',
+            }}
+          >
+            <Sparkles size={12} />
+            <span>APP WELCOME REWARD UNLOCKED</span>
+          </span>
+          <h2 style={{ fontSize: '20px', fontWeight: 900, margin: 0, lineHeight: 1.22, color: '#FFFFFF' }}>
+            {apkRewardMessage || 'Your free 24hr watch pass has been activated!'}
+          </h2>
+          <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '6px 0 0', lineHeight: 1.45 }}>
+            Stream all movies &amp; web series ad-free! Earn even more free Watchpasses below:
+          </p>
+        </div>
+
+        {/* Social Media Rewards Section */}
+        <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ fontSize: '12px', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Bonus Social Media Rewards
+          </div>
+
+          {loading ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '24px 0', color: '#9CA3AF', fontSize: '13px' }}>
+              <Loader2 size={16} className="spin" color="#F5C518" />
+              <span>Loading available social rewards...</span>
+            </div>
+          ) : enabledPlatforms.length === 0 ? (
+            <div style={{ fontSize: '12.5px', color: '#9CA3AF', padding: '12px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.03)' }}>
+              Enjoy streaming with your newly activated Watchpass!
+            </div>
+          ) : (
+            enabledPlatforms.map((card) => {
+              const meta = PLATFORM_META[card.platform];
+              const isClaiming = claimingPlatform === card.platform;
+              return (
+                <div
+                  key={card.platform}
+                  style={{
+                    padding: '12px',
+                    borderRadius: '13px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                    border: card.claimed
+                      ? '1px solid rgba(16, 185, 129, 0.35)'
+                      : '1px solid rgba(255, 255, 255, 0.1)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '9px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div
+                        style={{
+                          width: '34px',
+                          height: '34px',
+                          borderRadius: '10px',
+                          backgroundColor: meta.bg,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {renderPlatformIcon(card.platform)}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#FFFFFF' }}>{card.label}</div>
+                        <div style={{ fontSize: '11px', color: '#FDE68A', fontWeight: 700 }}>
+                          {PASS_LABEL[card.passType] || card.passType}
+                        </div>
+                      </div>
+                    </div>
+
+                    {card.actionUrl && (
+                      <a
+                        href={card.actionUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => openExternalSocialUrl(card.actionUrl, e)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                          border: '1px solid rgba(255, 255, 255, 0.14)',
+                          color: '#FFFFFF',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <span>Open</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+
+                  {card.claimed ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: card.claimStatus === 'revoked' ? '#FB7185' : '#34D399',
+                      }}
+                    >
+                      <CheckCircle2 size={14} />
+                      <span>
+                        {card.claimStatus === 'revoked'
+                          ? `Recorded (@${card.handleOrId}) — Revoked`
+                          : `Claimed as ${card.handleOrId}`}
+                      </span>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        value={handles[card.platform] || ''}
+                        onChange={(e) => setHandles((prev) => ({ ...prev, [card.platform]: e.target.value }))}
+                        placeholder={meta.placeholder}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          padding: '8px 10px',
+                          borderRadius: '9px',
+                          backgroundColor: 'rgba(0, 0, 0, 0.45)',
+                          border: '1px solid rgba(255, 255, 255, 0.15)',
+                          color: '#FFFFFF',
+                          fontSize: '12.5px',
+                          outline: 'none',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={isClaiming}
+                        onClick={() => void handleClaim(card.platform)}
+                        style={{
+                          padding: '8px 14px',
+                          borderRadius: '9px',
+                          background: 'linear-gradient(135deg, #FDE047 0%, #F5A623 100%)',
+                          color: '#09090D',
+                          fontSize: '12px',
+                          fontWeight: 900,
+                          border: 'none',
+                          cursor: isClaiming ? 'wait' : 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {isClaiming ? 'Verifying...' : 'Claim'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={closeApkRewardModal}
+          style={{
+            marginTop: '16px',
+            width: '100%',
+            padding: '11px 16px',
+            borderRadius: '11px',
+            backgroundColor: 'rgba(255, 255, 255, 0.08)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            color: '#FFFFFF',
+            fontSize: '13px',
+            fontWeight: 800,
+            cursor: 'pointer',
+          }}
+        >
+          Start Watching Now
+        </button>
+      </div>
+    </div>,
+    document.body
+  );
+};

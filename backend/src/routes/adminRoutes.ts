@@ -52,6 +52,7 @@ import { planCatalogService } from '../services/planCatalogService.js';
 import { customizationConfigService } from '../services/customizationConfigService.js';
 import { contentRequestsService } from '../services/contentRequestsService.js';
 import { appInstallService } from '../services/appInstallService.js';
+import { otpService } from '../services/otpService.js';
 
 export const adminRouter = Router();
 
@@ -1094,12 +1095,106 @@ adminRouter.get('/app-icon', requireAuth, requireAdmin, async (_req, res, next) 
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// App Installs, Download Tracking & Free 24h Reward Analytics
+// Unified Rewards & Social Tasks Analytics, Rules & Manual Pass Actions
 // ─────────────────────────────────────────────────────────────────────────────
-adminRouter.get('/app-installs', requireAuth, requireAdmin, async (_req, res, next) => {
+const unifiedRewardsHandler = async (_req: Request, res: Response, next: any) => {
   try {
     const data = await appInstallService.getAdminAnalytics();
     res.json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+};
+adminRouter.get('/app-installs', requireAuth, requireAdmin, unifiedRewardsHandler);
+adminRouter.get('/rewards', requireAuth, requireAdmin, unifiedRewardsHandler);
+
+adminRouter.put('/rewards/rules', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const rules = await appInstallService.saveRewardRules(req.body?.rules ?? req.body);
+    res.json({
+      success: true,
+      message: 'Reward rules updated successfully.',
+      rules,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/rewards/manual-grant', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { userIdentifier, passType, note } = req.body || {};
+    const granted = await appInstallService.adminManualGrantReward({
+      userIdentifier,
+      passType,
+      adminId: req.user?.id || 'ADMIN',
+      note,
+    });
+    res.json({
+      success: true,
+      message: `Activated ${granted.passType} Watchpass for ${granted.userEmail}.`,
+      granted,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/rewards/revoke', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { recordType, recordId, userId } = req.body || {};
+    if (!userId || typeof userId !== 'string') {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'userId is required to revoke reward.' } });
+      return;
+    }
+    const result = await appInstallService.adminRevokeReward({
+      recordType,
+      recordId,
+      userId,
+      adminId: req.user?.id || 'ADMIN',
+    });
+    res.json({
+      success: true,
+      message: `Bonus Watchpass revoked (${result.revokedPassesCount} active pass${result.revokedPassesCount === 1 ? '' : 'es'} expired).`,
+      ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OTP / SMS & Email Provider Keys Configuration (Admin Only — never public)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/otp-settings', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    const data = await otpService.getAdminProviderConfigView();
+    res.json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/otp-settings', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    await otpService.saveProviderConfig(req.body?.config ?? req.body ?? {});
+    const view = await otpService.getAdminProviderConfigView();
+    res.json({
+      success: true,
+      message: 'OTP / SMS & Email settings saved securely.',
+      ...view,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/otp-settings/test', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const channel = req.body?.channel === 'sms' ? 'sms' : 'email';
+    const target = String(req.body?.target || '').trim();
+    const result = await otpService.sendTestOtp({ channel, target });
+    res.json({ success: true, ...result });
   } catch (err) {
     next(err);
   }

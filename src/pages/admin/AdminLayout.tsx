@@ -159,7 +159,7 @@ const navGroups: NavGroup[] = [
       { id: 'admin-analytics', label: 'Analytics', icon: TrendingUp, permission: 'analytics' },
       { id: 'admin-analytics-movie', label: 'Per-Movie / Series', icon: Film, permission: 'analytics' },
       { id: 'admin-watch-pass', label: 'Watch Passes', icon: Zap, permission: 'analytics' },
-      { id: 'admin-app-installs', label: 'App Installs', icon: Smartphone, permission: 'analytics' },
+      { id: 'admin-rewards', label: 'Rewards & Social', icon: Gift, permission: 'analytics' },
       { id: 'admin-analytics-vip', label: 'VIP Plans', icon: Crown, permission: 'analytics' }
     ]
   },
@@ -202,6 +202,7 @@ const navGroups: NavGroup[] = [
     permission: 'settings',
     items: [
       { id: 'admin-settings', label: 'General Settings', icon: Sliders, permission: 'settings' },
+      { id: 'admin-otp-settings', label: 'OTP / SMS & Email', icon: Smartphone, permission: 'settings' },
       { id: 'admin-servers', label: 'Streaming Servers', icon: Server, permission: 'settings' },
       { id: 'admin-socials', label: 'Socials & Community', icon: Share2, permission: 'socials' },
       { id: 'admin-details-layout', label: 'Details Layout', icon: LayoutList, permission: 'settings' },

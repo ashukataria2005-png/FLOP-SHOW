@@ -12,6 +12,7 @@ import { AuthModal } from './components/auth/AuthModal';
 import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
 import { StartupSplashOverlay } from './components/common/StartupSplashOverlay';
 import { AppInstallPromoModal } from './components/common/AppInstallPromoModal';
+import { ApkRewardCelebrationModal } from './components/common/ApkRewardCelebrationModal';
 import {
   clearStartupSplashSessionSeen,
   coerceSplashEnabled,
@@ -99,7 +100,8 @@ const AdminDetailsLayoutPage = lazyNamed(() => import('./pages/admin/AdminDetail
 const AdminBottomNavPage = lazyNamed(() => import('./pages/admin/AdminBottomNavPage'), 'AdminBottomNavPage');
 const AdminSplashBannerPage = lazyNamed(() => import('./pages/admin/AdminSplashBannerPage'), 'AdminSplashBannerPage');
 const AdminAppIconPage = lazyNamed(() => import('./pages/admin/AdminAppIconPage'), 'AdminAppIconPage');
-const AdminAppInstallsPage = lazyNamed(() => import('./pages/admin/AdminAppInstallsPage'), 'AdminAppInstallsPage');
+const AdminRewardsPage = lazyNamed(() => import('./pages/admin/AdminRewardsPage'), 'AdminRewardsPage');
+const AdminOtpSettingsPage = lazyNamed(() => import('./pages/admin/AdminOtpSettingsPage'), 'AdminOtpSettingsPage');
 const AdminContentRequestsPage = lazyNamed(() => import('./pages/admin/AdminContentRequestsPage'), 'AdminContentRequestsPage');
 
 const RouteFallback: React.FC = () => (
@@ -245,8 +247,11 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath === '/admin/app-icon') {
     return { tab: 'admin-app-icon' };
   }
-  if (cleanPath === '/admin/app-installs') {
-    return { tab: 'admin-app-installs' };
+  if (cleanPath === '/admin/rewards' || cleanPath === '/admin/app-installs') {
+    return { tab: 'admin-rewards' };
+  }
+  if (cleanPath === '/admin/otp-settings') {
+    return { tab: 'admin-otp-settings' };
   }
   if (cleanPath === '/admin/content-requests' || cleanPath === '/admin/requests') {
     return { tab: 'admin-content-requests' };
@@ -425,8 +430,11 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/splash-banner';
     case 'admin-app-icon':
       return '/admin/app-icon';
+    case 'admin-rewards':
     case 'admin-app-installs':
-      return '/admin/app-installs';
+      return '/admin/rewards';
+    case 'admin-otp-settings':
+      return '/admin/otp-settings';
     case 'admin-content-requests':
       return '/admin/content-requests';
     case 'admin-reset':
@@ -535,7 +543,15 @@ const AppContent: React.FC = () => {
     ) {
       return;
     }
-    if (coerceSplashEnabled(startupSplashConfig?.enabled) && !readStartupSplashSessionSeen()) {
+    const enabled = coerceSplashEnabled(startupSplashConfig?.enabled);
+    const seen = readStartupSplashSessionSeen();
+    console.debug('[SplashGate:App] server-sync check', {
+      startupSplashLoadedFromServer,
+      enabled,
+      seen,
+      currentTab,
+    });
+    if (enabled && !seen) {
       shownSplashThisOpenRef.current = true;
       setSplashGateOpen(true);
     }
@@ -546,7 +562,9 @@ const AppContent: React.FC = () => {
     const handleColdLaunch = () => {
       if (currentTab.startsWith('admin')) return;
       clearStartupSplashSessionSeen();
-      if (coerceSplashEnabled(startupSplashConfig?.enabled)) {
+      const enabled = coerceSplashEnabled(startupSplashConfig?.enabled);
+      console.debug('[SplashGate:App] android cold-launch event', { enabled, currentTab });
+      if (enabled) {
         shownSplashThisOpenRef.current = true;
         setSplashGateOpen(true);
       }
@@ -931,7 +949,8 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-bottom-nav' && <AdminBottomNavPage />}
           {currentTab === 'admin-splash-banner' && <AdminSplashBannerPage />}
           {currentTab === 'admin-app-icon' && <AdminAppIconPage />}
-          {currentTab === 'admin-app-installs' && <AdminAppInstallsPage />}
+          {(currentTab === 'admin-rewards' || currentTab === 'admin-app-installs') && <AdminRewardsPage />}
+          {currentTab === 'admin-otp-settings' && <AdminOtpSettingsPage />}
           {currentTab === 'admin-content-requests' && <AdminContentRequestsPage />}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
@@ -950,7 +969,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-app-icon', 'admin-app-installs', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-app-icon', 'admin-rewards', 'admin-app-installs', 'admin-otp-settings', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
           </AdminLayout>
@@ -1173,6 +1192,7 @@ const AppContent: React.FC = () => {
       <BottomNav currentTab={selectedItem ? '' : currentTab} onNavigate={handleNavigate} />
 
       {/* Overlays & Modals */}
+      <ApkRewardCelebrationModal />
       <AppInstallPromoModal splashGateActive={splashGateOpen} />
       <PlanSelectionModal />
       <PurchaseModal />

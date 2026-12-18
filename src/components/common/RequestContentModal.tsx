@@ -94,13 +94,13 @@ export const RequestContentModal: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const res = await api.requests.submit({
+      await api.requests.submit({
         title: cleanTitle,
         type,
         language,
         yearOrNote: yearOrNote.trim() || undefined,
       });
-      showToast(res?.message || 'Request submitted! 1 hour ke andar movie/series add ho sakti hai.', 'success');
+      showToast('Request submitted! Your movie/series may be added within 5 minutes.', 'success', 3000);
       setTitle('');
       setYearOrNote('');
       await loadMine();
@@ -203,24 +203,6 @@ export const RequestContentModal: React.FC = () => {
 
         {/* Scrollable Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          {/* Fast Fulfillment Notice */}
-          <div
-            style={{
-              borderRadius: '12px',
-              border: '1px solid rgba(16, 185, 129, 0.38)',
-              backgroundColor: 'rgba(16, 185, 129, 0.1)',
-              padding: '12px 14px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-            }}
-          >
-            <Clock size={16} color="#34D399" style={{ flexShrink: 0 }} />
-            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#A7F3D0' }}>
-              1 hour ke andar movie/series add ho sakti hai
-            </div>
-          </div>
-
           {/* Request Form */}
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div>
@@ -407,20 +389,20 @@ export const RequestContentModal: React.FC = () => {
                           req.status === 'added'
                             ? 'rgba(16, 185, 129, 0.18)'
                             : req.status === 'rejected'
-                            ? 'rgba(244, 63, 94, 0.18)'
-                            : 'rgba(245, 197, 24, 0.18)',
+                              ? 'rgba(244, 63, 94, 0.18)'
+                              : 'rgba(245, 197, 24, 0.18)',
                         color:
                           req.status === 'added'
                             ? '#34D399'
                             : req.status === 'rejected'
-                            ? '#FDA4AF'
-                            : '#FDE047',
+                              ? '#FDA4AF'
+                              : '#FDE047',
                         border:
                           req.status === 'added'
                             ? '1px solid rgba(16, 185, 129, 0.4)'
                             : req.status === 'rejected'
-                            ? '1px solid rgba(244, 63, 94, 0.4)'
-                            : '1px solid rgba(245, 197, 24, 0.4)',
+                              ? '1px solid rgba(244, 63, 94, 0.4)'
+                              : '1px solid rgba(245, 197, 24, 0.4)',
                       }}
                     >
                       {req.status === 'added' ? (

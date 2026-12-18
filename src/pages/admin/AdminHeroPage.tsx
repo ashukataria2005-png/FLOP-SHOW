@@ -48,6 +48,30 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
   const [heroLastRotatedAt, setHeroLastRotatedAt] = useState<string | null>(null);
   const [heroRotationIstDate, setHeroRotationIstDate] = useState<string | null>(null);
   const [heroShufflingMode, setHeroShufflingMode] = useState<'imdb_top_100' | 'random' | null>(null);
+  const [heroBannerRotationFlags, setHeroBannerRotationFlags] = useState<Record<string, boolean>>({});
+
+  const isBannerRotationActive = (id: string): boolean => heroBannerRotationFlags[id] !== false;
+
+  const handleToggleBanner24hRotation = async (id: string, title?: string) => {
+    const nextEnabled = !isBannerRotationActive(id);
+    const updatedFlags = { ...heroBannerRotationFlags, [id]: nextEnabled };
+    setHeroBannerRotationFlags(updatedFlags);
+    try {
+      await api.admin.saveHomeCuration({
+        heroBannerRotationFlags: { [id]: nextEnabled },
+      });
+      window.dispatchEvent(new Event('flopshow_home_curation_updated'));
+      showToast(
+        nextEnabled
+          ? `24h Auto-Rotation ACTIVE for ${title || 'banner'}`
+          : `24h Auto-Rotation DISABLED for ${title || 'banner'} (excluded from daily rotation)`,
+        'info'
+      );
+    } catch (err: any) {
+      setHeroBannerRotationFlags(heroBannerRotationFlags);
+      showToast(err?.message || 'Failed to update per-banner rotation setting.', 'error');
+    }
+  };
 
   const liveIstDateKey = useMemo(() => {
     return new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
@@ -62,6 +86,9 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
           setHeroShuffleMode(res.curation.heroShuffleMode === 'random' ? 'random' : 'imdb_top_100');
           setHeroLastRotatedAt(res.curation.heroLastRotatedAt || null);
           setHeroRotationIstDate(res.curation.heroRotationIstDate || null);
+          if (res.curation.heroBannerRotationFlags && typeof res.curation.heroBannerRotationFlags === 'object') {
+            setHeroBannerRotationFlags(res.curation.heroBannerRotationFlags);
+          }
           const dbPins = (res.curation.heroCarouselIds ?? res.curation.rows?.hero?.pinnedIds ?? []).slice(0, 6);
           setCarouselIds(dbPins);
           try {
@@ -516,7 +543,7 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
                 {currentHero.description}
               </p>
 
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                 {currentHero.genres?.map(genre => (
                   <span
                     key={genre}
@@ -533,6 +560,23 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
                     {genre}
                   </span>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => void handleToggleBanner24hRotation(currentHero.id, currentHero.title)}
+                  style={{
+                    marginLeft: 'auto',
+                    padding: '5px 11px',
+                    borderRadius: '999px',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    backgroundColor: isBannerRotationActive(currentHero.id) ? 'rgba(16, 185, 129, 0.18)' : 'rgba(239, 68, 68, 0.16)',
+                    border: isBannerRotationActive(currentHero.id) ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(239, 68, 68, 0.4)',
+                    color: isBannerRotationActive(currentHero.id) ? '#34D399' : '#FCA5A5',
+                  }}
+                >
+                  24h Rotation: {isBannerRotationActive(currentHero.id) ? 'ACTIVE' : 'DISABLED'}
+                </button>
               </div>
             </div>
           </div>
@@ -806,9 +850,26 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
                     <div style={{ fontSize: '13px', fontWeight: 700, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {item.title}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#9CA3AF' }}>
+                    <div style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '6px' }}>
                       {item.releaseYear} • {item.type}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleBanner24hRotation(item.id, item.title)}
+                      style={{
+                        width: '100%',
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        backgroundColor: isBannerRotationActive(item.id) ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.14)',
+                        border: isBannerRotationActive(item.id) ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(239, 68, 68, 0.35)',
+                        color: isBannerRotationActive(item.id) ? '#34D399' : '#FCA5A5',
+                      }}
+                    >
+                      24h Rotation: {isBannerRotationActive(item.id) ? 'Active' : 'Disabled'}
+                    </button>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
                     <div style={{ display: 'flex', gap: '4px' }}>
@@ -1108,7 +1169,25 @@ export const AdminHeroPage: React.FC<AdminHeroPageProps> = ({ onNavigateTab }) =
 
                       {/* Action */}
                       <td style={{ padding: '14px 20px', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                          {/* Per-Banner 24h Auto-Rotation Toggle */}
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleBanner24hRotation(item.id, item.title)}
+                            title="Toggle participation in 24-hour auto-rotation"
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: '8px',
+                              fontSize: '11.5px',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              backgroundColor: isBannerRotationActive(item.id) ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+                              border: isBannerRotationActive(item.id) ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(239, 68, 68, 0.35)',
+                              color: isBannerRotationActive(item.id) ? '#34D399' : '#FCA5A5',
+                            }}
+                          >
+                            {isBannerRotationActive(item.id) ? '24h: Active' : '24h: Disabled'}
+                          </button>
                           {/* Carousel Toggle Button */}
                           <button
                             type="button"

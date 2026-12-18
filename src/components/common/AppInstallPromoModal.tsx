@@ -59,7 +59,7 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
     if (downloading) return;
     setDownloading(true);
     try {
-      await api.app.trackDownload('popup');
+      await api.app.trackDownload();
     } catch {
       // Non-blocking tracking
     }
@@ -228,7 +228,7 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#E5E7EB' }}>
             <ShieldCheck size={14} color="#F5C518" />
-            <span>24h Free Watchpass activates on your first APK login</span>
+            <span>Free 24h Watchpass activates after installing &amp; logging into the app</span>
           </div>
         </div>
 

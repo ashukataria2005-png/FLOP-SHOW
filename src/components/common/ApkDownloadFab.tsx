@@ -35,7 +35,7 @@ export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = (
     if (downloadingApk) return;
     setApkStatusMessage(null);
     setDownloadingApk(true);
-    void api.app.trackDownload('direct');
+    void api.app.trackDownload();
     try {
       const check = await fetch(effectiveApkUrl, { method: 'HEAD' });
       if (!check.ok) {

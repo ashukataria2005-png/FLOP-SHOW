@@ -55,6 +55,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
   }, []);
 
   const dismissSplash = useCallback(() => {
+    console.debug('[SplashOverlay] dismissing splash');
     markSplashSeen();
     setVisible(false);
     setPreviewOverride(null);
@@ -146,7 +147,16 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
 
   // Only record 'seen' once the splash overlay has visibly mounted cleanly (prevents pre-render lockout)
   useEffect(() => {
-    if (!visible || previewOverride) return;
+    if (!visible || (!previewOverride && isAdminPath) || activeMediaSource || isInlinePlayerActive) {
+      return;
+    }
+    console.debug('[SplashOverlay] mounted & visible', {
+      forceOpen,
+      secondsLeft,
+      mode: activeConfig?.mode,
+      title: activeConfig?.resolvedTitle || activeConfig?.customTitle,
+    });
+    if (previewOverride) return;
     const guardTimer = window.setTimeout(() => {
       markSplashSeen();
     }, 250);
@@ -405,7 +415,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setVisible(false);
+              dismissSplash();
             }}
             style={{
               padding: '12px 20px',

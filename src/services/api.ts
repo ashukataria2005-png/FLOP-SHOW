@@ -205,12 +205,8 @@ function isPublicEtagCachedEndpoint(endpoint: string): boolean {
   const clean = endpoint.split('?')[0].toLowerCase();
   return (
     clean === '/content' ||
-    clean.startsWith('/content/') ||
-    clean.startsWith('/api/content') ||
-    clean === '/settings' ||
-    clean === '/settings/public' ||
-    clean === '/api/settings' ||
-    clean === '/api/settings/public' ||
+    (clean.startsWith('/content/') && clean !== '/content/settings') ||
+    (clean.startsWith('/api/content') && clean !== '/api/content/settings') ||
     clean === '/hero' ||
     clean === '/spotlight' ||
     clean === '/spotlights' ||
@@ -227,6 +223,12 @@ function isCacheBustedEndpoint(endpoint: string): boolean {
     return false;
   }
   return (
+    clean === '/settings' ||
+    clean === '/settings/public' ||
+    clean === '/content/settings' ||
+    clean === '/api/settings' ||
+    clean === '/api/settings/public' ||
+    clean === '/api/content/settings' ||
     clean.startsWith('/sources') ||
     clean.startsWith('/api/sources') ||
     clean.startsWith('/plans') ||
@@ -823,6 +825,55 @@ export const api = {
       return data;
     },
 
+    async sendCurrentContactOtp(channel: 'email' | 'sms') {
+      return request<{
+        success: boolean;
+        challengeId: string;
+        maskedTarget: string;
+        channel: 'email' | 'sms';
+        expiresInSeconds: number;
+      }>('/auth/profile-change/send-current-otp', {
+        method: 'POST',
+        body: JSON.stringify({ channel }),
+      });
+    },
+
+    async verifyCurrentContactOtp(challengeId: string, otp: string) {
+      return request<{
+        success: boolean;
+        step1Token: string;
+      }>('/auth/profile-change/verify-current-otp', {
+        method: 'POST',
+        body: JSON.stringify({ challengeId, otp }),
+      });
+    },
+
+    async sendNewContactOtp(step1Token: string, field: 'email' | 'phone', newValue: string) {
+      return request<{
+        success: boolean;
+        challengeId: string;
+        maskedTarget: string;
+        channel: 'email' | 'sms';
+        expiresInSeconds: number;
+      }>('/auth/profile-change/send-new-otp', {
+        method: 'POST',
+        body: JSON.stringify({ step1Token, field, newValue }),
+      });
+    },
+
+    async completeContactUpdate(challengeId: string, step1Token: string, otp: string) {
+      return request<{
+        success: boolean;
+        message: string;
+        field: 'email' | 'phone';
+        target: string;
+        user: any;
+      }>('/auth/profile-change/complete', {
+        method: 'POST',
+        body: JSON.stringify({ challengeId, step1Token, otp }),
+      });
+    },
+
     async changePassword(currentPassword: string, newPassword: string) {
       const res = await request<{ success: boolean; message: string; token?: string; refreshToken?: string }>('/auth/change-password', {
         method: 'POST',
@@ -1086,6 +1137,7 @@ export const api = {
           plansCatalog: Array.isArray(data?.plansCatalog) ? data.plansCatalog : undefined,
         };
       } catch {
+        // Never overwrite cached startupSplashConfig with DEFAULT_STARTUP_SPLASH on transient timeout/offline errors
         return {
           plansEnabled: true,
           apkDownloadUrl: fallbackApkUrl,
@@ -1098,7 +1150,6 @@ export const api = {
           freeEpisodesConfig: DEFAULT_FREE_EPISODES_CONFIG,
           detailsPageLayout: DEFAULT_DETAILS_LAYOUT,
           bottomNavConfig: DEFAULT_BOTTOM_NAV,
-          startupSplashConfig: DEFAULT_STARTUP_SPLASH,
           upgradeOfferConfig: DEFAULT_UPGRADE_OFFER,
         };
       }
@@ -1121,6 +1172,7 @@ export const api = {
       heroHistoryIds?: string[];
       mainHeroId?: string | null;
       heroCarouselIds?: string[];
+      heroBannerRotationFlags?: Record<string, boolean>;
       trendingTop3AutoRotate24h?: boolean;
       trendingTop3LastRotatedAt?: string | null;
       trendingTop3Ids?: string[];
@@ -2181,6 +2233,7 @@ export const api = {
           heroHistoryIds?: string[];
           mainHeroId?: string | null;
           heroCarouselIds?: string[];
+          heroBannerRotationFlags?: Record<string, boolean>;
           trendingTop3AutoRotate24h?: boolean;
           trendingTop3LastRotatedAt?: string | null;
           trendingTop3Ids?: string[];
@@ -3439,29 +3492,98 @@ export const api = {
       });
     },
 
-    async getAppInstalls() {
+    async getRewardsAnalytics() {
       return request<{
         success: boolean;
         summary: {
-          popupDownloads: number;
-          directDownloads: number;
-          totalPassesGranted: number;
+          totalDownloads: number;
+          apkPassesGranted: number;
+          socialPassesGranted: number;
           blockedIpLimit: number;
+        };
+        rules: {
+          maxPerIp: number;
+          app_login: { enabled: boolean; passType: string };
+          instagram: { enabled: boolean; passType: string; actionUrl?: string };
+          youtube: { enabled: boolean; passType: string; actionUrl?: string };
+          telegram: { enabled: boolean; passType: string; actionUrl?: string };
+          facebook: { enabled: boolean; passType: string; actionUrl?: string };
         };
         events: Array<{
           id: string;
-          recordType: 'reward' | 'download';
+          recordType: 'app_install' | 'social_claim' | 'download';
           userId: string | null;
           userName: string | null;
           userEmail: string | null;
           userPhone: string | null;
-          source: 'popup' | 'direct' | 'apk_login';
+          platform: string;
+          handleOrId: string | null;
+          passType: string | null;
           ipAddress: string;
-          rewardStatus: 'granted' | 'blocked_ip_limit' | 'download_only';
+          rewardStatus: 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only';
+          hasActivePass: boolean;
           createdAt: string;
           expiresAt: string | null;
         }>;
-      }>('/admin/app-installs');
+      }>('/admin/rewards');
+    },
+
+    async updateRewardRules(rules: any) {
+      return request<{ success: boolean; message: string; rules: any }>('/admin/rewards/rules', {
+        method: 'PUT',
+        body: JSON.stringify({ rules }),
+      });
+    },
+
+    async manualGrantReward(params: { userIdentifier: string; passType: string; note?: string }) {
+      return request<{ success: boolean; message: string; granted: any }>('/admin/rewards/manual-grant', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+    },
+
+    async revokeReward(params: { recordType?: 'app_install' | 'social_claim'; recordId?: string; userId: string }) {
+      return request<{ success: boolean; message: string; revokedPassesCount: number }>('/admin/rewards/revoke', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+    },
+
+    async getOtpSettings() {
+      return request<{
+        success: boolean;
+        config: {
+          smsEnabled: boolean;
+          smsProvider: '2factor' | 'msg91' | 'custom_http';
+          smsSenderId: string;
+          smsTemplateId: string;
+          smsCustomUrlTemplate: string;
+          smsApiKeyMasked: string;
+          hasSmsApiKey: boolean;
+          emailEnabled: boolean;
+          emailProvider: 'resend' | 'brevo' | 'sendgrid' | 'custom_http';
+          emailFromAddress: string;
+          emailFromName: string;
+          emailCustomWebhookUrl: string;
+          emailApiKeyMasked: string;
+          hasEmailApiKey: boolean;
+          otpExpiryMinutes: number;
+        };
+      }>('/admin/otp-settings');
+    },
+
+    async updateOtpSettings(config: Record<string, unknown>) {
+      return request<{ success: boolean; message: string; config: any }>('/admin/otp-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ config }),
+      });
+    },
+
+    async sendTestOtp(channel: 'sms' | 'email', target: string) {
+      return request<{ success: boolean; message: string }>('/admin/otp-settings/test', {
+        method: 'POST',
+        body: JSON.stringify({ channel, target }),
+      });
     },
 
     async getUpgradeOffer() {
@@ -3513,18 +3635,52 @@ export const api = {
   },
 
   // --------------------------------------------------------------------------
-  // APP DOWNLOAD TRACKING (Popup vs Direct)
+  // UNIFIED APP DOWNLOAD TRACKING & SOCIAL REWARDS
   // --------------------------------------------------------------------------
   app: {
-    async trackDownload(source: 'popup' | 'direct'): Promise<void> {
+    async trackDownload(_source?: string): Promise<void> {
       try {
         await request<{ success: boolean }>('/app/track-download', {
           method: 'POST',
-          body: JSON.stringify({ source }),
+          body: JSON.stringify({ source: 'unified' }),
         });
       } catch {
         // Non-blocking attribution telemetry
       }
+    },
+  },
+
+  rewards: {
+    async getSocialStatus() {
+      return request<{
+        success: boolean;
+        rules: any;
+        platforms: Array<{
+          platform: 'instagram' | 'youtube' | 'telegram' | 'facebook';
+          label: string;
+          enabled: boolean;
+          passType: string;
+          actionUrl: string;
+          claimed: boolean;
+          claimStatus: string | null;
+          handleOrId: string | null;
+          claimedAt: string | null;
+          expiresAt: string | null;
+        }>;
+      }>('/rewards/social-status');
+    },
+
+    async claimSocial(platform: 'instagram' | 'youtube' | 'telegram' | 'facebook', handleOrId: string) {
+      return request<{
+        success: boolean;
+        granted: boolean;
+        passType: string;
+        expiresAt: string;
+        message: string;
+      }>('/rewards/claim-social', {
+        method: 'POST',
+        body: JSON.stringify({ platform, handleOrId }),
+      });
     },
   },
 

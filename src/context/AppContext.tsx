@@ -319,6 +319,10 @@ interface AppContextType {
   isRequestModalOpen: boolean;
   openRequestModal: () => void;
   closeRequestModal: () => void;
+  isApkRewardModalOpen: boolean;
+  apkRewardMessage: string;
+  openApkRewardModal: (message?: string) => void;
+  closeApkRewardModal: () => void;
   plansCatalog: ManagedPlanItem[];
   isInlinePlayerActive: boolean;
   setIsInlinePlayerActive: React.Dispatch<React.SetStateAction<boolean>>;
@@ -575,10 +579,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [upgradeOfferStatus, setUpgradeOfferStatus] = useState<UpgradeOfferUserStatus | null>(null);
   const [isUpgradeOfferOpen, setIsUpgradeOfferOpen] = useState(false);
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
+  const [isApkRewardModalOpen, setIsApkRewardModalOpen] = useState(false);
+  const [apkRewardMessage, setApkRewardMessage] = useState('Your free 24hr watch pass has been activated!');
   const [plansCatalog, setPlansCatalog] = useState<ManagedPlanItem[]>(() =>
     loadFromStorage<ManagedPlanItem[]>('flopshow_plans_catalog_v1', [])
   );
   const [isInlinePlayerActive, setIsInlinePlayerActive] = useState(false);
+
+  const openApkRewardModal = (message?: string) => {
+    setApkRewardMessage(message || 'Your free 24hr watch pass has been activated!');
+    setIsApkRewardModalOpen(true);
+  };
+  const closeApkRewardModal = () => {
+    setIsApkRewardModalOpen(false);
+  };
 
   const openUpgradeOffer = () => {
     setIsUpgradeOfferOpen(true);
@@ -1486,11 +1500,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 ...(appInstallReward?.granted ? [refreshSubscriptionStatus(), refreshWatchPassStatus()] : []),
               ]).catch(() => { });
               if (appInstallReward?.granted) {
-                showToast(
-                  appInstallReward.message || '🎉 Welcome to Flopshow App! Free 24-Hour Watchpass activated.',
-                  'success',
-                  3000
-                );
+                const msg =
+                  appInstallReward.message || 'Your free 24hr watch pass has been activated!';
+                showToast(msg, 'success', 3200);
+                openApkRewardModal(msg);
               }
             }
           })
@@ -2015,6 +2028,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUpgradeOfferStatus(null);
     setIsUpgradeOfferOpen(false);
     setIsRequestModalOpen(false);
+    setIsApkRewardModalOpen(false);
     clearCachedEntitlement(user?.id);
     purgeUserStorage(user?.id, true);
     setActiveModal(null);
@@ -2130,11 +2144,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setTransactions([]);
     closeAuthModal();
     if (extraFields?.appInstallReward?.granted) {
-      showToast(
-        extraFields.appInstallReward.message || '🎉 Welcome to Flopshow App! Free 24-Hour Watchpass activated.',
-        'success',
-        3000
-      );
+      const rewardMsg =
+        extraFields.appInstallReward.message || 'Your free 24hr watch pass has been activated!';
+      showToast(rewardMsg, 'success', 3200);
+      openApkRewardModal(rewardMsg);
       void refreshSubscriptionStatus();
       void refreshWatchPassStatus();
     } else {
@@ -2193,6 +2206,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUpgradeOfferStatus(null);
     setIsUpgradeOfferOpen(false);
     setIsRequestModalOpen(false);
+    setIsApkRewardModalOpen(false);
     clearCachedEntitlement(user?.id);
     purgeUserStorage(user?.id, true);
     saveToStorage('flops_user', GUEST_USER);
@@ -3068,6 +3082,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPurchaseTarget(null);
     setIsUpgradeOfferOpen(false);
     setIsRequestModalOpen(false);
+    setIsApkRewardModalOpen(false);
     setIsInlinePlayerActive(false);
     if (activeMediaSource) {
       closePlayer();
@@ -3155,6 +3170,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isRequestModalOpen,
         openRequestModal,
         closeRequestModal,
+        isApkRewardModalOpen,
+        apkRewardMessage,
+        openApkRewardModal,
+        closeApkRewardModal,
         plansCatalog,
         isInlinePlayerActive,
         setIsInlinePlayerActive,

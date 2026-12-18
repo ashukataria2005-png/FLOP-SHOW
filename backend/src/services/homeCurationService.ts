@@ -37,6 +37,7 @@ export interface HomeCurationConfig {
   rowOrder?: string[];
   mainHeroId?: string | null;
   heroCarouselIds?: string[];
+  heroBannerRotationFlags?: Record<string, boolean>;
   heroAutoRotate24h: boolean;
   heroShuffleMode: HeroShuffleMode;
   heroLastRotatedAt: string | null;
@@ -108,6 +109,7 @@ function buildDefaultConfig(): HomeCurationConfig {
     rowOrder: HOME_CURATION_ROW_DEFS.filter(d => d.key !== 'hero').map(d => d.key),
     mainHeroId: null,
     heroCarouselIds: [],
+    heroBannerRotationFlags: {},
     heroAutoRotate24h: true,
     heroShuffleMode: 'imdb_top_100',
     heroLastRotatedAt: null,
@@ -189,6 +191,13 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
         base.heroCarouselIds = parsed.heroCarouselIds
           .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
           .slice(0, MAX_HERO_ITEMS);
+      }
+      if (parsed.heroBannerRotationFlags && typeof parsed.heroBannerRotationFlags === 'object') {
+        const cleanFlags: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(parsed.heroBannerRotationFlags)) {
+          if (k && typeof v === 'boolean') cleanFlags[k] = v;
+        }
+        base.heroBannerRotationFlags = cleanFlags;
       }
       if (typeof parsed.heroAutoRotate24h === 'boolean') {
         base.heroAutoRotate24h = parsed.heroAutoRotate24h;
@@ -360,7 +369,8 @@ async function readStoredConfigRaw(): Promise<HomeCurationConfig> {
 async function pickDailyBalancedHeroSlides(
   mode: HeroShuffleMode,
   historyIds: string[] = [],
-  yesterdayIds: string[] = []
+  yesterdayIds: string[] = [],
+  rotationFlags: Record<string, boolean> = {}
 ): Promise<{ pickedIds: string[]; nextHistoryIds: string[] }> {
   const db = getAdapter();
   const poolLimit = mode === 'imdb_top_100' ? 100 : 300;
@@ -381,8 +391,12 @@ async function pickDailyBalancedHeroSlides(
     }),
   ]);
 
-  const topMovies = movieCandidates.map((r) => r.id);
-  const topSeries = seriesCandidates.map((r) => r.id);
+  const topMovies = movieCandidates
+    .map((r) => r.id)
+    .filter((id) => rotationFlags[id] !== false);
+  const topSeries = seriesCandidates
+    .map((r) => r.id)
+    .filter((id) => rotationFlags[id] !== false);
 
   const historySet = new Set(historyIds);
   const yesterdaySet = new Set(yesterdayIds);
@@ -606,11 +620,27 @@ export const homeCurationService = {
       ? Array.from(new Set(input.heroHistoryIds.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))).slice(-90)
       : (current.heroHistoryIds || []);
 
+    const nextHeroBannerRotationFlags: Record<string, boolean> = {
+      ...(current.heroBannerRotationFlags || {}),
+    };
+    if (input.heroBannerRotationFlags && typeof input.heroBannerRotationFlags === 'object') {
+      for (const [k, v] of Object.entries(input.heroBannerRotationFlags)) {
+        if (k && typeof v === 'boolean') {
+          if (v) {
+            delete nextHeroBannerRotationFlags[k];
+          } else {
+            nextHeroBannerRotationFlags[k] = false;
+          }
+        }
+      }
+    }
+
     const nextConfig: HomeCurationConfig = {
       rows: mergedRows,
       rowOrder: nextRowOrder,
       mainHeroId: nextMainHeroId,
       heroCarouselIds: nextHeroCarouselIds,
+      heroBannerRotationFlags: nextHeroBannerRotationFlags,
       heroAutoRotate24h: nextAutoRotate,
       heroShuffleMode: nextMode,
       heroLastRotatedAt: nextLastRotated,
@@ -755,10 +785,12 @@ export const homeCurationService = {
         ].filter((id) => id.trim() !== '')
       )
     );
+    const rotationFlags = current.heroBannerRotationFlags || {};
     const { pickedIds, nextHistoryIds } = await pickDailyBalancedHeroSlides(
       effectiveMode,
       current.heroHistoryIds || [],
-      yesterdayIds
+      yesterdayIds,
+      rotationFlags
     );
     const now = new Date().toISOString();
     const istDate = getIstDateKey();

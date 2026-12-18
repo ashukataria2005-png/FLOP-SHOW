@@ -365,9 +365,9 @@ contentRouter.get('/home-curation', async (req, res, next) => {
 });
 
 // GET /api/content/settings (Public App Settings including Plans & Monetization master toggle)
-contentRouter.get('/settings', async (req, res, next) => {
+contentRouter.get('/settings', async (_req, res, next) => {
   try {
-    await sendWithEtagAndRamCache(req, res, 'settings', async () => {
+    const payload = await getOrLoadCached('http:settings', async () => {
       const [
         settings,
         footerConfig,
@@ -439,7 +439,11 @@ contentRouter.get('/settings', async (req, res, next) => {
         upgradeOfferConfig,
         plansCatalog,
       };
-    }, 'no-cache, must-revalidate');
+    });
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json(payload);
   } catch (err) {
     next(err);
   }

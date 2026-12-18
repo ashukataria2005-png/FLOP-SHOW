@@ -2,12 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Film, Sparkles, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { StartupSplashConfig } from '../../utils/customizationConfig';
+import {
+  clearStartupSplashSessionSeen,
+  markStartupSplashSessionSeen,
+  readStartupSplashSessionSeen,
+} from '../../utils/startupSplashGate';
 
 interface StartupSplashOverlayProps {
   onNavigate: (tab: string, param?: string) => void;
+  forceOpen?: boolean;
+  configOverride?: StartupSplashConfig | null;
+  onDismiss?: () => void;
 }
-
-const SESSION_KEY = 'flopshow_startup_splash_seen_v1';
 
 function normalizeArtworkUrl(raw?: string | null): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
@@ -19,7 +25,12 @@ function normalizeArtworkUrl(raw?: string | null): string {
   return trimmed;
 }
 
-export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNavigate }) => {
+export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
+  onNavigate,
+  forceOpen = false,
+  configOverride = null,
+  onDismiss,
+}) => {
   const {
     startupSplashConfig,
     activeMediaSource,
@@ -27,37 +38,34 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
     catalog,
   } = useApp();
 
-  const [visible, setVisible] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState<number>(5);
+  const [visible, setVisible] = useState<boolean>(() => forceOpen);
+  const [secondsLeft, setSecondsLeft] = useState<number>(() =>
+    Math.max(2, Math.min(15, Number((configOverride || startupSplashConfig)?.durationSeconds) || 5))
+  );
   const [previewOverride, setPreviewOverride] = useState<StartupSplashConfig | null>(null);
   const [imageError, setImageError] = useState(false);
-  const initializedRef = useRef(false);
-  const activeConfig = previewOverride || startupSplashConfig;
+  const initializedRef = useRef(forceOpen);
+  const activeConfig = previewOverride || configOverride || startupSplashConfig;
 
   const isAdminPath =
     typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
 
   const markSplashSeen = useCallback(() => {
-    try {
-      sessionStorage.setItem(SESSION_KEY, '1');
-    } catch {
-      // Ignore storage errors
-    }
+    markStartupSplashSessionSeen();
   }, []);
 
   const dismissSplash = useCallback(() => {
     markSplashSeen();
     setVisible(false);
     setPreviewOverride(null);
-  }, [markSplashSeen]);
+    onDismiss?.();
+  }, [markSplashSeen, onDismiss]);
 
   // Listen for manual Admin "Reset & Preview Splash" button triggers
   useEffect(() => {
     const handlePreviewEvent = (e: Event) => {
       const custom = e as CustomEvent<{ config?: StartupSplashConfig }>;
-      try {
-        sessionStorage.removeItem(SESSION_KEY);
-      } catch {}
+      clearStartupSplashSessionSeen();
       initializedRef.current = false;
       setImageError(false);
       const nextCfg = custom.detail?.config || startupSplashConfig;
@@ -101,14 +109,8 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
     }
     if (initializedRef.current) return;
 
-    if (startupSplashConfig.frequency === 'once_per_session') {
-      try {
-        if (sessionStorage.getItem(SESSION_KEY) === '1') {
-          return;
-        }
-      } catch {
-        // Ignore storage errors
-      }
+    if (startupSplashConfig.frequency === 'once_per_session' && readStartupSplashSessionSeen()) {
+      return;
     }
 
     const poster = normalizeArtworkUrl(

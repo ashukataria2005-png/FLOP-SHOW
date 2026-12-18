@@ -31,6 +31,10 @@ import {
 } from '../services/api';
 import { saveSocials, SocialLinks } from '../utils/socials';
 import {
+  readCachedStartupSplashConfig,
+  writeCachedStartupSplashConfig,
+} from '../utils/startupSplashGate';
+import {
   clearPendingCheckoutOrder,
   getPendingCheckoutOrder,
 } from '../utils/cashfreeSdk';
@@ -302,6 +306,7 @@ interface AppContextType {
   bottomNavConfig: BottomNavItemConfig[];
   startupSplashConfig: StartupSplashConfig;
   setStartupSplashConfig: React.Dispatch<React.SetStateAction<StartupSplashConfig>>;
+  startupSplashLoadedFromServer: boolean;
   appBrandingIconUrl: string;
   setAppBrandingIconUrl: (url: string) => void;
   upgradeOfferConfig: UpgradeOfferConfig;
@@ -549,8 +554,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_BOTTOM_NAV;
   });
   const [startupSplashConfig, setStartupSplashConfig] = useState<StartupSplashConfig>(() =>
-    loadFromStorage<StartupSplashConfig>('flopshow_startup_splash_v1', DEFAULT_STARTUP_SPLASH)
+    readCachedStartupSplashConfig() || DEFAULT_STARTUP_SPLASH
   );
+  const [startupSplashLoadedFromServer, setStartupSplashLoadedFromServer] = useState<boolean>(false);
   const [appBrandingIconUrl, setAppBrandingIconUrlState] = useState<string>(() =>
     loadFromStorage<string>('flopshow_app_icon_v1', '')
   );
@@ -621,7 +627,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     if (pub.startupSplashConfig) {
       setStartupSplashConfig(pub.startupSplashConfig);
-      saveToStorage('flopshow_startup_splash_v1', pub.startupSplashConfig);
+      writeCachedStartupSplashConfig(pub.startupSplashConfig);
+      setStartupSplashLoadedFromServer(true);
     }
     if (pub.upgradeOfferConfig) {
       setUpgradeOfferConfig(pub.upgradeOfferConfig);
@@ -3101,6 +3108,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         bottomNavConfig,
         startupSplashConfig,
         setStartupSplashConfig,
+        startupSplashLoadedFromServer,
         appBrandingIconUrl,
         setAppBrandingIconUrl,
         upgradeOfferConfig,

@@ -16,6 +16,10 @@ import {
   DEFAULT_STARTUP_SPLASH,
   StartupSplashConfig,
 } from '../../utils/customizationConfig';
+import {
+  clearStartupSplashSessionSeen,
+  writeCachedStartupSplashConfig,
+} from '../../utils/startupSplashGate';
 import { ContentItem } from '../../types/content';
 import {
   adminBadgeStyle,
@@ -109,10 +113,8 @@ export const AdminSplashBannerPage: React.FC = () => {
         const merged = { ...DEFAULT_STARTUP_SPLASH, ...res.config };
         setConfig(merged);
         setStartupSplashConfig(merged);
-        try {
-          localStorage.setItem('flopshow_startup_splash_v1', JSON.stringify(merged));
-          sessionStorage.removeItem('flopshow_startup_splash_seen_v1');
-        } catch {}
+        writeCachedStartupSplashConfig(merged);
+        clearStartupSplashSessionSeen();
       }
       showToast(res?.message || 'Startup Splash banner saved live!', 'success');
     } catch (err: any) {
@@ -123,15 +125,14 @@ export const AdminSplashBannerPage: React.FC = () => {
   };
 
   const handleResetAndPreview = () => {
-    try {
-      sessionStorage.removeItem('flopshow_startup_splash_seen_v1');
-    } catch {}
+    clearStartupSplashSessionSeen();
     const previewConfig: StartupSplashConfig = {
       ...config,
       enabled: true,
       durationSeconds: Math.max(2, Math.min(15, Math.round(Number(config.durationSeconds) || 5))),
     };
     setStartupSplashConfig(previewConfig);
+    writeCachedStartupSplashConfig(previewConfig);
     window.dispatchEvent(new CustomEvent('flopshow:preview-splash', { detail: { config: previewConfig } }));
   };
 

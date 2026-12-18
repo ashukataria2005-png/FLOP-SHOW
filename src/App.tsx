@@ -11,6 +11,11 @@ import { WatchPassModal } from './components/watchpass/WatchPassModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
 import { StartupSplashOverlay } from './components/common/StartupSplashOverlay';
+import {
+  evaluateStartupSplashGateFromBrowser,
+  readCachedStartupSplashConfig,
+  readStartupSplashSessionSeen,
+} from './utils/startupSplashGate';
 import { UpgradeOfferModal } from './components/common/UpgradeOfferModal';
 import { RequestContentModal } from './components/common/RequestContentModal';
 import { Footer } from './components/common/Footer';
@@ -482,6 +487,8 @@ const AppContent: React.FC = () => {
     playPrevEpisode,
     closeAllOverlays,
     openRequestModal,
+    startupSplashConfig,
+    startupSplashLoadedFromServer,
     appBrandingIconUrl,
     updateAvailable,
     applyAppUpdate,
@@ -505,6 +512,31 @@ const AppContent: React.FC = () => {
   const [autoResumeContentId, setAutoResumeContentId] = useState<string | null>(null);
   const pendingPlayRef = useRef<{ play: boolean; season?: number; episode?: number }>(initialQuery);
   const wasPlayerOpenRef = useRef<boolean>(false);
+  const bootStartMsRef = useRef<number>(Date.now());
+  const hadCachedSplashOnBootRef = useRef<boolean>(Boolean(readCachedStartupSplashConfig()));
+  const [splashGateOpen, setSplashGateOpen] = useState<boolean>(
+    () => evaluateStartupSplashGateFromBrowser().shouldShowGate
+  );
+
+  // If a brand-new device has no cached splash config yet and the server replies within 1.5s with enabled=true, open the gate
+  useEffect(() => {
+    if (
+      hadCachedSplashOnBootRef.current ||
+      !startupSplashLoadedFromServer ||
+      currentTab.startsWith('admin')
+    ) {
+      return;
+    }
+    hadCachedSplashOnBootRef.current = true;
+    const elapsed = Date.now() - bootStartMsRef.current;
+    if (
+      elapsed <= 1500 &&
+      startupSplashConfig?.enabled === true &&
+      !(startupSplashConfig.frequency === 'once_per_session' && readStartupSplashSessionSeen())
+    ) {
+      setSplashGateOpen(true);
+    }
+  }, [startupSplashLoadedFromServer, startupSplashConfig, currentTab]);
 
   // Restore exact /title/:slugOrId (and optional ?play=1&s=...&e=...) cleanly on refresh
   useEffect(() => {
@@ -777,6 +809,21 @@ const AppContent: React.FC = () => {
       window.history.replaceState(null, '', '/');
     }
   }, [currentTab, isAuthenticated]);
+
+  // ── Startup Splash Gate (1ms synchronous cache check before Home mounts) ──
+  // Never blocks /admin/* routes.
+  if (splashGateOpen && !currentTab.startsWith('admin')) {
+    return (
+      <div style={{ minHeight: '100vh', backgroundColor: '#07070A' }}>
+        <StartupSplashOverlay
+          forceOpen
+          configOverride={startupSplashConfig}
+          onDismiss={() => setSplashGateOpen(false)}
+          onNavigate={handleNavigate}
+        />
+      </div>
+    );
+  }
 
   // ── Auth gate: show full-page login for unauthenticated visitors ──────────
   // This runs AFTER the admin branch so the /admin login flow is unaffected.

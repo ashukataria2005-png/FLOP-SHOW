@@ -226,7 +226,7 @@ export const AdminAppIconPage: React.FC = () => {
         <div style={{ fontSize: '12.5px', color: '#E0F2FE', lineHeight: 1.55 }}>
           <strong style={{ color: '#FFFFFF' }}>Instant Web / PWA Sync vs. Installed Android Launcher:</strong>{' '}
           <strong style={{ color: '#FDE047' }}>Website Favicon, Apple Touch Icon, PWA Install Manifest, Header/Menu Logo Icon, and APK Download Modal update immediately</strong>{' '}
-          across all browsers. However, the installed Android APK&apos;s home-screen launcher icon (<code style={{ color: '#7DD3FC' }}>res/mipmap-*</code>) is compiled into the binary and requires rebuilding the APK once with the updated icon.
+          across all browsers. However, the installed Android APK&apos;s home-screen launcher icon (<code style={{ color: '#7DD3FC' }}>res/mipmap-*</code>) is compiled into the binary — new APK builds automatically pull this uploaded icon, so rebuild/re-install the APK once after changing it.
         </div>
       </div>
 

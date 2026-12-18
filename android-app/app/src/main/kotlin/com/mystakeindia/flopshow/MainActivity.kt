@@ -42,11 +42,11 @@ class MainActivity : Activity() {
     companion object {
         private const val LIVE_APP_URL = "https://mystakeindia.com"
         private const val PRIMARY_VERSION_URL = "https://mystakeindia.com/api/app/version"
-        private const val FALLBACK_VERSION_URL = "https://flop-show-1.onrender.com/api/app/version"
-        private const val FALLBACK_APK_URL = "https://flop-show-1.onrender.com/api/app/download-apk"
+        private const val FALLBACK_VERSION_URL = "https://flop-show-29a2.onrender.com/api/app/version"
+        private const val FALLBACK_APK_URL = "https://flop-show-29a2.onrender.com/api/app/download-apk"
         private val ALLOWED_TOP_LEVEL_HOST_SUFFIXES = listOf(
             "mystakeindia.com",
-            "flop-show-1.onrender.com",
+            "flop-show-29a2.onrender.com",
             "flop-show.onrender.com",
             "onrender.com",
             "razorpay.com",

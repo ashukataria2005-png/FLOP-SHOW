@@ -399,7 +399,7 @@ contentRouter.get('/settings', async (_req, res, next) => {
       const resolvedApkUrl =
         rawApkUrl && rawApkUrl !== '/app-release.apk' && /^https?:\/\//i.test(rawApkUrl)
           ? rawApkUrl
-          : 'https://flop-show-1.onrender.com/api/app/download-apk';
+          : 'https://flop-show-29a2.onrender.com/api/app/download-apk';
       const defaultMoviePrice = parseInt(settings.per_movie_price || '30', 10);
       const defaultSeriesPrice = parseInt(settings.per_series_price || '35', 10);
       let socialLinks: Record<string, string> | undefined;

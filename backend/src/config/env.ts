@@ -29,8 +29,8 @@ const defaultOrigins = [
   'https://mystakeindia.com',
   'https://www.mystakeindia.com',
   'https://flop-show.onrender.com',
-  'https://flop-show-1.onrender.com',
-  'https://flop-show-4a14.onrender.com',
+  'https://flop-show-29a2.onrender.com',
+  'https://flop-show-29a2.onrender.com',
   'https://flop-show.netlify.app',
   'capacitor://localhost',
   'ionic://localhost',
@@ -103,7 +103,7 @@ export const config = {
   host: process.env.HOST || '0.0.0.0',
   nodeEnv,
   isProd,
-  frontendUrl: process.env.FRONTEND_URL || process.env.CLIENT_ORIGIN || 'https://flop-show-4a14.onrender.com',
+  frontendUrl: process.env.FRONTEND_URL || process.env.CLIENT_ORIGIN || 'https://flop-show-29a2.onrender.com',
   allowedOrigins,
   // Database configuration
   databaseUrl: rawDatabaseUrl,
@@ -136,7 +136,7 @@ export const config = {
   backendBaseUrl:
     process.env.BACKEND_BASE_URL?.trim() ||
     process.env.RENDER_EXTERNAL_URL?.trim() ||
-    'https://flop-show-4a14.onrender.com',
+    'https://flop-show-29a2.onrender.com',
 };
 
 export function isSourceEngineConfigured(): boolean {

@@ -7,13 +7,13 @@ services:
     routes:
       - type: rewrite
         source: /api/*
-        destination: https://flop-show-1.onrender.com/api/*
+        destination: https://flop-show-29a2.onrender.com/api/*
       - type: rewrite
         source: /*
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://flop-show-1.onrender.com
+        value: https://flop-show-29a2.onrender.com
       - key: SOURCE_API_URL
         value: https://flopshow-api.onrender.com
 

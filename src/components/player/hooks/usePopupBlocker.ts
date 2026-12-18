@@ -6,7 +6,7 @@ import {
 
 const FIRST_PARTY_ALLOWED_HOSTS = [
   'mystakeindia.com',
-  'flop-show-1.onrender.com',
+  'flop-show-29a2.onrender.com',
   'flop-show.onrender.com',
 ];
 
@@ -99,9 +99,9 @@ export function usePopupBlocker(
     const isDocumentFullscreen = (): boolean =>
       Boolean(
         document.fullscreenElement ||
-          (document as any).webkitFullscreenElement ||
-          (document as any).mozFullScreenElement ||
-          (document as any).msFullscreenElement
+        (document as any).webkitFullscreenElement ||
+        (document as any).mozFullScreenElement ||
+        (document as any).msFullscreenElement
       );
 
     const isUrlWhitelisted = (href: string): boolean => {
@@ -274,7 +274,7 @@ export async function enterLandscapeFullscreen(targetElem?: HTMLElement | null):
   try {
     if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
       if (elem.requestFullscreen) {
-        await elem.requestFullscreen({ navigationUI: 'hide' } as any).catch(() => {});
+        await elem.requestFullscreen({ navigationUI: 'hide' } as any).catch(() => { });
         entered = true;
       } else if ((elem as any).webkitRequestFullscreen) {
         await (elem as any).webkitRequestFullscreen();
@@ -295,7 +295,7 @@ export async function enterLandscapeFullscreen(targetElem?: HTMLElement | null):
 
   try {
     if (window.screen?.orientation && 'lock' in window.screen.orientation) {
-      await (window.screen.orientation as any).lock('landscape').catch(() => {});
+      await (window.screen.orientation as any).lock('landscape').catch(() => { });
     }
   } catch {
     // Ignore orientation lock errors on unsupported devices/browsers
@@ -432,7 +432,7 @@ export async function exitLandscapeFullscreen(): Promise<void> {
 
   try {
     if (window.screen?.orientation && 'lock' in window.screen.orientation) {
-      await (window.screen.orientation as any).lock('portrait').catch(() => {});
+      await (window.screen.orientation as any).lock('portrait').catch(() => { });
     }
   } catch {
     // Ignore
@@ -449,7 +449,7 @@ export async function exitLandscapeFullscreen(): Promise<void> {
   try {
     if (document.fullscreenElement || (document as any).webkitFullscreenElement) {
       if (document.exitFullscreen) {
-        await document.exitFullscreen().catch(() => {});
+        await document.exitFullscreen().catch(() => { });
       } else if ((document as any).webkitExitFullscreen) {
         await (document as any).webkitExitFullscreen();
       } else if ((document as any).mozCancelFullScreen) {

@@ -813,7 +813,7 @@ export function createServer(): Express {
       ]);
       const name = (settings.platform_name || 'FLOPSHOW').trim() || 'FLOPSHOW';
       const proto = req.headers['x-forwarded-proto']?.toString().split(',')[0] || req.protocol || 'https';
-      const host = req.get('host') || 'flop-show-1.onrender.com';
+      const host = req.get('host') || 'flop-show-29a2.onrender.com';
       const iconHash = iconUrl ? crypto.createHash('sha1').update(iconUrl).digest('hex').slice(0, 10) : String(rev);
       const iconEndpoint = `${proto}://${host}/api/app/icon?v=${encodeURIComponent(iconHash)}`;
       const lowerIcon = iconUrl.toLowerCase();
@@ -821,8 +821,8 @@ export function createServer(): Express {
         lowerIcon.startsWith('data:image/webp') || /\.webp(\?|$)/i.test(lowerIcon)
           ? 'image/webp'
           : lowerIcon.startsWith('data:image/jpeg') ||
-              lowerIcon.startsWith('data:image/jpg') ||
-              /\.jpe?g(\?|$)/i.test(lowerIcon)
+            lowerIcon.startsWith('data:image/jpg') ||
+            /\.jpe?g(\?|$)/i.test(lowerIcon)
             ? 'image/jpeg'
             : iconUrl
               ? 'image/png'

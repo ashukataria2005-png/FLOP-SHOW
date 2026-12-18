@@ -29,7 +29,7 @@ import {
 /**
  * Backend API Base URL Configuration:
  * - In production, routes directly to the live Render backend
- *   (https://flop-show-1.onrender.com/api) so POST requests never hit
+ *   (https://flop-show-29a2.onrender.com/api) so POST requests never hit
  *   static-site /api rewrite failures on mystakeindia.com.
  * - Rejects mystakeindia.com in VITE_API_BASE_URL to avoid static-site rewrites.
  * - Local development falls back to relative '/api' Vite proxy.
@@ -48,7 +48,7 @@ function resolveApiBaseUrl(): string {
       window.location.hostname !== 'localhost' &&
       window.location.hostname !== '127.0.0.1')
   ) {
-    return 'https://flop-show-1.onrender.com/api';
+    return 'https://flop-show-29a2.onrender.com/api';
   }
 
   return '/api';
@@ -63,7 +63,7 @@ function buildApiUrl(endpoint: string): string {
   const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const dedupedEndpoint =
     API_BASE_URL.endsWith('/api') &&
-    (normalizedEndpoint === '/api' || normalizedEndpoint.startsWith('/api/'))
+      (normalizedEndpoint === '/api' || normalizedEndpoint.startsWith('/api/'))
       ? normalizedEndpoint.slice(4) || '/'
       : normalizedEndpoint;
   return `${API_BASE_URL}${dedupedEndpoint}`;
@@ -379,8 +379,8 @@ export function isAndroidApkClient(): boolean {
   if (typeof window === 'undefined') return false;
   return Boolean(
     (window as any).__FLOPSHOW_ANDROID_APK__ ||
-      (window as any).AndroidBridge ||
-      /MyStakeIndia-Android|;\s*wv\)/i.test(navigator.userAgent || '')
+    (window as any).AndroidBridge ||
+    /MyStakeIndia-Android|;\s*wv\)/i.test(navigator.userAgent || '')
   );
 }
 
@@ -950,7 +950,7 @@ export const api = {
           keepalive: true,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refreshToken: rt }),
-        }).catch(() => {});
+        }).catch(() => { });
       }
       // Isolated consumer app logout: clears ONLY user token and profile
       tokenStorage.clear();
@@ -961,7 +961,7 @@ export const api = {
         localStorage.removeItem('flopshow_auth_token');
         localStorage.removeItem('flops_user');
         localStorage.removeItem('user');
-      } catch {}
+      } catch { }
     },
 
     async logoutAll() {
@@ -986,7 +986,7 @@ export const api = {
         if (typeof sessionStorage !== 'undefined') {
           sessionStorage.clear();
         }
-      } catch {}
+      } catch { }
     }
   },
 
@@ -1169,9 +1169,9 @@ export const api = {
           plansCatalog: Array.isArray(data?.plansCatalog) ? data.plansCatalog : undefined,
           rewardPopupConfig: data?.rewardPopupConfig
             ? {
-                closeMode: data.rewardPopupConfig.closeMode === 'timer' ? 'timer' : 'manual',
-                autoCloseSeconds: Math.min(60, Math.max(5, Number(data.rewardPopupConfig.autoCloseSeconds) || 15)),
-              }
+              closeMode: data.rewardPopupConfig.closeMode === 'timer' ? 'timer' : 'manual',
+              autoCloseSeconds: Math.min(60, Math.max(5, Number(data.rewardPopupConfig.autoCloseSeconds) || 15)),
+            }
             : DEFAULT_REWARD_POPUP_CONFIG,
         };
       } catch {
@@ -1509,25 +1509,25 @@ export const api = {
     ) {
       const payload = typeof amountRupeesOrData === 'object'
         ? {
-            amount: amountRupeesOrData.amountRupees,
-            utr: amountRupeesOrData.utr,
-            userName: amountRupeesOrData.userName,
-            userEmail: amountRupeesOrData.userEmail,
-            contentId: amountRupeesOrData.contentId || null,
-            productType: amountRupeesOrData.productType || 'MOVIE',
-            planId: amountRupeesOrData.planId || null,
-            planName: amountRupeesOrData.planName || null,
-            promoCode: amountRupeesOrData.promoCode || null,
-          }
+          amount: amountRupeesOrData.amountRupees,
+          utr: amountRupeesOrData.utr,
+          userName: amountRupeesOrData.userName,
+          userEmail: amountRupeesOrData.userEmail,
+          contentId: amountRupeesOrData.contentId || null,
+          productType: amountRupeesOrData.productType || 'MOVIE',
+          planId: amountRupeesOrData.planId || null,
+          planName: amountRupeesOrData.planName || null,
+          promoCode: amountRupeesOrData.promoCode || null,
+        }
         : {
-            amount: amountRupeesOrData,
-            utr: utr!,
-            userName,
-            userEmail,
-            contentId: contentId || null,
-            productType: 'MOVIE',
-            promoCode: promoCode || null,
-          };
+          amount: amountRupeesOrData,
+          utr: utr!,
+          userName,
+          userEmail,
+          contentId: contentId || null,
+          productType: 'MOVIE',
+          promoCode: promoCode || null,
+        };
       return request<{
         success: boolean;
         message: string;
@@ -1860,9 +1860,9 @@ export const api = {
         ...res,
         sources: Array.isArray(res.sources)
           ? res.sources.map((s) => ({
-              ...s,
-              url: resolveMediaUrl(s.url, API_BASE_URL),
-            }))
+            ...s,
+            url: resolveMediaUrl(s.url, API_BASE_URL),
+          }))
           : [],
       };
     },
@@ -1945,6 +1945,17 @@ export const api = {
     async updateAdminStreamingServers(
       payload:
         | Array<{
+          id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
+          displayName: string;
+          enabled: boolean;
+          priority: number;
+          apiKey?: string;
+          popupShield?: boolean;
+          baseUrl?: string;
+          timeoutMs?: number;
+        }>
+        | {
+          servers: Array<{
             id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
             displayName: string;
             enabled: boolean;
@@ -1953,27 +1964,16 @@ export const api = {
             popupShield?: boolean;
             baseUrl?: string;
             timeoutMs?: number;
-          }>
-        | {
-            servers: Array<{
-              id: 'moonflix' | 'bingeapi' | 'embedwave' | 'nexstream';
-              displayName: string;
-              enabled: boolean;
-              priority: number;
-              apiKey?: string;
-              popupShield?: boolean;
-              baseUrl?: string;
-              timeoutMs?: number;
-            }>;
-            strategy?: SourceStrategy;
-            featureFlags?: {
-              enableHindiPrimaryProvider: boolean;
-              enableAutoFailover: boolean;
-              forceLegacyVidPrime: boolean;
-              allowManualServerSwitch: boolean;
-            };
-            testTmdbId?: string;
-          }
+          }>;
+          strategy?: SourceStrategy;
+          featureFlags?: {
+            enableHindiPrimaryProvider: boolean;
+            enableAutoFailover: boolean;
+            forceLegacyVidPrime: boolean;
+            allowManualServerSwitch: boolean;
+          };
+          testTmdbId?: string;
+        }
     ) {
       const bodyPayload = Array.isArray(payload) ? { servers: payload } : payload;
       return request<{
@@ -2011,7 +2011,7 @@ export const api = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
           keepalive: true,
-        }).catch(() => {});
+        }).catch(() => { });
       } catch {
         // Silent telemetry only
       }
@@ -2064,9 +2064,9 @@ export const api = {
         ...res,
         sources: Array.isArray(res.sources)
           ? res.sources.map((s) => ({
-              ...s,
-              url: resolveMediaUrl(s.url, API_BASE_URL),
-            }))
+            ...s,
+            url: resolveMediaUrl(s.url, API_BASE_URL),
+          }))
           : [],
       };
     },
@@ -3385,16 +3385,16 @@ export const api = {
 
     telegram: {
       async getPublicConfig() {
-      return request<{
-        success: boolean;
-        config: {
-          strategy: SourceStrategy;
-          providers: ProviderConfig[];
-        };
-      }>('/sources/public-config');
-    },
+        return request<{
+          success: boolean;
+          config: {
+            strategy: SourceStrategy;
+            providers: ProviderConfig[];
+          };
+        }>('/sources/public-config');
+      },
 
-    async getConfig() {
+      async getConfig() {
         return request<{
           success: boolean;
           connected: boolean;
@@ -4407,7 +4407,7 @@ export const api = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
           keepalive: true,
-        }).catch(() => {});
+        }).catch(() => { });
       } catch {
         // Silent background logging only
       }

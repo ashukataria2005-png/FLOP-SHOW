@@ -63,7 +63,7 @@ Render Free web services sleep after 15 minutes of inactivity, causing 30–60s 
 Create a Render **Cron Job** with schedule `*/10 * * * *` and command:
 
 ```bash
-curl -fsS https://flopshow-api.onrender.com/api/health && curl -fsS https://flop-show-4a14.onrender.com/api/health
+curl -fsS https://flopshow-api.onrender.com/api/health && curl -fsS https://flop-show-29a2.onrender.com/api/health
 ```
 
 ### Option B — External Free Pinger (e.g., cron-job.org / UptimeRobot)
@@ -71,7 +71,7 @@ curl -fsS https://flopshow-api.onrender.com/api/health && curl -fsS https://flop
 Configure two HTTP `GET` monitors every **10 minutes** (timeout `10s`):
 
 1. `https://flopshow-api.onrender.com/api/health`
-2. `https://flop-show-4a14.onrender.com/api/health`
+2. `https://flop-show-29a2.onrender.com/api/health`
 
 ---
 

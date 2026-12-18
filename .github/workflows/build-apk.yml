@@ -96,7 +96,7 @@ jobs:
 
       - name: Sync Admin Uploaded App Icon into Android Mipmaps
         env:
-          APP_BACKEND_URL: ${{ vars.APP_BACKEND_URL || 'https://flop-show-1.onrender.com' }}
+          APP_BACKEND_URL: ${{ vars.APP_BACKEND_URL || 'https://flop-show-29a2.onrender.com' }}
         run: |
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --break-system-packages --quiet pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
           python3 scripts/sync-android-app-icon.py

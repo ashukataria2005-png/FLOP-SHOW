@@ -32,7 +32,7 @@ def resolve_base_urls() -> list[str]:
     bases = []
     if custom:
         bases.append(custom)
-    for base in ("https://flop-show-1.onrender.com", "https://mystakeindia.com"):
+    for base in ("https://flop-show-29a2.onrender.com", "https://mystakeindia.com"):
         if base not in bases:
             bases.append(base)
     return bases

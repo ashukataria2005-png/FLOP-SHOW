@@ -3,7 +3,7 @@ import { adminService } from './adminService.js';
 
 const DEFAULT_FALLBACK_BOT_TOKEN = '8743596347:AAGh8dgCJuJ70VV_eyNopzRWoh-aaWOB4rU';
 const DEFAULT_FALLBACK_CHAT_ID = '8275947901';
-const DEFAULT_PUBLIC_BACKEND_URL = 'https://flop-show-4a14.onrender.com';
+const DEFAULT_PUBLIC_BACKEND_URL = 'https://flop-show-29a2.onrender.com';
 
 export interface TelegramPaymentAlertDetails {
   paymentId: string;
@@ -86,8 +86,8 @@ export const telegramService = {
       dbToken && dbChatId
         ? 'database'
         : botToken && chatId
-        ? 'env'
-        : 'none';
+          ? 'env'
+          : 'none';
 
     return {
       botToken,
@@ -160,7 +160,7 @@ export const telegramService = {
 
       const data: any = await res.json().catch(() => ({}));
       if (data.ok) {
-        await adminService.updateSettings({ telegram_webhook_url: webhookUrl }).catch(() => {});
+        await adminService.updateSettings({ telegram_webhook_url: webhookUrl }).catch(() => { });
         console.log(`✓ [Telegram Bot] Webhook registered successfully: ${webhookUrl}`);
         return { ok: true, webhookUrl, description: data.description || 'Webhook registered', raw: data };
       } else {

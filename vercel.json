@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://flop-show-1.onrender.com/api/:path*"
+      "destination": "https://flop-show-29a2.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",

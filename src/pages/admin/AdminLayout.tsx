@@ -37,7 +37,8 @@ import {
   LayoutList,
   Navigation,
   MessageSquarePlus,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Smartphone
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -158,6 +159,7 @@ const navGroups: NavGroup[] = [
       { id: 'admin-analytics', label: 'Analytics', icon: TrendingUp, permission: 'analytics' },
       { id: 'admin-analytics-movie', label: 'Per-Movie / Series', icon: Film, permission: 'analytics' },
       { id: 'admin-watch-pass', label: 'Watch Passes', icon: Zap, permission: 'analytics' },
+      { id: 'admin-app-installs', label: 'App Installs', icon: Smartphone, permission: 'analytics' },
       { id: 'admin-analytics-vip', label: 'VIP Plans', icon: Crown, permission: 'analytics' }
     ]
   },

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, ShieldCheck, X } from 'lucide-react';
-import { API_BASE_URL } from '../../services/api';
+import { api, API_BASE_URL } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 
 interface HeaderApkDownloadButtonProps {
@@ -35,6 +35,7 @@ export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = (
     if (downloadingApk) return;
     setApkStatusMessage(null);
     setDownloadingApk(true);
+    void api.app.trackDownload('direct');
     try {
       const check = await fetch(effectiveApkUrl, { method: 'HEAD' });
       if (!check.ok) {

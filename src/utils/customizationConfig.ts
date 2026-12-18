@@ -93,7 +93,7 @@ export interface StartupSplashConfig {
   customTargetRoute?: string;
   durationSeconds: number;
   showSkipButton: boolean;
-  frequency: 'every_app_open' | 'once_per_session';
+  frequency?: 'once_per_session';
   resolvedTitle?: string;
   resolvedSubtitle?: string;
   resolvedPosterUrl?: string;

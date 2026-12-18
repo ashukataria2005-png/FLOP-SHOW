@@ -31,6 +31,7 @@ import {
 } from '../services/api';
 import { saveSocials, SocialLinks } from '../utils/socials';
 import {
+  normalizeClientSplashConfig,
   readCachedStartupSplashConfig,
   writeCachedStartupSplashConfig,
 } from '../utils/startupSplashGate';
@@ -238,8 +239,8 @@ interface AppContextType {
   // User & Auth
   user: User;
   isAuthenticated: boolean;
-  login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { phone?: string | null; is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null }) => void;
-  signup: (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null) => void;
+  login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { phone?: string | null; is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null; appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null } }) => void;
+  signup: (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null, appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null }) => void;
   logout: () => void;
   logoutAllDevices: () => Promise<void>;
   updateProfile: (name: string, email: string, phone?: string | null) => void;
@@ -419,7 +420,7 @@ interface AppContextType {
 
   // Feedback Toast
   toasts: Toast[];
-  showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+  showToast: (message: string, type?: 'success' | 'info' | 'error', durationMs?: number) => void;
 
   // Live App / APK Update Banner
   updateAvailable: AppUpdatePromptState | null;
@@ -626,8 +627,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       saveToStorage('flopshow_bottom_nav_v1', pub.bottomNavConfig);
     }
     if (pub.startupSplashConfig) {
-      setStartupSplashConfig(pub.startupSplashConfig);
-      writeCachedStartupSplashConfig(pub.startupSplashConfig);
+      const normalizedSplash = normalizeClientSplashConfig(pub.startupSplashConfig);
+      setStartupSplashConfig(normalizedSplash);
+      writeCachedStartupSplashConfig(normalizedSplash);
+      setStartupSplashLoadedFromServer(true);
+    } else {
       setStartupSplashLoadedFromServer(true);
     }
     if (pub.upgradeOfferConfig) {
@@ -1438,7 +1442,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (token) {
       startupTasks.push(
         withStartupTimeout(api.auth.me(), 4000)
-          .then(({ user: serverUser, wallet: serverWallet, purchases: serverPurchases }) => {
+          .then(({ user: serverUser, wallet: serverWallet, purchases: serverPurchases, appInstallReward }) => {
             if (serverUser) {
               const isSuper = Boolean(
                 serverUser.is_super_admin === 1 ||
@@ -1479,7 +1483,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 syncTransactions(),
                 syncMyListFromBackend(),
                 syncProgressFromBackend(true),
+                ...(appInstallReward?.granted ? [refreshSubscriptionStatus(), refreshWatchPassStatus()] : []),
               ]).catch(() => { });
+              if (appInstallReward?.granted) {
+                showToast(
+                  appInstallReward.message || '🎉 Welcome to Flopshow App! Free 24-Hour Watchpass activated.',
+                  'success',
+                  3000
+                );
+              }
             }
           })
           .catch((err: any) => {
@@ -1976,12 +1988,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [watchProgress, isAuthenticated, user.id]);
 
-  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
+  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info', durationMs = 3200) => {
     const id = Math.random().toString(36).substring(2, 9);
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 3200);
+    }, durationMs);
   };
 
   const resetUserSessionState = (toastMessage?: string) => {
@@ -2060,6 +2072,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       permissions?: string[];
       status?: 'ACTIVE' | 'SUSPENDED';
       last_login_at?: string | null;
+      appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null };
     }
   ) => {
     const initials = name.trim().split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
@@ -2116,7 +2129,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setWatchProgress([]);
     setTransactions([]);
     closeAuthModal();
-    showToast(`Signed in as ${name}`, 'success');
+    if (extraFields?.appInstallReward?.granted) {
+      showToast(
+        extraFields.appInstallReward.message || '🎉 Welcome to Flopshow App! Free 24-Hour Watchpass activated.',
+        'success',
+        3000
+      );
+      void refreshSubscriptionStatus();
+      void refreshWatchPassStatus();
+    } else {
+      showToast(`Signed in as ${name}`, 'success');
+    }
     // Fetch authoritative purchases, watchlist, transactions & watch progress from Neon Postgres
     syncPurchases();
     syncTransactions();
@@ -2124,9 +2147,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     syncProgressFromBackend(true);
   };
 
-  const signup = (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null) => {
-    login(userId, name, email, 'USER', serverWalletBalance, { phone: phone || null });
-    showToast(`Account created! Welcome to FLOPSHOW.`, 'success');
+  const signup = (
+    userId: string,
+    name: string,
+    email: string,
+    serverWalletBalance?: number,
+    phone?: string | null,
+    appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null }
+  ) => {
+    login(userId, name, email, 'USER', serverWalletBalance, {
+      phone: phone || null,
+      appInstallReward,
+    });
+    if (!appInstallReward?.granted) {
+      showToast(`Account created! Welcome to FLOPSHOW.`, 'success');
+    }
   };
 
   const logout = () => {

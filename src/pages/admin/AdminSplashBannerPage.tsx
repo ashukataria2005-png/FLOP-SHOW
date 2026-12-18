@@ -28,10 +28,8 @@ import {
   adminInnerCardStyle,
   adminInputStyle,
   adminLabelStyle,
-  adminOptionStyle,
   adminPrimaryBtnStyle,
   adminSecondaryBtnStyle,
-  adminSelectStyle,
 } from './adminUiStyles';
 
 export const AdminSplashBannerPage: React.FC = () => {
@@ -106,6 +104,7 @@ export const AdminSplashBannerPage: React.FC = () => {
     try {
       const payload: StartupSplashConfig = {
         ...config,
+        frequency: 'once_per_session',
         durationSeconds: Math.max(2, Math.min(15, Math.round(Number(config.durationSeconds) || 5))),
       };
       const res = await api.admin.updateSplashBanner(payload);
@@ -248,20 +247,21 @@ export const AdminSplashBannerPage: React.FC = () => {
               </div>
 
               <div>
-                <label style={adminLabelStyle}>Display Frequency</label>
-                <select
-                  value={config.frequency}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      frequency: e.target.value === 'every_app_open' ? 'every_app_open' : 'once_per_session',
-                    }))
-                  }
-                  style={adminSelectStyle}
+                <label style={adminLabelStyle}>Trigger Behavior</label>
+                <div
+                  style={{
+                    ...adminInnerCardStyle(true),
+                    padding: '10px 12px',
+                    fontSize: '12px',
+                    color: '#D1D5DB',
+                    lineHeight: 1.45,
+                  }}
                 >
-                  <option value="once_per_session" style={adminOptionStyle}>Once per Session (Recommended)</option>
-                  <option value="every_app_open" style={adminOptionStyle}>Every App Open / Reload</option>
-                </select>
+                  <strong style={{ color: '#FDE047' }}>Fresh App / Tab Open Only</strong>
+                  <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '2px' }}>
+                    Shows automatically on cold launch / new tab; never repeats during in-app navigation or same-tab reload.
+                  </div>
+                </div>
               </div>
             </div>
 

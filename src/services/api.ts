@@ -373,6 +373,15 @@ async function performSingleFlightRefresh(
   }
 }
 
+export function isAndroidApkClient(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    (window as any).__FLOPSHOW_ANDROID_APK__ ||
+      (window as any).AndroidBridge ||
+      /MyStakeIndia-Android|;\s*wv\)/i.test(navigator.userAgent || '')
+  );
+}
+
 /**
  * Standard HTTP Request Wrapper for FLOPSHOW API
  * Robust session handling:
@@ -409,12 +418,12 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     : (isAdminEndpoint ? adminTokenStorage.get() : tokenStorage.get());
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const isApk = isAndroidApkClient();
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     'Accept': 'application/json',
-    ...(typeof window !== 'undefined' &&
-    ((window as any).__FLOPSHOW_ANDROID_APK__ || /; wv\)/i.test(navigator.userAgent || ''))
-      ? { 'X-Client-Platform': 'android-apk' }
+    ...(isApk
+      ? { 'X-Client-Platform': 'android-apk', 'X-Flopshow-Platform': 'android-apk' }
       : {}),
     ...(options.headers as Record<string, string>)
   };
@@ -698,9 +707,21 @@ export const api = {
   // --------------------------------------------------------------------------
   auth: {
     async register(name: string, email?: string, password?: string, phone?: string) {
-      const data = await request<{ user: any; token: string; refreshToken?: string; wallet: any }>('/auth/register', {
+      const data = await request<{
+        user: any;
+        token: string;
+        refreshToken?: string;
+        wallet: any;
+        appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null };
+      }>('/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ name, email, phone, password })
+        body: JSON.stringify({
+          name,
+          email,
+          phone,
+          password,
+          ...(isAndroidApkClient() ? { platform: 'android-apk' } : {}),
+        })
       });
       tokenStorage.set(data.token);
       tokenStorage.setRefresh(data.refreshToken);
@@ -708,9 +729,19 @@ export const api = {
     },
 
     async login(email: string, password: string) {
-      const data = await request<{ user: any; token: string; refreshToken?: string; wallet: any }>('/auth/login', {
+      const data = await request<{
+        user: any;
+        token: string;
+        refreshToken?: string;
+        wallet: any;
+        appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null };
+      }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({
+          email,
+          password,
+          ...(isAndroidApkClient() ? { platform: 'android-apk' } : {}),
+        })
       });
       tokenStorage.set(data.token);
       tokenStorage.setRefresh(data.refreshToken);
@@ -758,6 +789,7 @@ export const api = {
         token?: string;
         purchases?: any[];
         unlockedContentIds?: string[];
+        appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null };
       }>('/auth/me');
       if (data && data.token) {
         // Consumer app token only
@@ -3407,6 +3439,31 @@ export const api = {
       });
     },
 
+    async getAppInstalls() {
+      return request<{
+        success: boolean;
+        summary: {
+          popupDownloads: number;
+          directDownloads: number;
+          totalPassesGranted: number;
+          blockedIpLimit: number;
+        };
+        events: Array<{
+          id: string;
+          recordType: 'reward' | 'download';
+          userId: string | null;
+          userName: string | null;
+          userEmail: string | null;
+          userPhone: string | null;
+          source: 'popup' | 'direct' | 'apk_login';
+          ipAddress: string;
+          rewardStatus: 'granted' | 'blocked_ip_limit' | 'download_only';
+          createdAt: string;
+          expiresAt: string | null;
+        }>;
+      }>('/admin/app-installs');
+    },
+
     async getUpgradeOffer() {
       return request<{ success: boolean; config: UpgradeOfferConfig }>('/admin/upgrade-offer');
     },
@@ -3453,6 +3510,22 @@ export const api = {
         });
       },
     }
+  },
+
+  // --------------------------------------------------------------------------
+  // APP DOWNLOAD TRACKING (Popup vs Direct)
+  // --------------------------------------------------------------------------
+  app: {
+    async trackDownload(source: 'popup' | 'direct'): Promise<void> {
+      try {
+        await request<{ success: boolean }>('/app/track-download', {
+          method: 'POST',
+          body: JSON.stringify({ source }),
+        });
+      } catch {
+        // Non-blocking attribution telemetry
+      }
+    },
   },
 
   // --------------------------------------------------------------------------

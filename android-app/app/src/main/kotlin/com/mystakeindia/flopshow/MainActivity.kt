@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     private var isWebPlayerActive = false
     private var isWebLandscapeFullscreen = false
     private var isWebMenuOpen = false
+    private var pendingResetSplashOnLaunch = false
 
     private fun withFreshCacheBuster(rawUrl: String): String {
         return try {
@@ -291,8 +292,14 @@ class MainActivity : Activity() {
                 stopRefreshingSpinner()
                 try {
                     val vNameSafe = BuildConfig.VERSION_NAME.replace("\"", "")
+                    val resetSplashJs = if (pendingResetSplashOnLaunch) {
+                        pendingResetSplashOnLaunch = false
+                        "try{sessionStorage.removeItem('flopshow_startup_splash_seen_v1');window.dispatchEvent(new Event('flopshow:cold-launch'));}catch(e){}"
+                    } else {
+                        ""
+                    }
                     view?.evaluateJavascript(
-                        "window.__FLOPSHOW_ANDROID_APK__ = true; window.__FLOPSHOW_APK_VERSION_CODE__ = ${BuildConfig.VERSION_CODE}; window.__FLOPSHOW_APK_VERSION_NAME__ = \"$vNameSafe\";",
+                        "window.__FLOPSHOW_ANDROID_APK__ = true; window.__FLOPSHOW_APK_VERSION_CODE__ = ${BuildConfig.VERSION_CODE}; window.__FLOPSHOW_APK_VERSION_NAME__ = \"$vNameSafe\"; $resetSplashJs",
                         null
                     )
                 } catch (_: Exception) {}
@@ -399,8 +406,10 @@ class MainActivity : Activity() {
 
         webView.clearCache(true)
         if (savedInstanceState != null) {
+            pendingResetSplashOnLaunch = false
             webView.restoreState(savedInstanceState)
         } else {
+            pendingResetSplashOnLaunch = true
             webView.loadUrl(withFreshCacheBuster(LIVE_APP_URL))
         }
 

@@ -10,6 +10,32 @@ export interface SplashGateDecision {
   config: StartupSplashConfig;
 }
 
+export function coerceSplashEnabled(raw: unknown): boolean {
+  if (raw === true || raw === 1) return true;
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    return clean === 'true' || clean === '1' || clean === 'yes';
+  }
+  return false;
+}
+
+export function normalizeClientSplashConfig(raw: unknown): StartupSplashConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_STARTUP_SPLASH };
+  }
+  const obj = raw as Record<string, unknown>;
+  const dur = Number(obj.durationSeconds);
+  return {
+    ...DEFAULT_STARTUP_SPLASH,
+    ...(obj as Partial<StartupSplashConfig>),
+    enabled: coerceSplashEnabled(obj.enabled),
+    mode: obj.mode === 'custom' ? 'custom' : 'trending_1',
+    durationSeconds: Number.isFinite(dur) ? Math.max(2, Math.min(15, Math.round(dur))) : 5,
+    showSkipButton: typeof obj.showSkipButton === 'boolean' ? obj.showSkipButton : true,
+    frequency: 'once_per_session',
+  };
+}
+
 export function readCachedStartupSplashConfig(): StartupSplashConfig | null {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
     return null;
@@ -21,7 +47,7 @@ export function readCachedStartupSplashConfig(): StartupSplashConfig | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    return { ...DEFAULT_STARTUP_SPLASH, ...parsed };
+    return normalizeClientSplashConfig(parsed);
   } catch {
     return null;
   }
@@ -32,7 +58,8 @@ export function writeCachedStartupSplashConfig(config: StartupSplashConfig): voi
     return;
   }
   try {
-    const serialized = JSON.stringify(config);
+    const normalized = normalizeClientSplashConfig(config);
+    const serialized = JSON.stringify(normalized);
     localStorage.setItem(STARTUP_SPLASH_CACHE_KEY, serialized);
     localStorage.setItem(LEGACY_STARTUP_SPLASH_CACHE_KEY, serialized);
   } catch {
@@ -93,14 +120,15 @@ export function evaluateStartupSplashGate(params: {
       config: DEFAULT_STARTUP_SPLASH,
     };
   }
-  if (cachedConfig.enabled !== true) {
+  if (!coerceSplashEnabled(cachedConfig.enabled)) {
     return {
       shouldShowGate: false,
       reason: 'disabled',
       config: cachedConfig,
     };
   }
-  if (cachedConfig.frequency === 'once_per_session' && sessionSeen) {
+  // Permanent automatic rule: show ONLY on fresh app/tab open, never repeat in the same session/reload
+  if (sessionSeen) {
     return {
       shouldShowGate: false,
       reason: 'already_seen',

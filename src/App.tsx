@@ -11,9 +11,11 @@ import { WatchPassModal } from './components/watchpass/WatchPassModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { PlanSelectionModal } from './components/plans/PlanSelectionModal';
 import { StartupSplashOverlay } from './components/common/StartupSplashOverlay';
+import { AppInstallPromoModal } from './components/common/AppInstallPromoModal';
 import {
+  clearStartupSplashSessionSeen,
+  coerceSplashEnabled,
   evaluateStartupSplashGateFromBrowser,
-  readCachedStartupSplashConfig,
   readStartupSplashSessionSeen,
 } from './utils/startupSplashGate';
 import { UpgradeOfferModal } from './components/common/UpgradeOfferModal';
@@ -97,6 +99,7 @@ const AdminDetailsLayoutPage = lazyNamed(() => import('./pages/admin/AdminDetail
 const AdminBottomNavPage = lazyNamed(() => import('./pages/admin/AdminBottomNavPage'), 'AdminBottomNavPage');
 const AdminSplashBannerPage = lazyNamed(() => import('./pages/admin/AdminSplashBannerPage'), 'AdminSplashBannerPage');
 const AdminAppIconPage = lazyNamed(() => import('./pages/admin/AdminAppIconPage'), 'AdminAppIconPage');
+const AdminAppInstallsPage = lazyNamed(() => import('./pages/admin/AdminAppInstallsPage'), 'AdminAppInstallsPage');
 const AdminContentRequestsPage = lazyNamed(() => import('./pages/admin/AdminContentRequestsPage'), 'AdminContentRequestsPage');
 
 const RouteFallback: React.FC = () => (
@@ -241,6 +244,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   }
   if (cleanPath === '/admin/app-icon') {
     return { tab: 'admin-app-icon' };
+  }
+  if (cleanPath === '/admin/app-installs') {
+    return { tab: 'admin-app-installs' };
   }
   if (cleanPath === '/admin/content-requests' || cleanPath === '/admin/requests') {
     return { tab: 'admin-content-requests' };
@@ -419,6 +425,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/splash-banner';
     case 'admin-app-icon':
       return '/admin/app-icon';
+    case 'admin-app-installs':
+      return '/admin/app-installs';
     case 'admin-content-requests':
       return '/admin/content-requests';
     case 'admin-reset':
@@ -512,31 +520,40 @@ const AppContent: React.FC = () => {
   const [autoResumeContentId, setAutoResumeContentId] = useState<string | null>(null);
   const pendingPlayRef = useRef<{ play: boolean; season?: number; episode?: number }>(initialQuery);
   const wasPlayerOpenRef = useRef<boolean>(false);
-  const bootStartMsRef = useRef<number>(Date.now());
-  const hadCachedSplashOnBootRef = useRef<boolean>(Boolean(readCachedStartupSplashConfig()));
   const [splashGateOpen, setSplashGateOpen] = useState<boolean>(
     () => evaluateStartupSplashGateFromBrowser().shouldShowGate
   );
+  const shownSplashThisOpenRef = useRef<boolean>(splashGateOpen);
 
-  // If a brand-new device has no cached splash config yet and the server replies within 1.5s with enabled=true, open the gate
+  // Trigger splash once if cache was missing or stale (enabled=false) and /settings returns enabled=true
+  // (works regardless of connection/cold-start latency; never repeats within the same open tab).
   useEffect(() => {
     if (
-      hadCachedSplashOnBootRef.current ||
+      shownSplashThisOpenRef.current ||
       !startupSplashLoadedFromServer ||
       currentTab.startsWith('admin')
     ) {
       return;
     }
-    hadCachedSplashOnBootRef.current = true;
-    const elapsed = Date.now() - bootStartMsRef.current;
-    if (
-      elapsed <= 1500 &&
-      startupSplashConfig?.enabled === true &&
-      !(startupSplashConfig.frequency === 'once_per_session' && readStartupSplashSessionSeen())
-    ) {
+    if (coerceSplashEnabled(startupSplashConfig?.enabled) && !readStartupSplashSessionSeen()) {
+      shownSplashThisOpenRef.current = true;
       setSplashGateOpen(true);
     }
-  }, [startupSplashLoadedFromServer, startupSplashConfig, currentTab]);
+  }, [startupSplashLoadedFromServer, startupSplashConfig?.enabled, currentTab]);
+
+  // Listen for Android APK cold-start reset so reopening after closing from recents shows splash reliably
+  useEffect(() => {
+    const handleColdLaunch = () => {
+      if (currentTab.startsWith('admin')) return;
+      clearStartupSplashSessionSeen();
+      if (coerceSplashEnabled(startupSplashConfig?.enabled)) {
+        shownSplashThisOpenRef.current = true;
+        setSplashGateOpen(true);
+      }
+    };
+    window.addEventListener('flopshow:cold-launch', handleColdLaunch);
+    return () => window.removeEventListener('flopshow:cold-launch', handleColdLaunch);
+  }, [startupSplashConfig?.enabled, currentTab]);
 
   // Restore exact /title/:slugOrId (and optional ?play=1&s=...&e=...) cleanly on refresh
   useEffect(() => {
@@ -914,6 +931,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-bottom-nav' && <AdminBottomNavPage />}
           {currentTab === 'admin-splash-banner' && <AdminSplashBannerPage />}
           {currentTab === 'admin-app-icon' && <AdminAppIconPage />}
+          {currentTab === 'admin-app-installs' && <AdminAppInstallsPage />}
           {currentTab === 'admin-content-requests' && <AdminContentRequestsPage />}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
@@ -932,7 +950,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-app-icon', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-app-icon', 'admin-app-installs', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
           </AdminLayout>
@@ -1034,6 +1052,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'refund-policy' && <RefundPolicyPage onNavigate={handleNavigate} />}
         </Suspense>
         <AuthModal />
+        <AppInstallPromoModal splashGateActive={splashGateOpen} />
       </>
     );
   }
@@ -1042,13 +1061,16 @@ const AppContent: React.FC = () => {
   // ── Auth gate: unauthenticated visitors see the full-page login ───────────
   if (!isAuthenticated) {
     return (
-      <AuthModal
-        isFullPage
-        onSuccess={() => {
-          // After login the context re-renders with isAuthenticated=true;
-          // no extra state needed — the gate just disappears.
-        }}
-      />
+      <>
+        <AuthModal
+          isFullPage
+          onSuccess={() => {
+            // After login the context re-renders with isAuthenticated=true;
+            // no extra state needed — the gate just disappears.
+          }}
+        />
+        <AppInstallPromoModal splashGateActive={splashGateOpen} />
+      </>
     );
   }
 
@@ -1151,7 +1173,7 @@ const AppContent: React.FC = () => {
       <BottomNav currentTab={selectedItem ? '' : currentTab} onNavigate={handleNavigate} />
 
       {/* Overlays & Modals */}
-      <StartupSplashOverlay onNavigate={handleNavigate} />
+      <AppInstallPromoModal splashGateActive={splashGateOpen} />
       <PlanSelectionModal />
       <PurchaseModal />
       <SubscriptionModal />

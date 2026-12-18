@@ -64,6 +64,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const [pendingEmail, setPendingEmail] = useState('');
   const [pendingBalance, setPendingBalance] = useState(0);
   const [pendingPhone, setPendingPhone] = useState<string | null>(null);
+  const [pendingInstallReward, setPendingInstallReward] = useState<{
+    granted?: boolean;
+    message?: string;
+    expiresAt?: string | null;
+  } | null>(null);
 
   const signupNameRef = useRef<HTMLInputElement | null>(null);
   const signupEmailRef = useRef<HTMLInputElement | null>(null);
@@ -165,6 +170,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
         permissions: data.user.permissions,
         status: data.user.status,
         last_login_at: data.user.last_login_at,
+        appInstallReward: data.appInstallReward,
       });
       afterAuth();
     } catch (err: any) {
@@ -227,6 +233,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
       setPendingEmail(data.user.email);
       setPendingBalance(data.wallet?.balanceRupees ?? 0);
       setPendingPhone(data.user.phone || normalizedPhone);
+      setPendingInstallReward(data.appInstallReward || null);
       setSignupStep('otp');
     } catch (err: any) {
       setError(err?.message || 'Account creation failed. Please try again.');
@@ -240,7 +247,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
   const handleOtpVerify = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError(null);
-    signup(pendingUserId, pendingName, pendingEmail, pendingBalance, pendingPhone);
+    signup(
+      pendingUserId,
+      pendingName,
+      pendingEmail,
+      pendingBalance,
+      pendingPhone,
+      pendingInstallReward || undefined
+    );
     afterAuth();
   };
 

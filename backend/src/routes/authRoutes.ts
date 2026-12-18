@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { authService } from '../services/authService.js';
+import { appInstallService } from '../services/appInstallService.js';
 import { walletService } from '../services/walletService.js';
 import { sessionService } from '../services/sessionService.js';
 import { purchaseRepository } from '../repositories/purchaseRepository.js';
@@ -93,6 +94,9 @@ authRouter.post('/register', authRateLimiter, async (req, res, next) => {
       sessionVersion: session.sessionVersion,
     });
     const wallet = await walletService.getBalance(result.user.id);
+    const appInstallReward = await appInstallService
+      .evaluateAndGrantApkInstallReward({ req, userId: result.user.id, userRole: result.user.role })
+      .catch(() => ({ granted: false }));
 
     setRefreshTokenCookie(res, session.refreshToken, false);
     res.status(201).json({
@@ -100,6 +104,7 @@ authRouter.post('/register', authRateLimiter, async (req, res, next) => {
       token: accessToken,
       refreshToken: session.refreshToken,
       wallet,
+      appInstallReward,
     });
   } catch (err) {
     next(err);
@@ -118,6 +123,9 @@ authRouter.post('/login', authRateLimiter, async (req, res, next) => {
       sessionVersion: session.sessionVersion,
     });
     const wallet = await walletService.getBalance(result.user.id);
+    const appInstallReward = await appInstallService
+      .evaluateAndGrantApkInstallReward({ req, userId: result.user.id, userRole: result.user.role })
+      .catch(() => ({ granted: false }));
 
     setRefreshTokenCookie(res, session.refreshToken, result.user.role === 'ADMIN');
     res.json({
@@ -125,6 +133,7 @@ authRouter.post('/login', authRateLimiter, async (req, res, next) => {
       token: accessToken,
       refreshToken: session.refreshToken,
       wallet,
+      appInstallReward,
     });
   } catch (err) {
     next(err);
@@ -269,6 +278,10 @@ authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Respon
       )
     );
 
+    const appInstallReward = await appInstallService
+      .evaluateAndGrantApkInstallReward({ req, userId: user.id, userRole: user.role })
+      .catch(() => ({ granted: false }));
+
     const refreshedToken = authService.generateToken(user, {
       sessionId: req.user!.sid,
       sessionVersion: versionInfo?.sessionVersion ?? req.user!.sv,
@@ -279,6 +292,7 @@ authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Respon
       token: refreshedToken,
       purchases: allPurchases,
       unlockedContentIds,
+      appInstallReward,
     });
   } catch (err) {
     next(err);

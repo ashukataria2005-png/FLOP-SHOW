@@ -37,6 +37,8 @@ import { watchPassService } from './services/watchPassService.js';
 import { getOrLoadCached } from './services/responseCacheService.js';
 import { getConfigRevision, getConfigRevisionSync } from './services/configRevisionService.js';
 import { customizationConfigService } from './services/customizationConfigService.js';
+import { appInstallService, normalizeRequestIp } from './services/appInstallService.js';
+import { authService } from './services/authService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,7 +115,7 @@ export function createServer(): Express {
     credentials: true,
     optionsSuccessStatus: 204,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform', 'X-Refresh-Token', 'Cache-Control', 'Pragma'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Range', 'Accept', 'Origin', 'X-Client-Platform', 'X-Flopshow-Platform', 'X-Refresh-Token', 'Cache-Control', 'Pragma'],
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type', 'X-Refreshed-Token']
   }));
   app.use(express.json({
@@ -670,6 +672,34 @@ export function createServer(): Express {
   };
   app.get('/api/app/download-apk', apkDownloadHandler);
   app.head('/api/app/download-apk', apkDownloadHandler);
+
+  // Public APK Download Attribution Tracking (Popup vs Direct)
+  app.post('/api/app/track-download', async (req: Request, res: Response) => {
+    try {
+      const rawSource = String(req.body?.source || '').trim().toLowerCase();
+      const source = rawSource === 'popup' ? 'popup' : 'direct';
+      const ipAddress = normalizeRequestIp(req);
+      let userId: string | null = null;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const payload = authService.verifyToken(authHeader.slice(7).trim());
+          if (payload?.id) userId = payload.id;
+        } catch {
+          // Optional auth only; ignore expired/invalid bearer tokens silently
+        }
+      }
+      await appInstallService.trackDownload({
+        source,
+        userId,
+        ipAddress,
+        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '',
+      });
+      res.status(200).json({ success: true });
+    } catch (err: any) {
+      res.status(200).json({ success: false });
+    }
+  });
 
   // Dynamic Web Favicon / PWA App Icon endpoint (reflects Admin uploaded icon immediately)
   const DEFAULT_APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#F5A623"/><rect x="96" y="96" width="320" height="320" rx="48" fill="#121212"/><rect x="128" y="128" width="64" height="48" rx="12" fill="#F5A623"/><rect x="128" y="232" width="64" height="48" rx="12" fill="#F5A623"/><rect x="128" y="336" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="128" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="232" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="336" width="64" height="48" rx="12" fill="#F5A623"/><rect x="208" y="160" width="96" height="192" rx="16" fill="#F5A623"/></svg>`;

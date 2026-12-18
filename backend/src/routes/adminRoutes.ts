@@ -51,6 +51,7 @@ import { cashfreeService, sanitizeCashfreeCredential } from '../services/cashfre
 import { planCatalogService } from '../services/planCatalogService.js';
 import { customizationConfigService } from '../services/customizationConfigService.js';
 import { contentRequestsService } from '../services/contentRequestsService.js';
+import { appInstallService } from '../services/appInstallService.js';
 
 export const adminRouter = Router();
 
@@ -1087,6 +1088,18 @@ adminRouter.get('/app-icon', requireAuth, requireAdmin, async (_req, res, next) 
   try {
     const iconUrl = await customizationConfigService.getAppBrandingIconUrl();
     res.json({ success: true, iconUrl });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// App Installs, Download Tracking & Free 24h Reward Analytics
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/app-installs', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    const data = await appInstallService.getAdminAnalytics();
+    res.json({ success: true, ...data });
   } catch (err) {
     next(err);
   }

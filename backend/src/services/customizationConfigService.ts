@@ -84,7 +84,7 @@ export interface StartupSplashConfig {
   customTargetRoute?: string;
   durationSeconds: number;
   showSkipButton: boolean;
-  frequency: 'every_app_open' | 'once_per_session';
+  frequency: 'once_per_session';
 }
 
 export interface ResolvedStartupSplashPayload extends StartupSplashConfig {
@@ -375,11 +375,20 @@ function normalizeAppBrandingIconUrl(raw: unknown): string {
   return '';
 }
 
+function coerceBooleanSetting(v: unknown): boolean {
+  if (v === true || v === 1) return true;
+  if (typeof v === 'string') {
+    const clean = v.trim().toLowerCase();
+    return clean === 'true' || clean === '1' || clean === 'yes';
+  }
+  return false;
+}
+
 function normalizeStartupSplash(raw: unknown): StartupSplashConfig {
   if (!isRecord(raw)) return { ...DEFAULT_STARTUP_SPLASH };
   const dur = Number(raw.durationSeconds);
   return {
-    enabled: Boolean(raw.enabled),
+    enabled: coerceBooleanSetting(raw.enabled),
     mode: raw.mode === 'custom' ? 'custom' : 'trending_1',
     customContentId: typeof raw.customContentId === 'string' ? raw.customContentId.trim().slice(0, 120) : '',
     customTitle: typeof raw.customTitle === 'string' ? raw.customTitle.trim().slice(0, 140) : '',
@@ -390,7 +399,7 @@ function normalizeStartupSplash(raw: unknown): StartupSplashConfig {
     customTargetRoute: typeof raw.customTargetRoute === 'string' ? raw.customTargetRoute.trim().slice(0, 200) : '',
     durationSeconds: Number.isFinite(dur) ? Math.max(2, Math.min(15, Math.round(dur))) : 5,
     showSkipButton: typeof raw.showSkipButton === 'boolean' ? raw.showSkipButton : true,
-    frequency: raw.frequency === 'every_app_open' ? 'every_app_open' : 'once_per_session',
+    frequency: 'once_per_session',
   };
 }
 

@@ -1124,7 +1124,52 @@ async function runPostgresMigrations(): Promise<MigrationResult> {
       }
     }
 
-    return { applied: appliedNow, total: 21 };
+    // Apply incremental 027_app_install_tracking for PostgreSQL if not already applied
+    const appInstallVersion = '027_app_install_tracking';
+    if (!appliedSet.has(appInstallVersion)) {
+      console.log('[PostgreSQL] Applying migration: 027_app_install_tracking...');
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS app_download_events (
+            id TEXT PRIMARY KEY,
+            source TEXT NOT NULL DEFAULT 'direct',
+            user_id TEXT DEFAULT NULL,
+            ip_address TEXT NOT NULL,
+            user_agent TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_app_download_events_created ON app_download_events(created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_app_download_events_source_ip ON app_download_events(source, ip_address);
+
+          CREATE TABLE IF NOT EXISTS app_install_rewards (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            ip_address TEXT NOT NULL,
+            pass_type TEXT NOT NULL DEFAULT 'PASS_24H',
+            granted_at TEXT NOT NULL,
+            expires_at TEXT DEFAULT NULL,
+            status TEXT NOT NULL DEFAULT 'granted'
+          );
+
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_app_install_rewards_user ON app_install_rewards(user_id);
+          CREATE INDEX IF NOT EXISTS idx_app_install_rewards_ip_status ON app_install_rewards(ip_address, status);
+
+          INSERT INTO schema_migrations (version, name, applied_at)
+          VALUES ('${appInstallVersion}', '027_app_install_tracking.sql', NOW()::TEXT)
+          ON CONFLICT (version) DO NOTHING;
+        `);
+        await client.query('COMMIT');
+        appliedNow.push('027_app_install_tracking.sql');
+        console.log('✓ [PostgreSQL] Migration 027_app_install_tracking applied.');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { applied: appliedNow, total: 22 };
   } finally {
     client.release();
     await pool.end();

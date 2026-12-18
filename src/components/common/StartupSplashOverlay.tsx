@@ -78,6 +78,15 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
     return () => window.removeEventListener('flopshow:preview-splash', handlePreviewEvent);
   }, [startupSplashConfig]);
 
+  // Keep secondsLeft clamped when config loads after mount if timer hasn't expired
+  useEffect(() => {
+    if (forceOpen && !visible) {
+      setVisible(true);
+      const dur = Math.max(2, Math.min(15, Number((configOverride || startupSplashConfig)?.durationSeconds) || 5));
+      setSecondsLeft(dur);
+    }
+  }, [forceOpen]);
+
   // Find catalog match in case config was saved cleanly before resolvedPosterUrl arrived
   const catalogMatch = React.useMemo(() => {
     if (!catalog?.length || !activeConfig) return null;
@@ -103,34 +112,16 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
   }, [catalog, activeConfig]);
 
   useEffect(() => {
+    if (forceOpen) return;
     if (previewOverride) return;
     if (!startupSplashConfig?.enabled || isAdminPath || activeMediaSource || isInlinePlayerActive) {
       return;
     }
     if (initializedRef.current) return;
 
-    if (startupSplashConfig.frequency === 'once_per_session' && readStartupSplashSessionSeen()) {
+    if (readStartupSplashSessionSeen()) {
       return;
     }
-
-    const poster = normalizeArtworkUrl(
-      startupSplashConfig.mode === 'custom'
-        ? startupSplashConfig.customPosterUrl ||
-            startupSplashConfig.resolvedPosterUrl ||
-            catalogMatch?.backdropUrl ||
-            catalogMatch?.posterUrl
-        : startupSplashConfig.resolvedPosterUrl ||
-            startupSplashConfig.customPosterUrl ||
-            catalogMatch?.backdropUrl ||
-            catalogMatch?.posterUrl
-    );
-    const title =
-      startupSplashConfig.mode === 'custom'
-        ? startupSplashConfig.customTitle || startupSplashConfig.resolvedTitle || catalogMatch?.title || ''
-        : startupSplashConfig.resolvedTitle || startupSplashConfig.customTitle || catalogMatch?.title || '';
-
-    // Never silently bail out when enabled with a title even if artwork URL is temporarily unavailable
-    if (!poster && !title) return;
 
     initializedRef.current = true;
     setImageError(false);
@@ -138,6 +129,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
     setSecondsLeft(dur);
     setVisible(true);
   }, [
+    forceOpen,
     previewOverride,
     startupSplashConfig?.enabled,
     startupSplashConfig?.mode,
@@ -146,7 +138,6 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
     startupSplashConfig?.resolvedTitle,
     startupSplashConfig?.customTitle,
     startupSplashConfig?.durationSeconds,
-    startupSplashConfig?.frequency,
     isAdminPath,
     activeMediaSource,
     isInlinePlayerActive,
@@ -156,12 +147,11 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
   // Only record 'seen' once the splash overlay has visibly mounted cleanly (prevents pre-render lockout)
   useEffect(() => {
     if (!visible || previewOverride) return;
-    if (startupSplashConfig?.frequency !== 'once_per_session') return;
     const guardTimer = window.setTimeout(() => {
       markSplashSeen();
     }, 250);
     return () => window.clearTimeout(guardTimer);
-  }, [visible, previewOverride, startupSplashConfig?.frequency, markSplashSeen]);
+  }, [visible, previewOverride, markSplashSeen]);
 
   useEffect(() => {
     if (!visible) return;
@@ -194,7 +184,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
     (activeConfig.mode === 'custom'
       ? activeConfig.customTitle || activeConfig.resolvedTitle || catalogMatch?.title
       : activeConfig.resolvedTitle || activeConfig.customTitle || catalogMatch?.title) ||
-    'Trending on FLOPSHOW';
+    (activeConfig.mode === 'custom' ? 'Featured Premiere' : 'Trending on FLOPSHOW');
   const subtitle =
     activeConfig.resolvedSubtitle ||
     (activeConfig.mode === 'trending_1' ? 'Trending #1 Tonight • Stream Ad-Free HD' : 'Featured Premiere');

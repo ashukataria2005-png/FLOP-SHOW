@@ -1,6 +1,7 @@
 import express, { Express, Request, Response } from 'express';
 import cors from 'cors';
 import compression from 'compression';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -748,13 +749,16 @@ export function createServer(): Express {
 
   app.get('/api/app/icon', async (_req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     try {
       const iconUrl = await customizationConfigService.getAppBrandingIconUrl();
       if (iconUrl) {
-        const dataMatch = iconUrl.match(/^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i);
+        const dataMatch = iconUrl.match(/^data:(image\/[a-z0-9+.-]+);base64,([\s\S]+)$/i);
         if (dataMatch) {
-          const buf = Buffer.from(dataMatch[2], 'base64');
+          const buf = Buffer.from(dataMatch[2].replace(/\s+/g, ''), 'base64');
           res.setHeader('Content-Type', dataMatch[1]);
           res.setHeader('Content-Length', String(buf.length));
           res.status(200).send(buf);
@@ -796,8 +800,11 @@ export function createServer(): Express {
   // Dynamic Web App Manifest for PWA Home Screen Install
   app.get('/api/app/manifest.webmanifest', async (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     try {
       const [settings, iconUrl, rev] = await Promise.all([
         adminService.getSettings().catch(() => ({} as Record<string, string>)),
@@ -807,14 +814,19 @@ export function createServer(): Express {
       const name = (settings.platform_name || 'FLOPSHOW').trim() || 'FLOPSHOW';
       const proto = req.headers['x-forwarded-proto']?.toString().split(',')[0] || req.protocol || 'https';
       const host = req.get('host') || 'flop-show-1.onrender.com';
-      const iconEndpoint = `${proto}://${host}/api/app/icon?v=${encodeURIComponent(String(rev))}`;
-      const mimeType = iconUrl.startsWith('data:image/webp')
-        ? 'image/webp'
-        : iconUrl.startsWith('data:image/jpeg') || iconUrl.startsWith('data:image/jpg')
-          ? 'image/jpeg'
-          : iconUrl
-            ? 'image/png'
-            : 'image/svg+xml';
+      const iconHash = iconUrl ? crypto.createHash('sha1').update(iconUrl).digest('hex').slice(0, 10) : String(rev);
+      const iconEndpoint = `${proto}://${host}/api/app/icon?v=${encodeURIComponent(iconHash)}`;
+      const lowerIcon = iconUrl.toLowerCase();
+      const mimeType =
+        lowerIcon.startsWith('data:image/webp') || /\.webp(\?|$)/i.test(lowerIcon)
+          ? 'image/webp'
+          : lowerIcon.startsWith('data:image/jpeg') ||
+              lowerIcon.startsWith('data:image/jpg') ||
+              /\.jpe?g(\?|$)/i.test(lowerIcon)
+            ? 'image/jpeg'
+            : iconUrl
+              ? 'image/png'
+              : 'image/svg+xml';
 
       res.json({
         name,
@@ -826,8 +838,9 @@ export function createServer(): Express {
         background_color: '#07070A',
         theme_color: '#07070A',
         icons: [
-          { src: iconEndpoint, sizes: '192x192', type: mimeType, purpose: 'any maskable' },
-          { src: iconEndpoint, sizes: '512x512', type: mimeType, purpose: 'any maskable' },
+          { src: iconEndpoint, sizes: '192x192', type: mimeType, purpose: 'any' },
+          { src: iconEndpoint, sizes: '512x512', type: mimeType, purpose: 'any' },
+          { src: iconEndpoint, sizes: '512x512', type: mimeType, purpose: 'maskable' },
         ],
       });
     } catch {

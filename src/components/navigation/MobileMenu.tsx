@@ -53,7 +53,8 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
     hasActiveWatchPass,
     plansEnabled,
     openPlanSelector,
-    openRequestModal
+    openRequestModal,
+    appBrandingIconUrl
   } = useApp();
 
   const [socials, setSocials] = useState<SocialLinks>(() => getSavedSocials());
@@ -330,7 +331,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
             flexShrink: 0
           }}
         >
-          <Logo size="sm" onClick={() => handleNavClick('discover')} />
+          <Logo size="sm" iconUrlOverride={appBrandingIconUrl} onClick={() => handleNavClick('discover')} />
           <button
             onClick={onClose}
             aria-label="Close menu"

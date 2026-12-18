@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, ShieldCheck, X } from 'lucide-react';
 import { api, API_BASE_URL } from '../../services/api';
@@ -13,6 +13,16 @@ export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = (
 }) => {
   const { appBrandingIconUrl } = useApp();
   const [iconImgError, setIconImgError] = useState(false);
+  const [usedApiIconFallback, setUsedApiIconFallback] = useState(false);
+
+  useEffect(() => {
+    setIconImgError(false);
+    setUsedApiIconFallback(false);
+  }, [appBrandingIconUrl]);
+
+  const cleanBrandIcon = typeof appBrandingIconUrl === 'string' ? appBrandingIconUrl.trim() : '';
+  const apiIconSrc = `${API_BASE_URL.replace(/\/+$/, '')}/app/icon`;
+  const effectiveBrandIconSrc = usedApiIconFallback ? apiIconSrc : cleanBrandIcon;
   const defaultEndpoint = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
   const effectiveApkUrl =
     apkDownloadUrl &&
@@ -117,11 +127,17 @@ export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = (
                     flexShrink: 0,
                   }}
                 >
-                  {appBrandingIconUrl && !iconImgError ? (
+                  {cleanBrandIcon && !iconImgError ? (
                     <img
-                      src={appBrandingIconUrl}
+                      src={effectiveBrandIconSrc}
                       alt="App Icon"
-                      onError={() => setIconImgError(true)}
+                      onError={() => {
+                        if (!usedApiIconFallback) {
+                          setUsedApiIconFallback(true);
+                        } else {
+                          setIconImgError(true);
+                        }
+                      }}
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
                   ) : (

@@ -71,7 +71,7 @@ function resolveIcon(iconName?: string) {
 }
 
 export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) => {
-  const { supportEmail, supportPhone, businessAddress, isAuthenticated, footerConfig } = useApp();
+  const { supportEmail, supportPhone, businessAddress, isAuthenticated, footerConfig, appBrandingIconUrl } = useApp();
   const activeConfig = configOverride || footerConfig || DEFAULT_FOOTER_CONFIG;
 
   if (!activeConfig.visible) return null;
@@ -209,6 +209,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) =>
                         <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                           <Logo
                             size="md"
+                            iconUrlOverride={appBrandingIconUrl}
                             onClick={
                               onNavigate
                                 ? () => onNavigate('discover')

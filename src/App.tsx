@@ -666,28 +666,50 @@ const AppContent: React.FC = () => {
     const defaultSvg =
       "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23F5A623'/><rect x='6' y='6' width='20' height='20' rx='3' fill='%23121212'/><rect x='8' y='8' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='8' y='14.5' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='8' y='21' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='20' y='8' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='20' y='14.5' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='20' y='21' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='13' y='10' width='6' height='12' rx='1' fill='%23F5A623'/></svg>";
     const cleanCustom = typeof appBrandingIconUrl === 'string' ? appBrandingIconUrl.trim() : '';
-    const effectiveIcon = cleanCustom || `${API_BASE_URL.replace(/\/+$/, '')}/app/icon`;
 
-    const upsertHeadLink = (rel: string, href: string, typeAttr?: string) => {
-      let el = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
-      if (!el) {
-        el = document.createElement('link');
-        el.rel = rel;
-        document.head.appendChild(el);
+    const hashStr = (input: string): string => {
+      let h = 2166136261;
+      for (let i = 0; i < input.length; i += 1) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
       }
-      el.href = cleanCustom ? cleanCustom : href;
-      if (typeAttr) {
-        el.type = typeAttr;
-      } else {
-        el.removeAttribute('type');
-      }
+      return (h >>> 0).toString(36);
     };
 
-    upsertHeadLink('icon', defaultSvg, cleanCustom ? undefined : 'image/svg+xml');
-    upsertHeadLink('apple-touch-icon', effectiveIcon);
+    const versionTag = cleanCustom ? hashStr(cleanCustom) : '';
+    const apiBase = API_BASE_URL.replace(/\/+$/, '');
+    const publicBinaryIconUrl = cleanCustom
+      ? `${apiBase}/app/icon?v=${encodeURIComponent(versionTag)}`
+      : defaultSvg;
+    const lowerCustom = cleanCustom.toLowerCase();
+    const customMimeType = lowerCustom.startsWith('data:image/webp') || /\.webp(\?|$)/i.test(lowerCustom)
+      ? 'image/webp'
+      : lowerCustom.startsWith('data:image/jpeg') || lowerCustom.startsWith('data:image/jpg') || /\.jpe?g(\?|$)/i.test(lowerCustom)
+        ? 'image/jpeg'
+        : 'image/png';
 
-    const manifestUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/manifest.webmanifest${
-      cleanCustom ? `?v=${cleanCustom.length}` : ''
+    const replaceHeadLink = (rel: string, href: string, typeAttr?: string) => {
+      document.querySelectorAll(`link[rel="${rel}"]`).forEach((node) => node.remove());
+      const el = document.createElement('link');
+      el.rel = rel;
+      el.href = href;
+      if (typeAttr) {
+        el.type = typeAttr;
+      }
+      document.head.appendChild(el);
+    };
+
+    if (cleanCustom) {
+      replaceHeadLink('icon', publicBinaryIconUrl, customMimeType);
+      replaceHeadLink('shortcut icon', publicBinaryIconUrl, customMimeType);
+      replaceHeadLink('apple-touch-icon', publicBinaryIconUrl);
+    } else {
+      replaceHeadLink('icon', defaultSvg, 'image/svg+xml');
+      replaceHeadLink('apple-touch-icon', `${apiBase}/app/icon`);
+    }
+
+    const manifestUrl = `${apiBase}/app/manifest.webmanifest${
+      versionTag ? `?v=${encodeURIComponent(versionTag)}` : ''
     }`;
     let manifestEl = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (!manifestEl) {

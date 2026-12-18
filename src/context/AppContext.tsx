@@ -22,6 +22,7 @@ import { loadFromStorage, saveToStorage } from '../utils/storage';
 import { formatCurrentDate } from '../utils/formatters';
 import { MediaPlayerSource } from '../components/player/MediaPlayer';
 import { AdConfig } from '../components/player/AdPreroll';
+import { setGlobalAppIconCache } from '../components/common/Logo';
 import { exitLandscapeFullscreen } from '../components/player/hooks/usePopupBlocker';
 import {
   api,
@@ -581,11 +582,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     readCachedStartupSplashConfig() || DEFAULT_STARTUP_SPLASH
   );
   const [startupSplashLoadedFromServer, setStartupSplashLoadedFromServer] = useState<boolean>(false);
-  const [appBrandingIconUrl, setAppBrandingIconUrlState] = useState<string>(() =>
-    loadFromStorage<string>('flopshow_app_icon_v1', '')
-  );
+  const [appBrandingIconUrl, setAppBrandingIconUrlState] = useState<string>(() => {
+    const cached = loadFromStorage<string>('flopshow_app_icon_v1', '');
+    if (cached) setGlobalAppIconCache(cached);
+    return cached;
+  });
   const setAppBrandingIconUrl = (nextUrl: string) => {
     const clean = typeof nextUrl === 'string' ? nextUrl.trim() : '';
+    setGlobalAppIconCache(clean);
     setAppBrandingIconUrlState(clean);
     saveToStorage('flopshow_app_icon_v1', clean);
     try {

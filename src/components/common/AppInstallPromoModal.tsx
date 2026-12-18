@@ -17,6 +17,16 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
   const [open, setOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [iconError, setIconError] = useState(false);
+  const [usedApiFallback, setUsedApiFallback] = useState(false);
+
+  useEffect(() => {
+    setIconError(false);
+    setUsedApiFallback(false);
+  }, [appBrandingIconUrl]);
+
+  const cleanBrandIcon = typeof appBrandingIconUrl === 'string' ? appBrandingIconUrl.trim() : '';
+  const apiIconSrc = `${API_BASE_URL.replace(/\/+$/, '')}/app/icon`;
+  const effectiveBrandIconSrc = usedApiFallback ? apiIconSrc : cleanBrandIcon;
 
   const isApk = isAndroidApkClient();
   const isAdminRoute =
@@ -166,11 +176,17 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
               boxShadow: '0 8px 20px rgba(245, 166, 35, 0.28)',
             }}
           >
-            {appBrandingIconUrl && !iconError ? (
+            {cleanBrandIcon && !iconError ? (
               <img
-                src={appBrandingIconUrl}
+                src={effectiveBrandIconSrc}
                 alt="Flopshow App"
-                onError={() => setIconError(true)}
+                onError={() => {
+                  if (!usedApiFallback) {
+                    setUsedApiFallback(true);
+                  } else {
+                    setIconError(true);
+                  }
+                }}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               />
             ) : (

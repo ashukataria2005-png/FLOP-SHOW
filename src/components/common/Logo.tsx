@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { API_BASE_URL } from '../../services/api';
+import { loadFromStorage } from '../../utils/storage';
 
 interface LogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -7,9 +9,23 @@ interface LogoProps {
   iconUrlOverride?: string | null;
 }
 
+let memoryCachedAppIconUrl = '';
+
+export function setGlobalAppIconCache(url: string): void {
+  memoryCachedAppIconUrl = typeof url === 'string' ? url.trim() : '';
+}
+
 function readStoredAppIcon(): string {
+  if (memoryCachedAppIconUrl) {
+    return memoryCachedAppIconUrl;
+  }
+  const prefixed = loadFromStorage<string>('flopshow_app_icon_v1', '');
+  if (typeof prefixed === 'string' && prefixed.trim()) {
+    return prefixed.trim();
+  }
   try {
-    return localStorage.getItem('flopshow_app_icon_v1') || '';
+    const raw = localStorage.getItem('flopshow_app_icon_v1') || '';
+    return raw.trim();
   } catch {
     return '';
   }
@@ -29,6 +45,7 @@ const LETTERS = [
 export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = false, iconUrlOverride }) => {
   const [storedIconUrl, setStoredIconUrl] = useState<string>(() => readStoredAppIcon());
   const [imgError, setImgError] = useState(false);
+  const [usedApiFallback, setUsedApiFallback] = useState(false);
 
   useEffect(() => {
     const syncIcon = (e?: Event) => {
@@ -36,6 +53,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
       const next = typeof detailUrl === 'string' ? detailUrl : readStoredAppIcon();
       setStoredIconUrl(next);
       setImgError(false);
+      setUsedApiFallback(false);
     };
     window.addEventListener('flopshow_app_icon_updated', syncIcon as EventListener);
     window.addEventListener('storage', syncIcon);
@@ -45,8 +63,20 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
     };
   }, []);
 
-  const effectiveCustomIcon = (iconUrlOverride !== undefined ? iconUrlOverride : storedIconUrl) || '';
-  const showCustomIcon = Boolean(effectiveCustomIcon.trim() && !imgError);
+  const overridden =
+    typeof iconUrlOverride === 'string' && iconUrlOverride.trim()
+      ? iconUrlOverride.trim()
+      : '';
+  const effectiveCustomIcon = overridden || storedIconUrl.trim();
+  const displaySrc = usedApiFallback
+    ? `${API_BASE_URL.replace(/\/+$/, '')}/app/icon`
+    : effectiveCustomIcon;
+  const showCustomIcon = Boolean(effectiveCustomIcon && !imgError);
+
+  useEffect(() => {
+    setImgError(false);
+    setUsedApiFallback(false);
+  }, [effectiveCustomIcon]);
 
   const iconSizes = {
     sm: { box: 28, radius: 7, lensY: 17.0, lensX: 26, deltaX: -10, deltaY: 3.0 },
@@ -103,11 +133,11 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
           pointerEvents: 'none'
         }}
       >
-        {animated && <div className="cinematic-magnetic-aura" />}
+        {animated && !showCustomIcon && <div className="cinematic-magnetic-aura" />}
 
         {/* Base / Original Film Frame Logo or Custom Uploaded App Icon */}
         <div
-          className={animated ? 'cinematic-original-logo' : undefined}
+          className={animated && !showCustomIcon ? 'cinematic-original-logo' : undefined}
           style={{
             width: config.box,
             height: config.box,
@@ -119,7 +149,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
             alignItems: 'center',
             justifyContent: 'center',
             boxShadow: '0 4px 14px var(--brand-gold-glow, rgba(245, 166, 35, 0.4))',
-            position: animated ? 'absolute' : 'static',
+            position: animated && !showCustomIcon ? 'absolute' : 'static',
             inset: 0,
             zIndex: 2,
             overflow: 'hidden',
@@ -127,9 +157,15 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
         >
           {showCustomIcon ? (
             <img
-              src={effectiveCustomIcon}
+              src={displaySrc}
               alt="FLOPSHOW"
-              onError={() => setImgError(true)}
+              onError={() => {
+                if (!usedApiFallback) {
+                  setUsedApiFallback(true);
+                } else {
+                  setImgError(true);
+                }
+              }}
               style={{
                 width: '100%',
                 height: '100%',
@@ -157,7 +193,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
           )}
         </div>
 
-        {animated && (
+        {animated && !showCustomIcon && (
           <>
             {/* Vintage Movie Camera (Morphed State): perfectly synchronized with beam origin */}
             <div

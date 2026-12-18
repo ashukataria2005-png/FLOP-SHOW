@@ -41,7 +41,7 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSuccess }) => {
-  const { activeModal, closeAuthModal, login, signup } = useApp();
+  const { activeModal, closeAuthModal, login, signup, appBrandingIconUrl } = useApp();
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [showPassword, setShowPassword] = useState(false);
@@ -375,7 +375,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isFullPage = false, onSucc
         }}
       >
         <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Logo size="lg" />
+          <Logo size="lg" iconUrlOverride={appBrandingIconUrl} />
         </div>
         {!isFullPage && (
           <button

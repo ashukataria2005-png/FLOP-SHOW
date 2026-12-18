@@ -24,7 +24,8 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate, onSelect
     isMobileMenuOpen,
     closeMobileMenu,
     closeAllOverlays,
-    apkDownloadUrl
+    apkDownloadUrl,
+    appBrandingIconUrl
   } = useApp();
 
   const handleHomeNavigation = () => {
@@ -58,7 +59,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate, onSelect
       >
         {/* Left Side: Always-Active Brand Logo */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', position: 'relative', zIndex: 1200 }}>
-          <Logo size="md" animated onClick={handleHomeNavigation} />
+          <Logo size="md" animated iconUrlOverride={appBrandingIconUrl} onClick={handleHomeNavigation} />
         </div>
 
         {/* Desktop Navigation Links */}

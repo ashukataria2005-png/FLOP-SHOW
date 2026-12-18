@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Download,
   Edit2,
   Gift,
@@ -13,12 +14,13 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
-  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
 import {
   api,
+  DEFAULT_REWARD_POPUP_CONFIG,
+  RewardPopupConfig,
   UnifiedRewardRuleDto,
   UnifiedRewardRulesV2Dto,
 } from '../../services/api';
@@ -49,6 +51,7 @@ interface DownloadApkRow {
   userPhone: string | null;
   ipAddress: string;
   userAgent: string;
+  downloadCount: number;
   rewardStatus: 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only';
   rewardType: RewardType;
   planId: string | null;
@@ -98,6 +101,7 @@ const DEFAULT_RULES_V2: UnifiedRewardRulesV2Dto = {
   youtube: { ...DEFAULT_RULE },
   telegram: { ...DEFAULT_RULE },
   facebook: { ...DEFAULT_RULE },
+  popupConfig: { ...DEFAULT_REWARD_POPUP_CONFIG },
 };
 
 const WATCH_PASS_PLAN_OPTIONS = [
@@ -216,6 +220,11 @@ export const AdminRewardsPage: React.FC = () => {
     recordId?: string;
     userId?: string;
     userLabel?: string;
+    userEmail?: string | null;
+    userPhone?: string | null;
+    ipAddress?: string;
+    handleOrId?: string;
+    downloadCount?: number;
   } | null>(null);
   const [modalUserIdentifier, setModalUserIdentifier] = useState('');
   const [modalRewardType, setModalRewardType] = useState<RewardType>('watch_pass');
@@ -251,6 +260,16 @@ export const AdminRewardsPage: React.FC = () => {
     setRules((prev) => ({
       ...prev,
       [key]: { ...prev[key], ...patch },
+    }));
+  };
+
+  const handlePopupConfigChange = (patch: Partial<RewardPopupConfig>) => {
+    setRules((prev) => ({
+      ...prev,
+      popupConfig: {
+        ...(prev.popupConfig || DEFAULT_REWARD_POPUP_CONFIG),
+        ...patch,
+      },
     }));
   };
 
@@ -301,6 +320,11 @@ export const AdminRewardsPage: React.FC = () => {
       recordId: row.id,
       userId: row.userId,
       userLabel: row.userName || row.userEmail || row.userPhone || row.userId,
+      userEmail: row.userEmail,
+      userPhone: row.userPhone,
+      ipAddress: row.ipAddress,
+      handleOrId: 'handleOrId' in row ? row.handleOrId : undefined,
+      downloadCount: 'downloadCount' in row ? row.downloadCount : undefined,
     });
     setModalUserIdentifier(row.userEmail || row.userPhone || row.userId);
     setModalRewardType(rType);
@@ -361,7 +385,7 @@ export const AdminRewardsPage: React.FC = () => {
         recordId: row.id,
         userId: row.userId,
       });
-      showToast(res.message || 'Reward plan removed cleanly.', 'info');
+      showToast(res.message || 'Active reward plan deactivated cleanly (record retained).', 'info');
       await loadData(true);
     } catch (err: any) {
       showToast(err?.message || 'Failed to revoke plan.', 'error');
@@ -593,28 +617,47 @@ export const AdminRewardsPage: React.FC = () => {
             </span>
           </div>
 
+          <div
+            style={{
+              ...adminInnerCardStyle(true, 'rgba(56, 189, 248, 0.28)'),
+              backgroundColor: 'rgba(56, 189, 248, 0.08)',
+              fontSize: '12px',
+              color: '#BAE6FD',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <ShieldCheck size={16} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>Permanent Ledger (1 User / IP = 1 Row):</strong> Entries are deduplicated automatically with a cumulative Downloads counter and are never deleted. User details remain strictly read-only; you can only grant, edit plan/expiry, or deactivate active passes.
+            </span>
+          </div>
+
           <div style={{ overflowX: 'auto', width: '100%' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.1)', color: '#9CA3AF', fontSize: '11px', textTransform: 'uppercase' }}>
-                  <th style={{ padding: '10px 12px' }}>User / Visitor</th>
+                  <th style={{ padding: '10px 12px' }}>User / Visitor (Read-Only)</th>
                   <th style={{ padding: '10px 12px' }}>IP Address</th>
+                  <th style={{ padding: '10px 12px' }}>Downloads</th>
                   <th style={{ padding: '10px 12px' }}>Status</th>
                   <th style={{ padding: '10px 12px' }}>Reward Plan &amp; Expiry</th>
-                  <th style={{ padding: '10px 12px' }}>Timestamp (IST)</th>
+                  <th style={{ padding: '10px 12px' }}>Last Activity (IST)</th>
                   <th style={{ padding: '10px 12px' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredDownloadsAndApk.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ padding: '36px 12px', textAlign: 'center', color: '#6B7280' }}>
+                    <td colSpan={7} style={{ padding: '36px 12px', textAlign: 'center', color: '#6B7280' }}>
                       No download or APK reward records match your filter.
                     </td>
                   </tr>
                 ) : (
                   filteredDownloadsAndApk.map((row) => {
                     const isBusy = busyRowId === row.id;
+                    const canDeactivate = row.rewardStatus === 'granted' || row.hasActivePlan;
                     return (
                       <tr key={`${row.recordType}-${row.id}`} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
                         <td style={{ padding: '11px 12px', color: '#FFFFFF' }}>
@@ -633,6 +676,11 @@ export const AdminRewardsPage: React.FC = () => {
                           {row.ipAddress}
                         </td>
                         <td style={{ padding: '11px 12px' }}>
+                          <span style={{ ...adminBadgeStyle('amber'), fontWeight: 900 }}>
+                            {row.downloadCount}
+                          </span>
+                        </td>
+                        <td style={{ padding: '11px 12px' }}>
                           {row.rewardStatus === 'granted' ? (
                             <span style={{ ...adminBadgeStyle('emerald'), display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                               <CheckCircle2 size={11} />
@@ -644,7 +692,7 @@ export const AdminRewardsPage: React.FC = () => {
                               <span>Blocked - IP Limit</span>
                             </span>
                           ) : row.rewardStatus === 'revoked' ? (
-                            <span style={adminBadgeStyle('rose')}>Revoked</span>
+                            <span style={adminBadgeStyle('rose')}>Deactivated / Revoked</span>
                           ) : (
                             <span style={adminBadgeStyle('neutral')}>Downloaded Only</span>
                           )}
@@ -707,32 +755,33 @@ export const AdminRewardsPage: React.FC = () => {
                                 }}
                               >
                                 <Edit2 size={11} />
-                                <span>Edit</span>
+                                <span>Edit Plan</span>
                               </button>
                               <button
                                 type="button"
-                                disabled={isBusy}
+                                disabled={isBusy || !canDeactivate}
                                 onClick={() => void handleRevokeRow(row)}
+                                title={canDeactivate ? 'Deactivate active reward pass without deleting this record' : 'No active reward to deactivate'}
                                 style={{
                                   padding: '5px 8px',
                                   borderRadius: '7px',
-                                  backgroundColor: 'rgba(244, 63, 94, 0.14)',
-                                  border: '1px solid rgba(244, 63, 94, 0.32)',
-                                  color: '#FB7185',
+                                  backgroundColor: canDeactivate ? 'rgba(244, 63, 94, 0.14)' : 'rgba(255, 255, 255, 0.04)',
+                                  border: canDeactivate ? '1px solid rgba(244, 63, 94, 0.32)' : '1px solid rgba(255, 255, 255, 0.08)',
+                                  color: canDeactivate ? '#FB7185' : '#6B7280',
                                   fontSize: '11px',
                                   fontWeight: 800,
-                                  cursor: isBusy ? 'wait' : 'pointer',
+                                  cursor: isBusy ? 'wait' : canDeactivate ? 'pointer' : 'not-allowed',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '4px',
                                 }}
                               >
-                                <Trash2 size={11} />
-                                <span>Remove</span>
+                                <ShieldAlert size={11} />
+                                <span>Deactivate Pass</span>
                               </button>
                             </div>
                           ) : (
-                            <span style={{ color: '#6B7280', fontSize: '11.5px' }}>Guest Only</span>
+                            <span style={{ color: '#6B7280', fontSize: '11.5px' }}>Guest Record</span>
                           )}
                         </td>
                       </tr>
@@ -815,7 +864,7 @@ export const AdminRewardsPage: React.FC = () => {
                           {row.rewardStatus === 'granted' ? (
                             <span style={adminBadgeStyle('emerald')}>Granted</span>
                           ) : (
-                            <span style={adminBadgeStyle('rose')}>Revoked (Handle Locked)</span>
+                            <span style={adminBadgeStyle('rose')}>Deactivated (Handle Locked)</span>
                           )}
                         </td>
                         <td style={{ padding: '11px 12px' }}>
@@ -861,28 +910,40 @@ export const AdminRewardsPage: React.FC = () => {
                                 }}
                               >
                                 <Edit2 size={11} />
-                                <span>Edit</span>
+                                <span>Edit Plan</span>
                               </button>
                               <button
                                 type="button"
-                                disabled={isBusy}
+                                disabled={isBusy || (row.rewardStatus !== 'granted' && !row.hasActivePlan)}
                                 onClick={() => void handleRevokeRow(row)}
+                                title="Deactivate active pass without deleting permanent claim record"
                                 style={{
                                   padding: '5px 8px',
                                   borderRadius: '7px',
-                                  backgroundColor: 'rgba(244, 63, 94, 0.14)',
-                                  border: '1px solid rgba(244, 63, 94, 0.32)',
-                                  color: '#FB7185',
+                                  backgroundColor:
+                                    row.rewardStatus === 'granted' || row.hasActivePlan
+                                      ? 'rgba(244, 63, 94, 0.14)'
+                                      : 'rgba(255, 255, 255, 0.04)',
+                                  border:
+                                    row.rewardStatus === 'granted' || row.hasActivePlan
+                                      ? '1px solid rgba(244, 63, 94, 0.32)'
+                                      : '1px solid rgba(255, 255, 255, 0.08)',
+                                  color:
+                                    row.rewardStatus === 'granted' || row.hasActivePlan ? '#FB7185' : '#6B7280',
                                   fontSize: '11px',
                                   fontWeight: 800,
-                                  cursor: isBusy ? 'wait' : 'pointer',
+                                  cursor: isBusy
+                                    ? 'wait'
+                                    : row.rewardStatus === 'granted' || row.hasActivePlan
+                                      ? 'pointer'
+                                      : 'not-allowed',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '4px',
                                 }}
                               >
-                                <Trash2 size={11} />
-                                <span>Remove</span>
+                                <ShieldAlert size={11} />
+                                <span>Deactivate Pass</span>
                               </button>
                             </div>
                           )}
@@ -913,6 +974,68 @@ export const AdminRewardsPage: React.FC = () => {
               {savingRules ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
               <span>{savingRules ? 'Saving...' : 'Save Reward Settings'}</span>
             </button>
+          </div>
+
+          {/* Popup Display & Timing Controls */}
+          <div
+            style={{
+              ...adminInnerCardStyle(true, 'rgba(56, 189, 248, 0.32)'),
+              backgroundColor: 'rgba(56, 189, 248, 0.06)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Clock size={17} color="#38BDF8" />
+              <div>
+                <div style={{ fontSize: '15px', fontWeight: 800, color: '#FFFFFF' }}>
+                  Popup Display &amp; Timing
+                </div>
+                <div style={{ fontSize: '12px', color: '#9CA3AF' }}>
+                  Control whether reward activation popups stay open until manually closed or auto-close after a set timer.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', alignItems: 'end' }}>
+              <div>
+                <label style={adminLabelStyle}>Close Mode</label>
+                <select
+                  value={(rules.popupConfig || DEFAULT_REWARD_POPUP_CONFIG).closeMode}
+                  onChange={(e) =>
+                    handlePopupConfigChange({
+                      closeMode: e.target.value === 'timer' ? 'timer' : 'manual',
+                    })
+                  }
+                  style={adminInputStyle}
+                >
+                  <option value="manual">Manual Close Only (Recommended — Stays Open)</option>
+                  <option value="timer">Auto-Close After Timer</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={adminLabelStyle}>Auto-Close Seconds (5–60s)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={60}
+                  disabled={(rules.popupConfig || DEFAULT_REWARD_POPUP_CONFIG).closeMode !== 'timer'}
+                  value={(rules.popupConfig || DEFAULT_REWARD_POPUP_CONFIG).autoCloseSeconds}
+                  onChange={(e) =>
+                    handlePopupConfigChange({
+                      autoCloseSeconds: Math.min(60, Math.max(5, parseInt(e.target.value || '15', 10) || 15)),
+                    })
+                  }
+                  style={{
+                    ...adminInputStyle,
+                    opacity: (rules.popupConfig || DEFAULT_REWARD_POPUP_CONFIG).closeMode === 'timer' ? 1 : 0.45,
+                    cursor: (rules.popupConfig || DEFAULT_REWARD_POPUP_CONFIG).closeMode === 'timer' ? 'text' : 'not-allowed',
+                  }}
+                />
+              </div>
+            </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '14px' }}>
@@ -1116,7 +1239,7 @@ export const AdminRewardsPage: React.FC = () => {
               </button>
             </div>
 
-            {planModal.mode === 'add' && (
+            {planModal.mode === 'add' ? (
               <div>
                 <label style={adminLabelStyle}>User Email / Mobile / User ID *</label>
                 <input
@@ -1127,6 +1250,41 @@ export const AdminRewardsPage: React.FC = () => {
                   placeholder="user@gmail.com or 9876543210"
                   style={adminInputStyle}
                 />
+              </div>
+            ) : (
+              <div
+                style={{
+                  ...adminInnerCardStyle(true, 'rgba(255, 255, 255, 0.1)'),
+                  backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                  fontSize: '12px',
+                  color: '#D1D5DB',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '4px',
+                }}
+              >
+                <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#9CA3AF', textTransform: 'uppercase' }}>
+                  User Details (Read-Only)
+                </div>
+                <div>
+                  <strong>User:</strong> {planModal.userLabel || 'Registered User'}
+                </div>
+                {(planModal.userEmail || planModal.userPhone) && (
+                  <div>
+                    <strong>Contact:</strong> {planModal.userEmail || '—'}{planModal.userPhone ? ` • ${planModal.userPhone}` : ''}
+                  </div>
+                )}
+                {planModal.ipAddress && (
+                  <div>
+                    <strong>IP:</strong> <code>{planModal.ipAddress}</code>
+                    {planModal.downloadCount !== undefined ? ` • Downloads: ${planModal.downloadCount}` : ''}
+                  </div>
+                )}
+                {planModal.handleOrId && (
+                  <div>
+                    <strong>Handle/ID:</strong> <code>{planModal.handleOrId}</code>
+                  </div>
+                )}
               </div>
             )}
 

@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { ContentItem } from '../types/content';
-import { openExternalSocialUrl } from '../utils/socials';
 import {
   Gift,
   Sparkles,
@@ -22,11 +21,6 @@ import {
   Percent,
   Crown,
   Tag,
-  ExternalLink,
-  Instagram,
-  Send,
-  Share2,
-  Youtube
 } from 'lucide-react';
 import { generateUpiQrDataUrl } from '../utils/upiQr';
 
@@ -94,7 +88,7 @@ const PASS_DISCOUNT_OPTIONS = [
 ];
 
 export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayContent }) => {
-  const { isAuthenticated, openAuthModal, showToast, user, catalog, watchPassPlans, subscriptionPlans, refreshWatchPassStatus, refreshSubscriptionStatus, syncPurchases } = useApp();
+  const { isAuthenticated, openAuthModal, showToast, user, catalog, watchPassPlans, subscriptionPlans } = useApp();
 
   const liveVipOptions = subscriptionPlans && subscriptionPlans.length > 0
     ? subscriptionPlans.filter(p => p.id !== 'WEEKLY').map(p => ({
@@ -166,50 +160,12 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
     contentItem?: ContentItem;
   } | null>(null);
 
-  // Social Media Rewards & Single Title Credits state
-  const [socialPlatforms, setSocialPlatforms] = useState<Array<{
-    platform: 'instagram' | 'youtube' | 'telegram' | 'facebook';
-    label: string;
-    enabled: boolean;
-    rewardType: string;
-    planId: string;
-    rewardLabel: string;
-    validityDisplay: string;
-    actionUrl: string;
-    claimed: boolean;
-    claimStatus: string | null;
-    handleOrId: string | null;
-  }>>([]);
-  const [availableCredits, setAvailableCredits] = useState<Array<{
-    id: string;
-    sourceType: string;
-    durationValue: number;
-    durationUnit: string;
-  }>>([]);
-  const [socialHandles, setSocialHandles] = useState<Record<string, string>>({});
-  const [claimingSocialPlat, setClaimingSocialPlat] = useState<string | null>(null);
-  const [creditPickerOpen, setCreditPickerOpen] = useState(false);
-  const [creditTitleId, setCreditTitleId] = useState('');
-  const [redeemingCredit, setRedeemingCredit] = useState(false);
-
-  const loadSocialRewards = async () => {
-    if (!isAuthenticated) return;
-    try {
-      const res = await api.rewards.getSocialStatus();
-      if (Array.isArray(res?.platforms)) setSocialPlatforms(res.platforms);
-      if (Array.isArray(res?.availableCredits)) setAvailableCredits(res.availableCredits);
-    } catch {
-      // ignore gracefully
-    }
-  };
-
   const fetchHubData = async () => {
     try {
       setLoading(true);
       const [hubRes, upiCfg] = await Promise.allSettled([
         api.promos.getHub(),
         api.payments.getConfig(),
-        loadSocialRewards(),
       ]);
 
       if (hubRes.status === 'fulfilled' && hubRes.value.success) {
@@ -245,52 +201,6 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
       // Fallback
     } finally {
       setCatalogLoading(false);
-    }
-  };
-
-  const handleClaimSocialTask = async (plat: 'instagram' | 'youtube' | 'telegram' | 'facebook') => {
-    if (!isAuthenticated) {
-      showToast('Please sign in first to claim social rewards.', 'info');
-      openAuthModal();
-      return;
-    }
-    const raw = (socialHandles[plat] || '').trim();
-    if (raw.length < 2) {
-      showToast('Please enter your Username / Handle / Channel ID.', 'error');
-      return;
-    }
-    setClaimingSocialPlat(plat);
-    try {
-      const res = await api.rewards.claimSocial(plat, raw);
-      showToast(res.message || 'Social reward activated!', 'success', 3500);
-      await Promise.allSettled([
-        loadSocialRewards(),
-        refreshWatchPassStatus(),
-        refreshSubscriptionStatus(),
-        syncPurchases(),
-      ]);
-    } catch (err: any) {
-      showToast(err?.message || 'Unable to claim reward.', 'error');
-    } finally {
-      setClaimingSocialPlat(null);
-    }
-  };
-
-  const handleRedeemSingleTitleCredit = async () => {
-    if (!creditTitleId) {
-      showToast('Pick a movie or web series first.', 'error');
-      return;
-    }
-    setRedeemingCredit(true);
-    try {
-      const res = await api.rewards.redeemCredit(creditTitleId);
-      showToast(`"${res.contentTitle}" unlocked with your free reward credit!`, 'success', 3500);
-      setCreditPickerOpen(false);
-      await Promise.allSettled([loadSocialRewards(), syncPurchases()]);
-    } catch (err: any) {
-      showToast(err?.message || 'Unable to redeem title credit.', 'error');
-    } finally {
-      setRedeemingCredit(false);
     }
   };
 
@@ -618,232 +528,6 @@ export const BonusHubPage: React.FC<BonusHubPageProps> = ({ onNavigate, onPlayCo
               </button>
             </div>
           </div>
-
-          {/* Social Media Rewards Section */}
-          {socialPlatforms.filter(p => p.enabled).length > 0 && (
-            <div style={{ marginBottom: '28px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
-                <div>
-                  <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Gift size={18} color="#F5C518" />
-                    <span>Social Media Rewards</span>
-                  </h2>
-                  <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '3px 0 0' }}>
-                    Follow / join our official channels and enter your username/ID once to activate your free reward instantly.
-                  </p>
-                </div>
-                {availableCredits.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreditPickerOpen(prev => !prev);
-                      loadCatalog();
-                    }}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '10px',
-                      backgroundColor: 'rgba(16, 185, 129, 0.16)',
-                      border: '1px solid rgba(16, 185, 129, 0.45)',
-                      color: '#34D399',
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Redeem Free Movie/Series Credit ({availableCredits.length})
-                  </button>
-                )}
-              </div>
-
-              {creditPickerOpen && availableCredits.length > 0 && (
-                <div
-                  style={{
-                    marginBottom: '14px',
-                    padding: '14px',
-                    borderRadius: '12px',
-                    backgroundColor: 'rgba(16, 185, 129, 0.08)',
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '10px',
-                    alignItems: 'center',
-                  }}
-                >
-                  <select
-                    value={creditTitleId}
-                    onChange={(e) => setCreditTitleId(e.target.value)}
-                    style={{
-                      flex: 1,
-                      minWidth: '220px',
-                      padding: '9px 12px',
-                      borderRadius: '9px',
-                      backgroundColor: '#12121A',
-                      border: '1px solid rgba(255, 255, 255, 0.18)',
-                      color: '#FFFFFF',
-                      fontSize: '13px',
-                    }}
-                  >
-                    <option value="">-- Choose Movie or Web Series to Unlock --</option>
-                    {selectableCatalog.slice(0, 120).map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title} ({t.type === 'series' ? 'Series' : 'Movie'})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={redeemingCredit}
-                    onClick={() => void handleRedeemSingleTitleCredit()}
-                    style={{
-                      padding: '9px 16px',
-                      borderRadius: '9px',
-                      backgroundColor: '#34D399',
-                      color: '#042F2E',
-                      fontSize: '12.5px',
-                      fontWeight: 900,
-                      border: 'none',
-                      cursor: redeemingCredit ? 'wait' : 'pointer',
-                    }}
-                  >
-                    {redeemingCredit ? 'Unlocking...' : 'Unlock Selected Title Free'}
-                  </button>
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '12px' }}>
-                {socialPlatforms.filter(p => p.enabled).map((plat) => {
-                  const isBusy = claimingSocialPlat === plat.platform;
-                  const iconColor =
-                    plat.platform === 'instagram'
-                      ? '#F472B6'
-                      : plat.platform === 'youtube'
-                        ? '#F87171'
-                        : plat.platform === 'telegram'
-                          ? '#38BDF8'
-                          : '#60A5FA';
-                  return (
-                    <div
-                      key={plat.platform}
-                      style={{
-                        backgroundColor: 'var(--bg-surface, #12121A)',
-                        border: plat.claimed
-                          ? '1px solid rgba(16, 185, 129, 0.38)'
-                          : '1px solid rgba(255, 255, 255, 0.08)',
-                        borderRadius: '14px',
-                        padding: '14px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '10px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-                          {plat.platform === 'instagram' ? (
-                            <Instagram size={18} color={iconColor} />
-                          ) : plat.platform === 'youtube' ? (
-                            <Youtube size={18} color={iconColor} />
-                          ) : plat.platform === 'telegram' ? (
-                            <Send size={18} color={iconColor} />
-                          ) : (
-                            <Share2 size={18} color={iconColor} />
-                          )}
-                          <div>
-                            <div style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>{plat.label}</div>
-                            <div style={{ fontSize: '11.5px', color: '#FDE047', fontWeight: 700 }}>
-                              {plat.rewardLabel} ({plat.validityDisplay})
-                            </div>
-                          </div>
-                        </div>
-
-                        {plat.actionUrl && (
-                          <a
-                            href={plat.actionUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => openExternalSocialUrl(plat.actionUrl, e)}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '5px 9px',
-                              borderRadius: '8px',
-                              backgroundColor: 'rgba(255, 255, 255, 0.07)',
-                              border: '1px solid rgba(255, 255, 255, 0.14)',
-                              color: '#FFFFFF',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              textDecoration: 'none',
-                            }}
-                          >
-                            <span>Open</span>
-                            <ExternalLink size={11} />
-                          </a>
-                        )}
-                      </div>
-
-                      {plat.claimed ? (
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            color: plat.claimStatus === 'revoked' ? '#FB7185' : '#34D399',
-                          }}
-                        >
-                          <CheckCircle2 size={14} />
-                          <span>
-                            {plat.claimStatus === 'revoked'
-                              ? `Recorded (${plat.handleOrId}) — Revoked`
-                              : `Claimed as ${plat.handleOrId}`}
-                          </span>
-                        </div>
-                      ) : (
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <input
-                            type="text"
-                            value={socialHandles[plat.platform] || ''}
-                            onChange={(e) => setSocialHandles(prev => ({ ...prev, [plat.platform]: e.target.value }))}
-                            placeholder="Username / Handle / ID"
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              padding: '8px 10px',
-                              borderRadius: '8px',
-                              backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                              border: '1px solid rgba(255, 255, 255, 0.14)',
-                              color: '#FFFFFF',
-                              fontSize: '12.5px',
-                              outline: 'none',
-                            }}
-                          />
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleClaimSocialTask(plat.platform)}
-                            style={{
-                              padding: '8px 12px',
-                              borderRadius: '8px',
-                              backgroundColor: '#F5C518',
-                              color: '#09090D',
-                              fontSize: '12px',
-                              fontWeight: 900,
-                              border: 'none',
-                              cursor: isBusy ? 'wait' : 'pointer',
-                              flexShrink: 0,
-                            }}
-                          >
-                            {isBusy ? 'Wait...' : 'Claim'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {/* List of Active / Claimable Promo Cards */}
           <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', margin: '0 0 16px' }}>

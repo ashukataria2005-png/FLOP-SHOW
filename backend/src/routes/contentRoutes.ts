@@ -14,6 +14,7 @@ import { footerConfigService } from '../services/footerConfigService.js';
 import { streamingServersService } from '../services/streamingServersService.js';
 import { customizationConfigService } from '../services/customizationConfigService.js';
 import { planCatalogService } from '../services/planCatalogService.js';
+import { appInstallService } from '../services/appInstallService.js';
 
 export const contentRouter = Router();
 
@@ -379,6 +380,7 @@ contentRouter.get('/settings', async (_req, res, next) => {
         upgradeOfferConfig,
         plansCatalog,
         appBrandingIconUrl,
+        rewardRules,
       ] = await Promise.all([
         adminService.getSettings(),
         footerConfigService.getFooterConfig(),
@@ -390,6 +392,7 @@ contentRouter.get('/settings', async (_req, res, next) => {
         customizationConfigService.getUpgradeOfferConfig(),
         planCatalogService.getAllPlans({ includeInactive: false }),
         customizationConfigService.getAppBrandingIconUrl(),
+        appInstallService.getRewardRules(),
       ]);
       const plansEnabled = settings.plans_enabled !== 'false';
       const rawApkUrl = (settings.apk_download_url || '').trim();
@@ -438,6 +441,7 @@ contentRouter.get('/settings', async (_req, res, next) => {
         startupSplashConfig,
         upgradeOfferConfig,
         plansCatalog,
+        rewardPopupConfig: rewardRules.popupConfig,
       };
     });
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');

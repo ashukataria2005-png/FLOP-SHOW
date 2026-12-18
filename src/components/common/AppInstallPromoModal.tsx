@@ -13,7 +13,7 @@ interface AppInstallPromoModalProps {
 export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
   splashGateActive = false,
 }) => {
-  const { apkDownloadUrl, appBrandingIconUrl } = useApp();
+  const { apkDownloadUrl, appBrandingIconUrl, isApkRewardModalOpen } = useApp();
   const [open, setOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [iconError, setIconError] = useState(false);
@@ -23,7 +23,7 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
     typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
 
   useEffect(() => {
-    if (isApk || isAdminRoute || splashGateActive) {
+    if (isApk || isAdminRoute || splashGateActive || isApkRewardModalOpen) {
       return;
     }
     try {
@@ -35,7 +35,7 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
     }
 
     const timer = window.setTimeout(() => {
-      if (isAndroidApkClient()) return;
+      if (isAndroidApkClient() || isApkRewardModalOpen) return;
       if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) return;
       try {
         if (sessionStorage.getItem(DISMISS_SESSION_KEY) === '1') return;
@@ -44,7 +44,7 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
     }, 5000);
 
     return () => window.clearTimeout(timer);
-  }, [isApk, isAdminRoute, splashGateActive]);
+  }, [isApk, isAdminRoute, splashGateActive, isApkRewardModalOpen]);
 
   const dismissPopup = () => {
     try {
@@ -90,7 +90,7 @@ export const AppInstallPromoModal: React.FC<AppInstallPromoModalProps> = ({
     }
   };
 
-  if (!open || isApk || isAdminRoute || splashGateActive || typeof document === 'undefined') {
+  if (!open || isApk || isAdminRoute || splashGateActive || isApkRewardModalOpen || typeof document === 'undefined') {
     return null;
   }
 

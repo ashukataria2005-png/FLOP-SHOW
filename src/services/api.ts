@@ -700,6 +700,18 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
   };
 }
 
+export type RewardPopupCloseMode = 'manual' | 'timer';
+
+export interface RewardPopupConfig {
+  closeMode: RewardPopupCloseMode;
+  autoCloseSeconds: number;
+}
+
+export const DEFAULT_REWARD_POPUP_CONFIG: RewardPopupConfig = {
+  closeMode: 'manual',
+  autoCloseSeconds: 15,
+};
+
 export interface UnifiedRewardRuleDto {
   enabled: boolean;
   rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
@@ -716,6 +728,7 @@ export interface UnifiedRewardRulesV2Dto {
   youtube: UnifiedRewardRuleDto;
   telegram: UnifiedRewardRuleDto;
   facebook: UnifiedRewardRuleDto;
+  popupConfig?: RewardPopupConfig;
 }
 
 /**
@@ -1124,6 +1137,7 @@ export const api = {
       startupSplashConfig?: StartupSplashConfig;
       upgradeOfferConfig?: UpgradeOfferConfig;
       plansCatalog?: ManagedPlanItem[];
+      rewardPopupConfig?: RewardPopupConfig;
     }> {
       const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
@@ -1153,6 +1167,12 @@ export const api = {
           startupSplashConfig: data?.startupSplashConfig ? { ...DEFAULT_STARTUP_SPLASH, ...data.startupSplashConfig } : DEFAULT_STARTUP_SPLASH,
           upgradeOfferConfig: data?.upgradeOfferConfig ? { ...DEFAULT_UPGRADE_OFFER, ...data.upgradeOfferConfig } : DEFAULT_UPGRADE_OFFER,
           plansCatalog: Array.isArray(data?.plansCatalog) ? data.plansCatalog : undefined,
+          rewardPopupConfig: data?.rewardPopupConfig
+            ? {
+                closeMode: data.rewardPopupConfig.closeMode === 'timer' ? 'timer' : 'manual',
+                autoCloseSeconds: Math.min(60, Math.max(5, Number(data.rewardPopupConfig.autoCloseSeconds) || 15)),
+              }
+            : DEFAULT_REWARD_POPUP_CONFIG,
         };
       } catch {
         // Never overwrite cached startupSplashConfig with DEFAULT_STARTUP_SPLASH on transient timeout/offline errors
@@ -3529,6 +3549,7 @@ export const api = {
           userPhone: string | null;
           ipAddress: string;
           userAgent: string;
+          downloadCount: number;
           rewardStatus: 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only';
           rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
           planId: string | null;
@@ -3713,7 +3734,21 @@ export const api = {
     async getSocialStatus() {
       return request<{
         success: boolean;
-        rules: any;
+        rules: UnifiedRewardRulesV2Dto;
+        popupConfig?: RewardPopupConfig;
+        appInstallTask?: {
+          enabled: boolean;
+          label: string;
+          rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+          planId: string;
+          rewardLabel: string;
+          validityDisplay: string;
+          completed: boolean;
+          status: string | null;
+          grantedAt: string | null;
+          expiresAt: string | null;
+          downloadCount: number;
+        };
         availableCredits: Array<{
           id: string;
           sourceType: string;

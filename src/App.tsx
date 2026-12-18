@@ -51,6 +51,7 @@ const PlansPage = lazyNamed(() => import('./pages/PlansPage'), 'PlansPage');
 const ProfilePage = lazyNamed(() => import('./pages/ProfilePage'), 'ProfilePage');
 const PaymentHistoryPage = lazyNamed(() => import('./pages/PaymentHistoryPage'), 'PaymentHistoryPage');
 const BonusHubPage = lazyNamed(() => import('./pages/BonusHubPage'), 'BonusHubPage');
+const RewardsPage = lazyNamed(() => import('./pages/RewardsPage'), 'RewardsPage');
 const MediaPlayer = lazyNamed(() => import('./components/player/MediaPlayer'), 'MediaPlayer');
 const PlayerShowcase = lazyNamed(() => import('./components/player/PlayerShowcase'), 'PlayerShowcase');
 const CashfreeCallbackPage = lazyNamed(() => import('./pages/CashfreeCallbackPage'), 'CashfreeCallbackPage');
@@ -268,7 +269,10 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   if (cleanPath.startsWith('/admin')) {
     return { tab: 'admin' };
   }
-  if (cleanPath === '/bonus' || cleanPath === '/rewards') {
+  if (cleanPath === '/rewards') {
+    return { tab: 'rewards' };
+  }
+  if (cleanPath === '/bonus' || cleanPath === '/promo-codes') {
     return { tab: 'bonus' };
   }
   if (cleanPath === '/search') {
@@ -443,6 +447,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/administrators';
     case 'admin-security':
       return '/admin/security';
+    case 'rewards':
+      return '/rewards';
     case 'bonus':
       return '/bonus';
     case 'search':
@@ -1157,6 +1163,9 @@ const AppContent: React.FC = () => {
             {currentTab === 'cashfree-callback' && <CashfreeCallbackPage onNavigate={handleNavigate} />}
             {currentTab === 'bonus' && (
               <BonusHubPage onNavigate={handleNavigate} onPlayContent={handleSelectItem} />
+            )}
+            {currentTab === 'rewards' && (
+              <RewardsPage onNavigate={handleNavigate} />
             )}
             {currentTab === 'library' && (
               <LibraryPage onSelectItem={handleSelectItem} onNavigate={handleNavigate} />

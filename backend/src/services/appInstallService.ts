@@ -7,12 +7,19 @@ import { purchaseRepository } from '../repositories/purchaseRepository.js';
 import { SubscriptionPlan, subscriptionRepository } from '../repositories/subscriptionRepository.js';
 import { userRepository } from '../repositories/userRepository.js';
 import { WatchPassPlan, watchPassRepository } from '../repositories/watchPassRepository.js';
+import { invalidateResponseCache } from './responseCacheService.js';
 
 export type SocialRewardPlatform = 'instagram' | 'youtube' | 'telegram' | 'facebook';
 export type RewardSourceKey = 'app_login' | SocialRewardPlatform;
 export type RewardType = 'watch_pass' | 'vip_plan' | 'single_title';
 export type RewardDurationUnit = 'hours' | 'days' | 'months' | 'years';
 export type InstallRewardStatus = 'granted' | 'blocked_ip_limit' | 'revoked';
+export type RewardPopupCloseMode = 'manual' | 'timer';
+
+export interface RewardPopupConfig {
+  closeMode: RewardPopupCloseMode;
+  autoCloseSeconds: number;
+}
 
 export interface UnifiedSourceRule {
   enabled: boolean;
@@ -30,6 +37,7 @@ export interface UnifiedRewardRulesV2 {
   youtube: UnifiedSourceRule;
   telegram: UnifiedSourceRule;
   facebook: UnifiedSourceRule;
+  popupConfig: RewardPopupConfig;
 }
 
 const REWARD_RULES_V2_KEY = 'unified_reward_rules_v2';
@@ -45,12 +53,18 @@ const DEFAULT_SOURCE_RULE: UnifiedSourceRule = {
   actionUrl: '',
 };
 
+export const DEFAULT_POPUP_CONFIG: RewardPopupConfig = {
+  closeMode: 'manual',
+  autoCloseSeconds: 15,
+};
+
 export const DEFAULT_REWARD_RULES_V2: UnifiedRewardRulesV2 = {
   app_login: { ...DEFAULT_SOURCE_RULE },
   instagram: { ...DEFAULT_SOURCE_RULE },
   youtube: { ...DEFAULT_SOURCE_RULE },
   telegram: { ...DEFAULT_SOURCE_RULE },
   facebook: { ...DEFAULT_SOURCE_RULE },
+  popupConfig: { ...DEFAULT_POPUP_CONFIG },
 };
 
 const VALID_WATCH_PASS_PLANS = new Set<WatchPassPlan>([
@@ -310,6 +324,16 @@ function normalizeSourceRule(
   };
 }
 
+function normalizePopupConfig(raw: unknown): RewardPopupConfig {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, any>) : {};
+  const closeMode: RewardPopupCloseMode =
+    String(src.closeMode || '').trim().toLowerCase() === 'timer' ? 'timer' : 'manual';
+  const rawSec = Number(src.autoCloseSeconds);
+  const autoCloseSeconds =
+    Number.isFinite(rawSec) ? Math.min(60, Math.max(5, Math.round(rawSec))) : DEFAULT_POPUP_CONFIG.autoCloseSeconds;
+  return { closeMode, autoCloseSeconds };
+}
+
 function normalizeRewardRulesV2(raw: unknown): UnifiedRewardRulesV2 {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, any>) : {};
   const legacyMaxIp =
@@ -323,6 +347,7 @@ function normalizeRewardRulesV2(raw: unknown): UnifiedRewardRulesV2 {
     youtube: normalizeSourceRule(obj.youtube, 2, DEFAULT_REWARD_RULES_V2.youtube),
     telegram: normalizeSourceRule(obj.telegram, 2, DEFAULT_REWARD_RULES_V2.telegram),
     facebook: normalizeSourceRule(obj.facebook, 2, DEFAULT_REWARD_RULES_V2.facebook),
+    popupConfig: normalizePopupConfig(obj.popupConfig),
   };
 }
 
@@ -498,6 +523,7 @@ export interface ApkInstallRewardOutcome {
   status?: InstallRewardStatus | 'already_evaluated' | 'skipped_admin' | 'skipped_web' | 'disabled';
   expiresAt?: string | null;
   message?: string;
+  popupConfig?: RewardPopupConfig;
 }
 
 export const appInstallService = {
@@ -521,6 +547,7 @@ export const appInstallService = {
       youtube: { ...DEFAULT_REWARD_RULES_V2.youtube },
       telegram: { ...DEFAULT_REWARD_RULES_V2.telegram },
       facebook: { ...DEFAULT_REWARD_RULES_V2.facebook },
+      popupConfig: { ...DEFAULT_POPUP_CONFIG },
     };
   },
 
@@ -534,6 +561,7 @@ export const appInstallService = {
        ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
       [REWARD_RULES_V2_KEY, JSON.stringify(normalized), nowIso]
     );
+    invalidateResponseCache();
     return normalized;
   },
 
@@ -672,6 +700,7 @@ export const appInstallService = {
       status: 'granted',
       expiresAt: granted.expiresAt,
       message: 'Your free reward has been activated!',
+      popupConfig: rules.popupConfig,
     };
   },
 
@@ -766,6 +795,20 @@ export const appInstallService = {
 
   async getSocialRewardStatus(userId?: string | null): Promise<{
     rules: UnifiedRewardRulesV2;
+    popupConfig: RewardPopupConfig;
+    appInstallTask: {
+      enabled: boolean;
+      label: string;
+      rewardType: RewardType;
+      planId: string;
+      rewardLabel: string;
+      validityDisplay: string;
+      completed: boolean;
+      status: string | null;
+      grantedAt: string | null;
+      expiresAt: string | null;
+      downloadCount: number;
+    };
     availableCredits: Array<{
       id: string;
       sourceType: string;
@@ -795,7 +838,7 @@ export const appInstallService = {
   }> {
     await ensureRewardsTables();
     const db = getAdapter();
-    const [rules, socialRowRes, claimsRes, availableCredits] = await Promise.all([
+    const [rules, socialRowRes, claimsRes, availableCredits, apkInstallRes, userDlRes] = await Promise.all([
       this.getRewardRules(),
       db.query(`SELECT value FROM app_settings WHERE key = 'social_links_json' LIMIT 1;`).catch(() => ({ rows: [] })),
       userId
@@ -806,7 +849,38 @@ export const appInstallService = {
           )
         : Promise.resolve({ rows: [] }),
       userId ? this.getUserRewardCredits(userId) : Promise.resolve([]),
+      userId
+        ? db.query(
+            `SELECT status, granted_at, expires_at, pass_type, reward_type, duration_value, duration_unit
+             FROM app_install_rewards WHERE user_id = ? LIMIT 1;`,
+            [userId]
+          )
+        : Promise.resolve({ rows: [] }),
+      userId
+        ? db.query(
+            `SELECT COUNT(*) AS cnt FROM app_download_events WHERE user_id = ?;`,
+            [userId]
+          )
+        : Promise.resolve({ rows: [] }),
     ]);
+
+    const apkRow = (apkInstallRes.rows?.[0] || null) as any;
+    const userDlCount = Number(((userDlRes.rows?.[0] || {}) as { cnt?: unknown }).cnt || 0);
+    const appCfg = rules.app_login;
+    const apkStatus = apkRow?.status ? String(apkRow.status) : null;
+    const appInstallTask = {
+      enabled: appCfg.enabled,
+      label: 'Download & Login on App (APK)',
+      rewardType: appCfg.rewardType,
+      planId: appCfg.planId,
+      rewardLabel: formatRewardLabel(appCfg.rewardType, appCfg.planId),
+      validityDisplay: formatValidityDisplay(appCfg.durationValue, appCfg.durationUnit),
+      completed: apkStatus === 'granted',
+      status: apkStatus,
+      grantedAt: apkRow?.granted_at ? String(apkRow.granted_at) : null,
+      expiresAt: apkRow?.expires_at ? String(apkRow.expires_at) : null,
+      downloadCount: userDlCount,
+    };
 
     let siteSocials: Record<string, string> = {};
     try {
@@ -848,7 +922,7 @@ export const appInstallService = {
       };
     });
 
-    return { rules, availableCredits, platforms };
+    return { rules, popupConfig: rules.popupConfig, appInstallTask, availableCredits, platforms };
   },
 
   async claimSocialReward(params: {
@@ -1188,6 +1262,7 @@ export const appInstallService = {
       userPhone: string | null;
       ipAddress: string;
       userAgent: string;
+      downloadCount: number;
       rewardStatus: 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only';
       rewardType: RewardType;
       planId: string | null;
@@ -1225,128 +1300,226 @@ export const appInstallService = {
     const nowIso = new Date().toISOString();
     const rules = await this.getRewardRules();
 
-    const [dlSummaryRes, rewSummaryRes, socialSummaryRes, apkRewardsRes, socialClaimsRes, downloadsRes] =
-      await Promise.all([
-        db.query(`SELECT COUNT(*) AS total_downloads FROM app_download_events;`),
-        db.query(
-          `SELECT
-             SUM(CASE WHEN status = 'granted' THEN 1 ELSE 0 END) AS total_granted,
-             SUM(CASE WHEN status = 'blocked_ip_limit' THEN 1 ELSE 0 END) AS blocked_ip
-           FROM app_install_rewards;`
-        ),
-        db.query(
-          `SELECT SUM(CASE WHEN status = 'granted' THEN 1 ELSE 0 END) AS total_social_granted
-           FROM social_reward_claims;`
-        ),
-        db.query(
-          `SELECT r.id, r.user_id, r.ip_address, r.pass_type, r.reward_type, r.duration_value, r.duration_unit,
-                  r.granted_at, r.expires_at, r.status,
-                  u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
-                  (
-                    EXISTS(SELECT 1 FROM watch_passes wp WHERE wp.user_id = r.user_id AND wp.status = 'ACTIVE' AND (wp.expires_at IS NULL OR wp.expires_at > ?))
-                    OR EXISTS(SELECT 1 FROM subscriptions sub WHERE sub.user_id = r.user_id AND sub.status = 'ACTIVE' AND (sub.end_date IS NULL OR sub.end_date > ?))
-                    OR EXISTS(SELECT 1 FROM user_reward_credits crd WHERE crd.user_id = r.user_id AND crd.status = 'AVAILABLE')
-                  ) AS has_active_plan
-           FROM app_install_rewards r
-           LEFT JOIN users u ON r.user_id = u.id
-           ORDER BY r.granted_at DESC
-           LIMIT 300;`,
-          [nowIso, nowIso]
-        ),
-        db.query(
-          `SELECT s.id, s.user_id, s.platform, s.handle_or_id, s.pass_type, s.reward_type, s.duration_value, s.duration_unit,
-                  s.ip_address, s.status, s.claimed_at, s.expires_at,
-                  u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
-                  (
-                    EXISTS(SELECT 1 FROM watch_passes wp WHERE wp.user_id = s.user_id AND wp.status = 'ACTIVE' AND (wp.expires_at IS NULL OR wp.expires_at > ?))
-                    OR EXISTS(SELECT 1 FROM subscriptions sub WHERE sub.user_id = s.user_id AND sub.status = 'ACTIVE' AND (sub.end_date IS NULL OR sub.end_date > ?))
-                    OR EXISTS(SELECT 1 FROM user_reward_credits crd WHERE crd.user_id = s.user_id AND crd.status = 'AVAILABLE')
-                  ) AS has_active_plan
-           FROM social_reward_claims s
-           LEFT JOIN users u ON s.user_id = u.id
-           ORDER BY s.claimed_at DESC
-           LIMIT 300;`,
-          [nowIso, nowIso]
-        ),
-        db.query(
-          `SELECT d.id, d.user_id, d.ip_address, d.user_agent, d.created_at,
-                  u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
-                  r.status AS user_reward_status, r.expires_at AS user_reward_expires_at,
-                  r.pass_type AS user_pass_type, r.reward_type AS user_reward_type,
-                  r.duration_value AS user_dur_val, r.duration_unit AS user_dur_unit
-           FROM app_download_events d
-           LEFT JOIN users u ON d.user_id = u.id
-           LEFT JOIN app_install_rewards r ON d.user_id IS NOT NULL AND d.user_id = r.user_id
-           ORDER BY d.created_at DESC
-           LIMIT 300;`
-        ),
-      ]);
+    const [
+      dlSummaryRes,
+      rewSummaryRes,
+      socialSummaryRes,
+      apkRewardsRes,
+      socialClaimsRes,
+      userDownloadsGroupedRes,
+      guestDownloadsGroupedRes,
+    ] = await Promise.all([
+      db.query(`SELECT COUNT(*) AS total_downloads FROM app_download_events;`),
+      db.query(
+        `SELECT
+           SUM(CASE WHEN status = 'granted' THEN 1 ELSE 0 END) AS total_granted,
+           SUM(CASE WHEN status = 'blocked_ip_limit' THEN 1 ELSE 0 END) AS blocked_ip
+         FROM app_install_rewards;`
+      ),
+      db.query(
+        `SELECT SUM(CASE WHEN status = 'granted' THEN 1 ELSE 0 END) AS total_social_granted
+         FROM social_reward_claims;`
+      ),
+      db.query(
+        `SELECT r.id, r.user_id, r.ip_address, r.pass_type, r.reward_type, r.duration_value, r.duration_unit,
+                r.granted_at, r.expires_at, r.status,
+                u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
+                (
+                  EXISTS(SELECT 1 FROM watch_passes wp WHERE wp.user_id = r.user_id AND wp.status = 'ACTIVE' AND (wp.expires_at IS NULL OR wp.expires_at > ?))
+                  OR EXISTS(SELECT 1 FROM subscriptions sub WHERE sub.user_id = r.user_id AND sub.status = 'ACTIVE' AND (sub.end_date IS NULL OR sub.end_date > ?))
+                  OR EXISTS(SELECT 1 FROM user_reward_credits crd WHERE crd.user_id = r.user_id AND crd.status = 'AVAILABLE')
+                ) AS has_active_plan
+         FROM app_install_rewards r
+         LEFT JOIN users u ON r.user_id = u.id
+         ORDER BY r.granted_at DESC
+         LIMIT 500;`,
+        [nowIso, nowIso]
+      ),
+      db.query(
+        `SELECT s.id, s.user_id, s.platform, s.handle_or_id, s.pass_type, s.reward_type, s.duration_value, s.duration_unit,
+                s.ip_address, s.status, s.claimed_at, s.expires_at,
+                u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
+                (
+                  EXISTS(SELECT 1 FROM watch_passes wp WHERE wp.user_id = s.user_id AND wp.status = 'ACTIVE' AND (wp.expires_at IS NULL OR wp.expires_at > ?))
+                  OR EXISTS(SELECT 1 FROM subscriptions sub WHERE sub.user_id = s.user_id AND sub.status = 'ACTIVE' AND (sub.end_date IS NULL OR sub.end_date > ?))
+                  OR EXISTS(SELECT 1 FROM user_reward_credits crd WHERE crd.user_id = s.user_id AND crd.status = 'AVAILABLE')
+                ) AS has_active_plan
+         FROM social_reward_claims s
+         LEFT JOIN users u ON s.user_id = u.id
+         ORDER BY s.claimed_at DESC
+         LIMIT 500;`,
+        [nowIso, nowIso]
+      ),
+      db.query(
+        `SELECT d.user_id,
+                COUNT(*) AS download_count,
+                MAX(d.created_at) AS last_download_at,
+                MAX(d.ip_address) AS last_ip,
+                MAX(d.user_agent) AS last_ua,
+                u.name AS user_name,
+                u.email AS user_email,
+                u.phone AS user_phone
+         FROM app_download_events d
+         LEFT JOIN users u ON d.user_id = u.id
+         WHERE d.user_id IS NOT NULL AND d.user_id <> ''
+         GROUP BY d.user_id, u.name, u.email, u.phone
+         ORDER BY last_download_at DESC
+         LIMIT 500;`
+      ),
+      db.query(
+        `SELECT d.ip_address,
+                COUNT(*) AS download_count,
+                MAX(d.created_at) AS last_download_at,
+                MAX(d.user_agent) AS last_ua
+         FROM app_download_events d
+         WHERE d.user_id IS NULL OR d.user_id = ''
+         GROUP BY d.ip_address
+         ORDER BY last_download_at DESC
+         LIMIT 500;`
+      ),
+    ]);
 
     const dlRow = (dlSummaryRes.rows?.[0] || {}) as Record<string, unknown>;
     const rewRow = (rewSummaryRes.rows?.[0] || {}) as Record<string, unknown>;
     const socRow = (socialSummaryRes.rows?.[0] || {}) as Record<string, unknown>;
 
-    const apkRows = (apkRewardsRes.rows as any[]).map((r) => {
+    const userDlStatsMap = new Map<
+      string,
+      {
+        downloadCount: number;
+        lastDownloadAt: string;
+        lastIp: string;
+        lastUa: string;
+        userName: string | null;
+        userEmail: string | null;
+        userPhone: string | null;
+      }
+    >();
+    for (const row of userDownloadsGroupedRes.rows as any[]) {
+      const uid = String(row.user_id || '').trim();
+      if (!uid) continue;
+      userDlStatsMap.set(uid, {
+        downloadCount: Number(row.download_count || 0),
+        lastDownloadAt: String(row.last_download_at || ''),
+        lastIp: String(row.last_ip || 'unknown'),
+        lastUa: String(row.last_ua || ''),
+        userName: row.user_name ? String(row.user_name) : null,
+        userEmail: row.user_email ? String(row.user_email) : null,
+        userPhone: row.user_phone ? String(row.user_phone) : null,
+      });
+    }
+
+    // Deduplicate strictly: 1 registered userId = 1 row; 1 guest IP = 1 row
+    const seenUserIds = new Set<string>();
+    const combinedRows: Array<{
+      id: string;
+      recordType: 'app_install' | 'download';
+      userId: string | null;
+      userName: string | null;
+      userEmail: string | null;
+      userPhone: string | null;
+      ipAddress: string;
+      userAgent: string;
+      downloadCount: number;
+      rewardStatus: 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only';
+      rewardType: RewardType;
+      planId: string | null;
+      rewardLabel: string | null;
+      durationValue: number | null;
+      durationUnit: RewardDurationUnit | null;
+      hasActivePlan: boolean;
+      createdAt: string;
+      expiresAt: string | null;
+    }> = [];
+
+    for (const r of apkRewardsRes.rows as any[]) {
+      const uid = r.user_id ? String(r.user_id) : '';
+      if (!uid || seenUserIds.has(uid)) continue;
+      seenUserIds.add(uid);
+      const dlStats = userDlStatsMap.get(uid);
       const rType = coerceRewardType(r.reward_type);
       const pId = r.pass_type ? String(r.pass_type) : 'PASS_24H';
-      return {
+      const grantedAt = String(r.granted_at || '');
+      const latestTs =
+        dlStats?.lastDownloadAt && dlStats.lastDownloadAt > grantedAt ? dlStats.lastDownloadAt : grantedAt;
+
+      combinedRows.push({
         id: String(r.id),
-        recordType: 'app_install' as const,
-        userId: r.user_id ? String(r.user_id) : null,
-        userName: r.user_name ? String(r.user_name) : null,
-        userEmail: r.user_email ? String(r.user_email) : null,
-        userPhone: r.user_phone ? String(r.user_phone) : null,
-        ipAddress: String(r.ip_address || 'unknown'),
-        userAgent: 'Android APK',
-        rewardStatus: (r.status === 'blocked_ip_limit'
-          ? 'blocked_ip_limit'
-          : r.status === 'revoked'
-            ? 'revoked'
-            : 'granted') as 'granted' | 'blocked_ip_limit' | 'revoked',
+        recordType: 'app_install',
+        userId: uid,
+        userName: r.user_name ? String(r.user_name) : dlStats?.userName || null,
+        userEmail: r.user_email ? String(r.user_email) : dlStats?.userEmail || null,
+        userPhone: r.user_phone ? String(r.user_phone) : dlStats?.userPhone || null,
+        ipAddress: String(r.ip_address || dlStats?.lastIp || 'unknown'),
+        userAgent: dlStats?.lastUa || 'Android APK',
+        downloadCount: dlStats ? dlStats.downloadCount : 0,
+        rewardStatus:
+          r.status === 'blocked_ip_limit'
+            ? 'blocked_ip_limit'
+            : r.status === 'revoked'
+              ? 'revoked'
+              : 'granted',
         rewardType: rType,
         planId: pId,
         rewardLabel: formatRewardLabel(rType, pId),
         durationValue: Number(r.duration_value || 24),
         durationUnit: coerceDurationUnit(r.duration_unit || 'hours'),
         hasActivePlan: Boolean(r.has_active_plan),
-        createdAt: String(r.granted_at || ''),
+        createdAt: latestTs,
         expiresAt: r.expires_at ? String(r.expires_at) : null,
-      };
-    });
+      });
+    }
 
-    const downloadRows = (downloadsRes.rows as any[]).map((d) => {
-      const rType = coerceRewardType(d.user_reward_type);
-      const pId = d.user_pass_type ? String(d.user_pass_type) : null;
-      return {
-        id: String(d.id),
-        recordType: 'download' as const,
-        userId: d.user_id ? String(d.user_id) : null,
-        userName: d.user_name ? String(d.user_name) : null,
-        userEmail: d.user_email ? String(d.user_email) : null,
-        userPhone: d.user_phone ? String(d.user_phone) : null,
-        ipAddress: String(d.ip_address || 'unknown'),
-        userAgent: String(d.user_agent || ''),
-        rewardStatus: (d.user_reward_status === 'granted'
-          ? 'granted'
-          : d.user_reward_status === 'blocked_ip_limit'
-            ? 'blocked_ip_limit'
-            : d.user_reward_status === 'revoked'
-              ? 'revoked'
-              : 'download_only') as 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only',
-        rewardType: rType,
-        planId: pId,
-        rewardLabel: pId ? formatRewardLabel(rType, pId) : null,
-        durationValue: d.user_dur_val ? Number(d.user_dur_val) : null,
-        durationUnit: d.user_dur_unit ? coerceDurationUnit(d.user_dur_unit) : null,
+    for (const [uid, dlStats] of userDlStatsMap.entries()) {
+      if (seenUserIds.has(uid)) continue;
+      seenUserIds.add(uid);
+      combinedRows.push({
+        id: `dl_user_${uid}`,
+        recordType: 'download',
+        userId: uid,
+        userName: dlStats.userName,
+        userEmail: dlStats.userEmail,
+        userPhone: dlStats.userPhone,
+        ipAddress: dlStats.lastIp,
+        userAgent: dlStats.lastUa,
+        downloadCount: dlStats.downloadCount,
+        rewardStatus: 'download_only',
+        rewardType: 'watch_pass',
+        planId: null,
+        rewardLabel: null,
+        durationValue: null,
+        durationUnit: null,
         hasActivePlan: false,
-        createdAt: String(d.created_at || ''),
-        expiresAt: d.user_reward_expires_at ? String(d.user_reward_expires_at) : null,
-      };
-    });
+        createdAt: dlStats.lastDownloadAt,
+        expiresAt: null,
+      });
+    }
 
-    const downloadAndApkRecords = [...apkRows, ...downloadRows].sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt)
-    );
+    for (const g of guestDownloadsGroupedRes.rows as any[]) {
+      const ip = String(g.ip_address || 'unknown');
+      combinedRows.push({
+        id: `dl_guest_${ip}`,
+        recordType: 'download',
+        userId: null,
+        userName: null,
+        userEmail: null,
+        userPhone: null,
+        ipAddress: ip,
+        userAgent: String(g.last_ua || ''),
+        downloadCount: Number(g.download_count || 1),
+        rewardStatus: 'download_only',
+        rewardType: 'watch_pass',
+        planId: null,
+        rewardLabel: null,
+        durationValue: null,
+        durationUnit: null,
+        hasActivePlan: false,
+        createdAt: String(g.last_download_at || ''),
+        expiresAt: null,
+      });
+    }
+
+    const downloadAndApkRecords = combinedRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
     const socialClaimRecords = (socialClaimsRes.rows as any[]).map((s) => {
       const plat = String(s.platform || 'instagram') as SocialRewardPlatform;

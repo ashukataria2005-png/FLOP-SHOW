@@ -139,14 +139,14 @@ const navGroups: NavGroup[] = [
       { id: 'admin-pricing', label: 'Plans & Pricing', icon: Tag, permission: 'monetization' }
     ]
   },
-  // 7. Bonus & Promo Codes
+  // 7. Promo Codes (strictly separated from Rewards & Social)
   {
     id: 'group-promos',
-    title: 'PROMOS & REWARDS',
+    title: 'PROMO CODES',
     icon: Gift,
     permission: 'promos',
     items: [
-      { id: 'admin-promos', label: 'Bonus & Promo Codes', icon: Gift, permission: 'promos' }
+      { id: 'admin-promos', label: 'Promo Codes', icon: Gift, permission: 'promos' }
     ]
   },
   // 8. Analytics & Access Passes

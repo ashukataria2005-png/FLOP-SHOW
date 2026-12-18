@@ -13,7 +13,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { api } from '../../services/api';
+import { api, RewardPopupConfig } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { openExternalSocialUrl } from '../../utils/socials';
 
@@ -70,6 +70,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
     isApkRewardModalOpen,
     apkRewardMessage,
     apkRewardMeta,
+    rewardPopupConfig,
     closeApkRewardModal,
     refreshWatchPassStatus,
     refreshSubscriptionStatus,
@@ -81,6 +82,13 @@ export const ApkRewardCelebrationModal: React.FC = () => {
   const [platforms, setPlatforms] = useState<SocialPlatformCard[]>([]);
   const [handles, setHandles] = useState<Record<string, string>>({});
   const [claimingPlatform, setClaimingPlatform] = useState<string | null>(null);
+  const [livePopupConfig, setLivePopupConfig] = useState<RewardPopupConfig>(rewardPopupConfig);
+  const [countdownSeconds, setCountdownSeconds] = useState<number | null>(null);
+  const [socialBannerMsg, setSocialBannerMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLivePopupConfig(apkRewardMeta?.popupConfig || rewardPopupConfig);
+  }, [apkRewardMeta, rewardPopupConfig]);
 
   const loadSocialTasks = async () => {
     setLoading(true);
@@ -88,6 +96,9 @@ export const ApkRewardCelebrationModal: React.FC = () => {
       const res = await api.rewards.getSocialStatus();
       if (Array.isArray(res?.platforms)) {
         setPlatforms(res.platforms);
+      }
+      if (res?.popupConfig) {
+        setLivePopupConfig(res.popupConfig);
       }
     } catch {
       // ignore cleanly
@@ -98,13 +109,46 @@ export const ApkRewardCelebrationModal: React.FC = () => {
 
   useEffect(() => {
     if (isApkRewardModalOpen) {
+      setSocialBannerMsg(null);
       void loadSocialTasks();
+    } else {
+      setCountdownSeconds(null);
     }
   }, [isApkRewardModalOpen]);
+
+  // Honor Admin Popup Timing config: Manual Close Only (default) OR Auto-Close After Timer
+  useEffect(() => {
+    if (!isApkRewardModalOpen) {
+      setCountdownSeconds(null);
+      return;
+    }
+    if (livePopupConfig.closeMode !== 'timer') {
+      setCountdownSeconds(null);
+      return;
+    }
+    const total = Math.min(60, Math.max(5, Number(livePopupConfig.autoCloseSeconds) || 15));
+    setCountdownSeconds(total);
+
+    const interval = window.setInterval(() => {
+      setCountdownSeconds((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          closeApkRewardModal();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [isApkRewardModalOpen, livePopupConfig.closeMode, livePopupConfig.autoCloseSeconds]);
 
   if (!isApkRewardModalOpen || typeof document === 'undefined') {
     return null;
   }
+
+  const isManualOnly = livePopupConfig.closeMode !== 'timer';
 
   const handleClaim = async (plat: SocialPlatformCard['platform']) => {
     const raw = (handles[plat] || '').trim();
@@ -115,7 +159,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
     setClaimingPlatform(plat);
     try {
       const res = await api.rewards.claimSocial(plat, raw);
-      showToast(res.message || 'Reward activated!', 'success', 3500);
+      setSocialBannerMsg(res.message || 'Social reward activated!');
       await Promise.allSettled([
         loadSocialTasks(),
         refreshWatchPassStatus(),
@@ -138,7 +182,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-label="Free Reward Activated"
-      onClick={closeApkRewardModal}
+      onClick={isManualOnly ? undefined : closeApkRewardModal}
       style={{
         position: 'fixed',
         inset: 0,
@@ -267,9 +311,45 @@ export const ApkRewardCelebrationModal: React.FC = () => {
 
         {/* Social Media Rewards Section */}
         <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ fontSize: '12px', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Social Media Rewards
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Social Media Rewards
+            </div>
+            {!isManualOnly && countdownSeconds !== null && (
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#9CA3AF',
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                }}
+              >
+                Closing in {countdownSeconds}s
+              </span>
+            )}
           </div>
+
+          {socialBannerMsg && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+                color: '#34D399',
+                fontSize: '12.5px',
+                fontWeight: 800,
+              }}
+            >
+              <CheckCircle2 size={15} />
+              <span>{socialBannerMsg}</span>
+            </div>
+          )}
 
           {loading ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '24px 0', color: '#9CA3AF', fontSize: '13px' }}>
@@ -428,7 +508,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
             cursor: 'pointer',
           }}
         >
-          Start Watching Now
+          Got it • Close
         </button>
       </div>
     </div>,

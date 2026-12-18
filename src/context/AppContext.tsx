@@ -28,6 +28,8 @@ import {
   tokenStorage,
   API_BASE_URL,
   setClientContentRevision,
+  RewardPopupConfig,
+  DEFAULT_REWARD_POPUP_CONFIG,
 } from '../services/api';
 import { saveSocials, SocialLinks } from '../utils/socials';
 import {
@@ -239,8 +241,8 @@ interface AppContextType {
   // User & Auth
   user: User;
   isAuthenticated: boolean;
-  login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { phone?: string | null; is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null; appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null } }) => void;
-  signup: (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null, appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null }) => void;
+  login: (userId: string, name: string, email: string, role?: 'USER' | 'ADMIN', walletBalance?: number, extraFields?: { phone?: string | null; is_super_admin?: boolean; permissions?: string[]; status?: 'ACTIVE' | 'SUSPENDED'; last_login_at?: string | null; appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null; rewardLabel?: string; validityDisplay?: string; rewardType?: string; popupConfig?: RewardPopupConfig } }) => void;
+  signup: (userId: string, name: string, email: string, serverWalletBalance?: number, phone?: string | null, appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null; rewardLabel?: string; validityDisplay?: string; rewardType?: string; popupConfig?: RewardPopupConfig }) => void;
   logout: () => void;
   logoutAllDevices: () => Promise<void>;
   updateProfile: (name: string, email: string, phone?: string | null) => void;
@@ -326,7 +328,9 @@ interface AppContextType {
     validityDisplay?: string;
     rewardType?: string;
     expiresAt?: string | null;
+    popupConfig?: RewardPopupConfig;
   } | null;
+  rewardPopupConfig: RewardPopupConfig;
   openApkRewardModal: (
     message?: string,
     meta?: {
@@ -334,6 +338,7 @@ interface AppContextType {
       validityDisplay?: string;
       rewardType?: string;
       expiresAt?: string | null;
+      popupConfig?: RewardPopupConfig;
     } | null
   ) => void;
   closeApkRewardModal: () => void;
@@ -600,7 +605,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     validityDisplay?: string;
     rewardType?: string;
     expiresAt?: string | null;
+    popupConfig?: RewardPopupConfig;
   } | null>(null);
+  const [rewardPopupConfig, setRewardPopupConfig] = useState<RewardPopupConfig>(() =>
+    loadFromStorage<RewardPopupConfig>('flopshow_reward_popup_cfg_v1', DEFAULT_REWARD_POPUP_CONFIG)
+  );
   const [plansCatalog, setPlansCatalog] = useState<ManagedPlanItem[]>(() =>
     loadFromStorage<ManagedPlanItem[]>('flopshow_plans_catalog_v1', [])
   );
@@ -613,8 +622,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       validityDisplay?: string;
       rewardType?: string;
       expiresAt?: string | null;
+      popupConfig?: RewardPopupConfig;
     } | null
   ) => {
+    if (meta?.popupConfig) {
+      setRewardPopupConfig(meta.popupConfig);
+      saveToStorage('flopshow_reward_popup_cfg_v1', meta.popupConfig);
+    }
     setApkRewardMessage(message || 'Your free reward has been activated!');
     setApkRewardMeta(meta || null);
     setIsApkRewardModalOpen(true);
@@ -650,7 +664,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     socialLinks?: Partial<SocialLinks>;
     upgradeOfferConfig?: UpgradeOfferConfig;
     plansCatalog?: ManagedPlanItem[];
+    rewardPopupConfig?: RewardPopupConfig;
   }) => {
+    if (pub.rewardPopupConfig) {
+      setRewardPopupConfig(pub.rewardPopupConfig);
+      saveToStorage('flopshow_reward_popup_cfg_v1', pub.rewardPopupConfig);
+    }
     if (typeof pub.appBrandingIconUrl === 'string') {
       setAppBrandingIconUrl(pub.appBrandingIconUrl);
     }
@@ -1531,7 +1550,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (appInstallReward?.granted) {
                 const msg =
                   appInstallReward.message || 'Your free reward has been activated!';
-                showToast(msg, 'success', 3200);
                 openApkRewardModal(msg, appInstallReward);
               }
             }
@@ -2122,6 +2140,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         rewardLabel?: string;
         validityDisplay?: string;
         rewardType?: string;
+        popupConfig?: RewardPopupConfig;
       };
     }
   ) => {
@@ -2182,7 +2201,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (extraFields?.appInstallReward?.granted) {
       const rewardMsg =
         extraFields.appInstallReward.message || 'Your free reward has been activated!';
-      showToast(rewardMsg, 'success', 3200);
       openApkRewardModal(rewardMsg, extraFields.appInstallReward);
       void refreshSubscriptionStatus();
       void refreshWatchPassStatus();
@@ -2210,6 +2228,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       rewardLabel?: string;
       validityDisplay?: string;
       rewardType?: string;
+      popupConfig?: RewardPopupConfig;
     }
   ) => {
     login(userId, name, email, 'USER', serverWalletBalance, {
@@ -3126,7 +3145,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPurchaseTarget(null);
     setIsUpgradeOfferOpen(false);
     setIsRequestModalOpen(false);
-    setIsApkRewardModalOpen(false);
     setIsInlinePlayerActive(false);
     if (activeMediaSource) {
       closePlayer();
@@ -3217,6 +3235,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isApkRewardModalOpen,
         apkRewardMessage,
         apkRewardMeta,
+        rewardPopupConfig,
         openApkRewardModal,
         closeApkRewardModal,
         plansCatalog,

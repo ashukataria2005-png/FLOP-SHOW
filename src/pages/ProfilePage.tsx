@@ -714,7 +714,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
             }}
           >
             <button
-              onClick={() => onNavigate('bonus')}
+              onClick={() => onNavigate('rewards')}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -727,7 +727,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, initialSec
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <Sparkles size={17} color="var(--brand-gold)" />
-                <span style={{ fontSize: '14px', fontWeight: 600 }}>Bonus &amp; Social Rewards</span>
+                <span style={{ fontSize: '14px', fontWeight: 600 }}>Rewards</span>
               </div>
               <ChevronRight size={17} color="var(--text-muted)" />
             </button>

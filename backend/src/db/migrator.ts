@@ -1229,7 +1229,58 @@ async function runPostgresMigrations(): Promise<MigrationResult> {
       }
     }
 
-    return { applied: appliedNow, total: 23 };
+    // 24. Unified Reward Rules v2 & Single Title Reward Credits
+    const rewardsV2Version = '029';
+    const checkRewardsV2 = await client.query(
+      'SELECT version FROM schema_migrations WHERE version = $1',
+      [rewardsV2Version]
+    );
+    if (checkRewardsV2.rowCount === 0) {
+      console.log('[PostgreSQL] Applying migration: 029_reward_credits_and_v2_rules...');
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS user_reward_credits (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            source_type TEXT NOT NULL DEFAULT 'admin_manual',
+            source_ref_id TEXT DEFAULT NULL,
+            status TEXT NOT NULL DEFAULT 'AVAILABLE',
+            redeemed_content_id TEXT DEFAULT NULL,
+            duration_value INTEGER NOT NULL DEFAULT 30,
+            duration_unit TEXT NOT NULL DEFAULT 'days',
+            expires_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL,
+            redeemed_at TEXT DEFAULT NULL
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_user_reward_credits_user_status
+            ON user_reward_credits(user_id, status);
+
+          ALTER TABLE app_install_rewards ADD COLUMN IF NOT EXISTS reward_type TEXT NOT NULL DEFAULT 'watch_pass';
+          ALTER TABLE app_install_rewards ADD COLUMN IF NOT EXISTS duration_value INTEGER NOT NULL DEFAULT 24;
+          ALTER TABLE app_install_rewards ADD COLUMN IF NOT EXISTS duration_unit TEXT NOT NULL DEFAULT 'hours';
+          ALTER TABLE app_install_rewards ADD COLUMN IF NOT EXISTS grant_ref_id TEXT DEFAULT NULL;
+
+          ALTER TABLE social_reward_claims ADD COLUMN IF NOT EXISTS reward_type TEXT NOT NULL DEFAULT 'watch_pass';
+          ALTER TABLE social_reward_claims ADD COLUMN IF NOT EXISTS duration_value INTEGER NOT NULL DEFAULT 24;
+          ALTER TABLE social_reward_claims ADD COLUMN IF NOT EXISTS duration_unit TEXT NOT NULL DEFAULT 'hours';
+          ALTER TABLE social_reward_claims ADD COLUMN IF NOT EXISTS grant_ref_id TEXT DEFAULT NULL;
+
+          INSERT INTO schema_migrations (version, name, applied_at)
+          VALUES ('${rewardsV2Version}', '029_reward_credits_and_v2_rules.sql', NOW()::TEXT)
+          ON CONFLICT (version) DO NOTHING;
+        `);
+        await client.query('COMMIT');
+        appliedNow.push('029_reward_credits_and_v2_rules.sql');
+        console.log('✓ [PostgreSQL] Migration 029_reward_credits_and_v2_rules applied.');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { applied: appliedNow, total: 24 };
   } finally {
     client.release();
     await pool.end();

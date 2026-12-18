@@ -726,6 +726,23 @@ export function createServer(): Express {
     }
   });
 
+  app.post('/api/rewards/redeem-credit', requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const contentId = String(req.body?.contentId || '').trim();
+      if (!contentId) {
+        res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'contentId is required.' } });
+        return;
+      }
+      const result = await appInstallService.redeemSingleTitleCredit({
+        userId: req.user!.id,
+        contentId,
+      });
+      res.json({ success: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Dynamic Web Favicon / PWA App Icon endpoint (reflects Admin uploaded icon immediately)
   const DEFAULT_APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#F5A623"/><rect x="96" y="96" width="320" height="320" rx="48" fill="#121212"/><rect x="128" y="128" width="64" height="48" rx="12" fill="#F5A623"/><rect x="128" y="232" width="64" height="48" rx="12" fill="#F5A623"/><rect x="128" y="336" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="128" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="232" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="336" width="64" height="48" rx="12" fill="#F5A623"/><rect x="208" y="160" width="96" height="192" rx="16" fill="#F5A623"/></svg>`;
 

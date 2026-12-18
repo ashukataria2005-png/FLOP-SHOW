@@ -1123,17 +1123,68 @@ adminRouter.put('/rewards/rules', requireAuth, requireAdmin, async (req, res, ne
 
 adminRouter.post('/rewards/manual-grant', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { userIdentifier, passType, note } = req.body || {};
+    const {
+      userIdentifier,
+      rewardType,
+      planId,
+      passType,
+      durationValue,
+      durationUnit,
+      contentId,
+      note,
+    } = req.body || {};
     const granted = await appInstallService.adminManualGrantReward({
       userIdentifier,
+      rewardType,
+      planId,
       passType,
+      durationValue,
+      durationUnit,
+      contentId,
       adminId: req.user?.id || 'ADMIN',
       note,
     });
     res.json({
       success: true,
-      message: `Activated ${granted.passType} Watchpass for ${granted.userEmail}.`,
+      message: `Activated ${granted.planId} (${granted.rewardType}) for ${granted.userEmail}.`,
       granted,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/rewards/edit-plan', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const {
+      recordType,
+      recordId,
+      userId,
+      rewardType,
+      planId,
+      durationValue,
+      durationUnit,
+      contentId,
+    } = req.body || {};
+    if (!userId || typeof userId !== 'string') {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'userId is required to edit plan.' } });
+      return;
+    }
+    const edited = await appInstallService.adminEditUserRewardPlan({
+      recordType,
+      recordId,
+      userId,
+      rewardType,
+      planId,
+      durationValue,
+      durationUnit,
+      contentId,
+      adminId: req.user?.id || 'ADMIN',
+    });
+    res.json({
+      success: true,
+      message: `Updated active reward plan to ${edited.planId}.`,
+      edited,
     });
   } catch (err) {
     next(err);
@@ -1155,7 +1206,7 @@ adminRouter.post('/rewards/revoke', requireAuth, requireAdmin, async (req: Authe
     });
     res.json({
       success: true,
-      message: `Bonus Watchpass revoked (${result.revokedPassesCount} active pass${result.revokedPassesCount === 1 ? '' : 'es'} expired).`,
+      message: `Bonus reward revoked (${result.revokedPassesCount} active entitlement${result.revokedPassesCount === 1 ? '' : 's'} deactivated).`,
       ...result,
     });
   } catch (err) {

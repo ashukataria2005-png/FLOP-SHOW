@@ -321,7 +321,21 @@ interface AppContextType {
   closeRequestModal: () => void;
   isApkRewardModalOpen: boolean;
   apkRewardMessage: string;
-  openApkRewardModal: (message?: string) => void;
+  apkRewardMeta: {
+    rewardLabel?: string;
+    validityDisplay?: string;
+    rewardType?: string;
+    expiresAt?: string | null;
+  } | null;
+  openApkRewardModal: (
+    message?: string,
+    meta?: {
+      rewardLabel?: string;
+      validityDisplay?: string;
+      rewardType?: string;
+      expiresAt?: string | null;
+    } | null
+  ) => void;
   closeApkRewardModal: () => void;
   plansCatalog: ManagedPlanItem[];
   isInlinePlayerActive: boolean;
@@ -580,14 +594,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isUpgradeOfferOpen, setIsUpgradeOfferOpen] = useState(false);
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
   const [isApkRewardModalOpen, setIsApkRewardModalOpen] = useState(false);
-  const [apkRewardMessage, setApkRewardMessage] = useState('Your free 24hr watch pass has been activated!');
+  const [apkRewardMessage, setApkRewardMessage] = useState('Your free reward has been activated!');
+  const [apkRewardMeta, setApkRewardMeta] = useState<{
+    rewardLabel?: string;
+    validityDisplay?: string;
+    rewardType?: string;
+    expiresAt?: string | null;
+  } | null>(null);
   const [plansCatalog, setPlansCatalog] = useState<ManagedPlanItem[]>(() =>
     loadFromStorage<ManagedPlanItem[]>('flopshow_plans_catalog_v1', [])
   );
   const [isInlinePlayerActive, setIsInlinePlayerActive] = useState(false);
 
-  const openApkRewardModal = (message?: string) => {
-    setApkRewardMessage(message || 'Your free 24hr watch pass has been activated!');
+  const openApkRewardModal = (
+    message?: string,
+    meta?: {
+      rewardLabel?: string;
+      validityDisplay?: string;
+      rewardType?: string;
+      expiresAt?: string | null;
+    } | null
+  ) => {
+    setApkRewardMessage(message || 'Your free reward has been activated!');
+    setApkRewardMeta(meta || null);
     setIsApkRewardModalOpen(true);
   };
   const closeApkRewardModal = () => {
@@ -1501,9 +1530,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               ]).catch(() => { });
               if (appInstallReward?.granted) {
                 const msg =
-                  appInstallReward.message || 'Your free 24hr watch pass has been activated!';
+                  appInstallReward.message || 'Your free reward has been activated!';
                 showToast(msg, 'success', 3200);
-                openApkRewardModal(msg);
+                openApkRewardModal(msg, appInstallReward);
               }
             }
           })
@@ -2086,7 +2115,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       permissions?: string[];
       status?: 'ACTIVE' | 'SUSPENDED';
       last_login_at?: string | null;
-      appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null };
+      appInstallReward?: {
+        granted?: boolean;
+        message?: string;
+        expiresAt?: string | null;
+        rewardLabel?: string;
+        validityDisplay?: string;
+        rewardType?: string;
+      };
     }
   ) => {
     const initials = name.trim().split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
@@ -2145,11 +2181,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     closeAuthModal();
     if (extraFields?.appInstallReward?.granted) {
       const rewardMsg =
-        extraFields.appInstallReward.message || 'Your free 24hr watch pass has been activated!';
+        extraFields.appInstallReward.message || 'Your free reward has been activated!';
       showToast(rewardMsg, 'success', 3200);
-      openApkRewardModal(rewardMsg);
+      openApkRewardModal(rewardMsg, extraFields.appInstallReward);
       void refreshSubscriptionStatus();
       void refreshWatchPassStatus();
+      void syncPurchases();
     } else {
       showToast(`Signed in as ${name}`, 'success');
     }
@@ -2166,7 +2203,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     email: string,
     serverWalletBalance?: number,
     phone?: string | null,
-    appInstallReward?: { granted?: boolean; message?: string; expiresAt?: string | null }
+    appInstallReward?: {
+      granted?: boolean;
+      message?: string;
+      expiresAt?: string | null;
+      rewardLabel?: string;
+      validityDisplay?: string;
+      rewardType?: string;
+    }
   ) => {
     login(userId, name, email, 'USER', serverWalletBalance, {
       phone: phone || null,
@@ -3172,6 +3216,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         closeRequestModal,
         isApkRewardModalOpen,
         apkRewardMessage,
+        apkRewardMeta,
         openApkRewardModal,
         closeApkRewardModal,
         plansCatalog,

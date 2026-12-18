@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
+  Clock,
   ExternalLink,
   Gift,
   Instagram,
@@ -20,20 +21,15 @@ interface SocialPlatformCard {
   platform: 'instagram' | 'youtube' | 'telegram' | 'facebook';
   label: string;
   enabled: boolean;
-  passType: string;
+  rewardType: string;
+  planId: string;
+  rewardLabel: string;
+  validityDisplay: string;
   actionUrl: string;
   claimed: boolean;
   claimStatus: string | null;
   handleOrId: string | null;
 }
-
-const PASS_LABEL: Record<string, string> = {
-  PASS_24H: 'Free 24hr Watchpass',
-  PASS_3D: 'Free 3-Day Watchpass',
-  PASS_7D: 'Free 7-Day Watchpass',
-  PASS_15D: 'Free 15-Day Watchpass',
-  PASS_30D: 'Free 30-Day Watchpass',
-};
 
 const PLATFORM_META: Record<
   SocialPlatformCard['platform'],
@@ -73,9 +69,11 @@ export const ApkRewardCelebrationModal: React.FC = () => {
   const {
     isApkRewardModalOpen,
     apkRewardMessage,
+    apkRewardMeta,
     closeApkRewardModal,
     refreshWatchPassStatus,
     refreshSubscriptionStatus,
+    syncPurchases,
     showToast,
   } = useApp();
 
@@ -111,17 +109,18 @@ export const ApkRewardCelebrationModal: React.FC = () => {
   const handleClaim = async (plat: SocialPlatformCard['platform']) => {
     const raw = (handles[plat] || '').trim();
     if (raw.length < 2) {
-      showToast('Enter your handle or username to claim the Watchpass.', 'error');
+      showToast('Enter your handle or username to claim the reward.', 'error');
       return;
     }
     setClaimingPlatform(plat);
     try {
       const res = await api.rewards.claimSocial(plat, raw);
-      showToast(res.message || 'Bonus Watchpass activated!', 'success', 3500);
+      showToast(res.message || 'Reward activated!', 'success', 3500);
       await Promise.allSettled([
         loadSocialTasks(),
         refreshWatchPassStatus(),
         refreshSubscriptionStatus(),
+        syncPurchases(),
       ]);
     } catch (err: any) {
       showToast(err?.message || 'Unable to claim social reward.', 'error');
@@ -131,12 +130,14 @@ export const ApkRewardCelebrationModal: React.FC = () => {
   };
 
   const enabledPlatforms = platforms.filter((p) => p.enabled);
+  const activePlanLabel = apkRewardMeta?.rewardLabel || '24-Hour Watchpass';
+  const activeValidity = apkRewardMeta?.validityDisplay || '24 Hours';
 
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Free Watch Pass Activated"
+      aria-label="Free Reward Activated"
       onClick={closeApkRewardModal}
       style={{
         position: 'fixed',
@@ -237,17 +238,37 @@ export const ApkRewardCelebrationModal: React.FC = () => {
             <span>APP WELCOME REWARD UNLOCKED</span>
           </span>
           <h2 style={{ fontSize: '20px', fontWeight: 900, margin: 0, lineHeight: 1.22, color: '#FFFFFF' }}>
-            {apkRewardMessage || 'Your free 24hr watch pass has been activated!'}
+            {apkRewardMessage || 'Your free reward has been activated!'}
           </h2>
-          <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '6px 0 0', lineHeight: 1.45 }}>
-            Stream all movies &amp; web series ad-free! Earn even more free Watchpasses below:
+          <div
+            style={{
+              marginTop: '10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '6px 14px',
+              borderRadius: '10px',
+              backgroundColor: 'rgba(245, 197, 24, 0.14)',
+              border: '1px solid rgba(245, 197, 24, 0.35)',
+              color: '#FDE047',
+              fontSize: '12.5px',
+              fontWeight: 800,
+            }}
+          >
+            <Clock size={14} />
+            <span>
+              {activePlanLabel} • {activeValidity}
+            </span>
+          </div>
+          <p style={{ fontSize: '12.5px', color: '#9CA3AF', margin: '8px 0 0', lineHeight: 1.45 }}>
+            Claim extra free rewards below by following our official social channels:
           </p>
         </div>
 
         {/* Social Media Rewards Section */}
         <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <div style={{ fontSize: '12px', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Bonus Social Media Rewards
+            Social Media Rewards
           </div>
 
           {loading ? (
@@ -257,7 +278,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
             </div>
           ) : enabledPlatforms.length === 0 ? (
             <div style={{ fontSize: '12.5px', color: '#9CA3AF', padding: '12px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.03)' }}>
-              Enjoy streaming with your newly activated Watchpass!
+              Enjoy streaming with your newly activated reward!
             </div>
           ) : (
             enabledPlatforms.map((card) => {
@@ -297,7 +318,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
                       <div>
                         <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#FFFFFF' }}>{card.label}</div>
                         <div style={{ fontSize: '11px', color: '#FDE68A', fontWeight: 700 }}>
-                          {PASS_LABEL[card.passType] || card.passType}
+                          Free {card.rewardLabel} ({card.validityDisplay})
                         </div>
                       </div>
                     </div>
@@ -342,7 +363,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
                       <CheckCircle2 size={14} />
                       <span>
                         {card.claimStatus === 'revoked'
-                          ? `Recorded (@${card.handleOrId}) — Revoked`
+                          ? `Recorded (${card.handleOrId}) — Revoked`
                           : `Claimed as ${card.handleOrId}`}
                       </span>
                     </div>
@@ -381,7 +402,7 @@ export const ApkRewardCelebrationModal: React.FC = () => {
                           flexShrink: 0,
                         }}
                       >
-                        {isClaiming ? 'Verifying...' : 'Claim'}
+                        {isClaiming ? 'Verifying...' : 'Claim Reward'}
                       </button>
                     </div>
                   )}

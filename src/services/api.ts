@@ -700,6 +700,24 @@ export function adaptDbContentToFrontend(item: any): ContentItem {
   };
 }
 
+export interface UnifiedRewardRuleDto {
+  enabled: boolean;
+  rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+  planId: string;
+  durationValue: number;
+  durationUnit: 'hours' | 'days' | 'months' | 'years';
+  maxPerIp: number;
+  actionUrl?: string;
+}
+
+export interface UnifiedRewardRulesV2Dto {
+  app_login: UnifiedRewardRuleDto;
+  instagram: UnifiedRewardRuleDto;
+  youtube: UnifiedRewardRuleDto;
+  telegram: UnifiedRewardRuleDto;
+  facebook: UnifiedRewardRuleDto;
+}
+
 /**
  * FLOPSHOW Central API Service Client
  */
@@ -3501,48 +3519,89 @@ export const api = {
           socialPassesGranted: number;
           blockedIpLimit: number;
         };
-        rules: {
-          maxPerIp: number;
-          app_login: { enabled: boolean; passType: string };
-          instagram: { enabled: boolean; passType: string; actionUrl?: string };
-          youtube: { enabled: boolean; passType: string; actionUrl?: string };
-          telegram: { enabled: boolean; passType: string; actionUrl?: string };
-          facebook: { enabled: boolean; passType: string; actionUrl?: string };
-        };
-        events: Array<{
+        rules: UnifiedRewardRulesV2Dto;
+        downloadAndApkRecords: Array<{
           id: string;
-          recordType: 'app_install' | 'social_claim' | 'download';
+          recordType: 'app_install' | 'download';
           userId: string | null;
           userName: string | null;
           userEmail: string | null;
           userPhone: string | null;
-          platform: string;
-          handleOrId: string | null;
-          passType: string | null;
           ipAddress: string;
+          userAgent: string;
           rewardStatus: 'granted' | 'blocked_ip_limit' | 'revoked' | 'download_only';
-          hasActivePass: boolean;
+          rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+          planId: string | null;
+          rewardLabel: string | null;
+          durationValue: number | null;
+          durationUnit: 'hours' | 'days' | 'months' | 'years' | null;
+          hasActivePlan: boolean;
+          createdAt: string;
+          expiresAt: string | null;
+        }>;
+        socialClaimRecords: Array<{
+          id: string;
+          recordType: 'social_claim';
+          userId: string | null;
+          userName: string | null;
+          userEmail: string | null;
+          userPhone: string | null;
+          platform: 'instagram' | 'youtube' | 'telegram' | 'facebook';
+          platformLabel: string;
+          handleOrId: string;
+          ipAddress: string;
+          rewardStatus: 'granted' | 'revoked';
+          rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+          planId: string;
+          rewardLabel: string;
+          durationValue: number;
+          durationUnit: 'hours' | 'days' | 'months' | 'years';
+          hasActivePlan: boolean;
           createdAt: string;
           expiresAt: string | null;
         }>;
       }>('/admin/rewards');
     },
 
-    async updateRewardRules(rules: any) {
-      return request<{ success: boolean; message: string; rules: any }>('/admin/rewards/rules', {
+    async updateRewardRules(rules: UnifiedRewardRulesV2Dto) {
+      return request<{ success: boolean; message: string; rules: UnifiedRewardRulesV2Dto }>('/admin/rewards/rules', {
         method: 'PUT',
         body: JSON.stringify({ rules }),
       });
     },
 
-    async manualGrantReward(params: { userIdentifier: string; passType: string; note?: string }) {
+    async manualGrantReward(params: {
+      userIdentifier: string;
+      rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+      planId: string;
+      durationValue: number;
+      durationUnit: 'hours' | 'days' | 'months' | 'years';
+      contentId?: string;
+      note?: string;
+    }) {
       return request<{ success: boolean; message: string; granted: any }>('/admin/rewards/manual-grant', {
         method: 'POST',
         body: JSON.stringify(params),
       });
     },
 
-    async revokeReward(params: { recordType?: 'app_install' | 'social_claim'; recordId?: string; userId: string }) {
+    async editUserRewardPlan(params: {
+      recordType?: 'app_install' | 'social_claim' | 'download';
+      recordId?: string;
+      userId: string;
+      rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+      planId: string;
+      durationValue: number;
+      durationUnit: 'hours' | 'days' | 'months' | 'years';
+      contentId?: string;
+    }) {
+      return request<{ success: boolean; message: string; edited: any }>('/admin/rewards/edit-plan', {
+        method: 'PUT',
+        body: JSON.stringify(params),
+      });
+    },
+
+    async revokeReward(params: { recordType?: 'app_install' | 'social_claim' | 'download'; recordId?: string; userId: string }) {
       return request<{ success: boolean; message: string; revokedPassesCount: number }>('/admin/rewards/revoke', {
         method: 'POST',
         body: JSON.stringify(params),
@@ -3655,11 +3714,25 @@ export const api = {
       return request<{
         success: boolean;
         rules: any;
+        availableCredits: Array<{
+          id: string;
+          sourceType: string;
+          durationValue: number;
+          durationUnit: 'hours' | 'days' | 'months' | 'years';
+          expiresAt: string | null;
+          createdAt: string;
+        }>;
         platforms: Array<{
           platform: 'instagram' | 'youtube' | 'telegram' | 'facebook';
           label: string;
           enabled: boolean;
+          rewardType: 'watch_pass' | 'vip_plan' | 'single_title';
+          planId: string;
           passType: string;
+          durationValue: number;
+          durationUnit: 'hours' | 'days' | 'months' | 'years';
+          rewardLabel: string;
+          validityDisplay: string;
           actionUrl: string;
           claimed: boolean;
           claimStatus: string | null;
@@ -3674,12 +3747,28 @@ export const api = {
       return request<{
         success: boolean;
         granted: boolean;
+        rewardType: string;
+        planId: string;
         passType: string;
+        rewardLabel: string;
+        validityDisplay: string;
         expiresAt: string;
         message: string;
       }>('/rewards/claim-social', {
         method: 'POST',
         body: JSON.stringify({ platform, handleOrId }),
+      });
+    },
+
+    async redeemCredit(contentId: string) {
+      return request<{
+        success: boolean;
+        contentTitle: string;
+        expiresAt: string;
+        remainingCredits: number;
+      }>('/rewards/redeem-credit', {
+        method: 'POST',
+        body: JSON.stringify({ contentId }),
       });
     },
   },

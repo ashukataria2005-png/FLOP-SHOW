@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import fs from 'fs';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { adminService } from '../services/adminService.js';
@@ -1077,6 +1078,104 @@ adminRouter.put('/splash-banner', requireAnyPermission(['settings', 'catalog']),
   } catch (err) {
     next(err);
   }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// App Icon & Branding Uploader (PUT /api/admin/app-icon & POST /api/admin/app-icon/upload)
+// ─────────────────────────────────────────────────────────────────────────────
+adminRouter.get('/app-icon', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    const iconUrl = await customizationConfigService.getAppBrandingIconUrl();
+    res.json({ success: true, iconUrl });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/app-icon', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const rawIcon = req.body?.iconUrl ?? req.body?.url ?? '';
+    const iconUrl = await customizationConfigService.saveAppBrandingIconUrl(rawIcon);
+    res.json({
+      success: true,
+      message: iconUrl ? 'App Icon updated live across Web & Download UI!' : 'Reset App Icon to default brand logo.',
+      iconUrl,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/app-icon/upload', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  uploadMediaMiddleware.single('file')(req, res, async (err: any) => {
+    if (err) {
+      return res.status(400).json({
+        error: {
+          code: err.code || 'UPLOAD_ERROR',
+          message: err.message || 'Icon file upload failed.',
+        },
+      });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: { code: 'NO_FILE', message: 'Please select a PNG, JPG, or WebP icon image.' } });
+    }
+
+    const localFilePath = req.file.path;
+    try {
+      if (!isImageFile(req.file)) {
+        await cleanupLocalFile(localFilePath);
+        return res.status(400).json({
+          error: { code: 'INVALID_IMAGE', message: 'Only PNG, JPG, JPEG, or WebP icon images are allowed.' },
+        });
+      }
+
+      if (isCloudinaryConfigured()) {
+        const uploaded = await cloudinaryService.uploadImage(localFilePath, req.file.originalname);
+        await cleanupLocalFile(localFilePath);
+        const iconUrl = await customizationConfigService.saveAppBrandingIconUrl(uploaded.url);
+        return res.status(201).json({
+          success: true,
+          message: 'App Icon uploaded & published live!',
+          iconUrl,
+          url: iconUrl,
+        });
+      }
+
+      const buf = fs.readFileSync(localFilePath);
+      await cleanupLocalFile(localFilePath);
+      if (buf.length > 1_100_000) {
+        return res.status(413).json({
+          error: {
+            code: 'ICON_TOO_LARGE',
+            message: 'Icon file exceeds 1MB. Please upload a smaller or square (<=512x512) PNG/WebP icon.',
+          },
+        });
+      }
+
+      const rawMime = (req.file.mimetype || 'image/png').toLowerCase().split(';')[0].trim();
+      const safeMime = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/svg+xml'].includes(rawMime)
+        ? rawMime === 'image/jpg'
+          ? 'image/jpeg'
+          : rawMime
+        : 'image/png';
+      const dataUrl = `data:${safeMime};base64,${buf.toString('base64')}`;
+      const iconUrl = await customizationConfigService.saveAppBrandingIconUrl(dataUrl);
+      return res.status(201).json({
+        success: true,
+        message: 'App Icon uploaded & saved in PostgreSQL!',
+        iconUrl,
+        url: iconUrl,
+      });
+    } catch (uploadErr: any) {
+      await cleanupLocalFile(localFilePath);
+      return res.status(500).json({
+        error: {
+          code: 'UPLOAD_FAILED',
+          message: uploadErr?.message || 'Failed to upload app icon.',
+        },
+      });
+    }
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

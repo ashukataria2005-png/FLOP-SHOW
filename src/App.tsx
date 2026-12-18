@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
-import { api } from './services/api';
+import { api, API_BASE_URL } from './services/api';
 import { Header } from './components/navigation/Header';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DiscoverPage } from './pages/DiscoverPage';
@@ -91,6 +91,7 @@ const AdminFreeEpisodesPage = lazyNamed(() => import('./pages/admin/AdminFreeEpi
 const AdminDetailsLayoutPage = lazyNamed(() => import('./pages/admin/AdminDetailsLayoutPage'), 'AdminDetailsLayoutPage');
 const AdminBottomNavPage = lazyNamed(() => import('./pages/admin/AdminBottomNavPage'), 'AdminBottomNavPage');
 const AdminSplashBannerPage = lazyNamed(() => import('./pages/admin/AdminSplashBannerPage'), 'AdminSplashBannerPage');
+const AdminAppIconPage = lazyNamed(() => import('./pages/admin/AdminAppIconPage'), 'AdminAppIconPage');
 const AdminContentRequestsPage = lazyNamed(() => import('./pages/admin/AdminContentRequestsPage'), 'AdminContentRequestsPage');
 
 const RouteFallback: React.FC = () => (
@@ -232,6 +233,9 @@ function pathToTab(pathname: string): { tab: string; param?: string } {
   }
   if (cleanPath === '/admin/splash-banner') {
     return { tab: 'admin-splash-banner' };
+  }
+  if (cleanPath === '/admin/app-icon') {
+    return { tab: 'admin-app-icon' };
   }
   if (cleanPath === '/admin/content-requests' || cleanPath === '/admin/requests') {
     return { tab: 'admin-content-requests' };
@@ -408,6 +412,8 @@ export function tabToPath(tab: string, param?: string): string {
       return '/admin/bottom-nav';
     case 'admin-splash-banner':
       return '/admin/splash-banner';
+    case 'admin-app-icon':
+      return '/admin/app-icon';
     case 'admin-content-requests':
       return '/admin/content-requests';
     case 'admin-reset':
@@ -476,6 +482,7 @@ const AppContent: React.FC = () => {
     playPrevEpisode,
     closeAllOverlays,
     openRequestModal,
+    appBrandingIconUrl,
     updateAvailable,
     applyAppUpdate,
     dismissUpdatePrompt
@@ -579,6 +586,44 @@ const AppContent: React.FC = () => {
       }
     }
   }, [activeMediaSource?.url, activeMediaSource?.episodeId, activeEpisode?.seasonNumber, activeEpisode?.episodeNumber]);
+
+  // Keep website favicon, apple-touch-icon, and dynamic PWA manifest synchronized with Admin App Icon
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const defaultSvg =
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23F5A623'/><rect x='6' y='6' width='20' height='20' rx='3' fill='%23121212'/><rect x='8' y='8' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='8' y='14.5' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='8' y='21' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='20' y='8' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='20' y='14.5' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='20' y='21' width='4' height='3' rx='1' fill='%23F5A623'/><rect x='13' y='10' width='6' height='12' rx='1' fill='%23F5A623'/></svg>";
+    const cleanCustom = typeof appBrandingIconUrl === 'string' ? appBrandingIconUrl.trim() : '';
+    const effectiveIcon = cleanCustom || `${API_BASE_URL.replace(/\/+$/, '')}/app/icon`;
+
+    const upsertHeadLink = (rel: string, href: string, typeAttr?: string) => {
+      let el = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!el) {
+        el = document.createElement('link');
+        el.rel = rel;
+        document.head.appendChild(el);
+      }
+      el.href = cleanCustom ? cleanCustom : href;
+      if (typeAttr) {
+        el.type = typeAttr;
+      } else {
+        el.removeAttribute('type');
+      }
+    };
+
+    upsertHeadLink('icon', defaultSvg, cleanCustom ? undefined : 'image/svg+xml');
+    upsertHeadLink('apple-touch-icon', effectiveIcon);
+
+    const manifestUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/manifest.webmanifest${
+      cleanCustom ? `?v=${cleanCustom.length}` : ''
+    }`;
+    let manifestEl = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (!manifestEl) {
+      manifestEl = document.createElement('link');
+      manifestEl.rel = 'manifest';
+      document.head.appendChild(manifestEl);
+    }
+    manifestEl.href = manifestUrl;
+  }, [appBrandingIconUrl]);
 
   // Keep selectedItem synchronized with the latest catalog updates (e.g. poster/backdrop edits)
   useEffect(() => {
@@ -821,6 +866,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-details-layout' && <AdminDetailsLayoutPage />}
           {currentTab === 'admin-bottom-nav' && <AdminBottomNavPage />}
           {currentTab === 'admin-splash-banner' && <AdminSplashBannerPage />}
+          {currentTab === 'admin-app-icon' && <AdminAppIconPage />}
           {currentTab === 'admin-content-requests' && <AdminContentRequestsPage />}
           {currentTab === 'admin-quick-add' && <AdminQuickAddPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-ingestion' && <AdminIngestionPage onNavigateTab={handleNavigate} />}
@@ -839,11 +885,14 @@ const AppContent: React.FC = () => {
           {currentTab === 'admin-reset' && <AdminResetPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-administrators' && <AdminAdministratorsPage onNavigateTab={handleNavigate} />}
           {currentTab === 'admin-security' && <AdminSecurityPage onNavigateTab={handleNavigate} />}
-          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
+          {!['admin-dashboard', 'admin-content', 'admin-tmdb-directory', 'admin-free-content', 'admin-free-episodes', 'admin-content-requests', 'admin-details-layout', 'admin-bottom-nav', 'admin-splash-banner', 'admin-app-icon', 'admin-home-curation', 'admin-hero', 'admin-top10', 'admin-spotlight', 'admin-ads', 'admin-editor', 'admin-quick-add', 'admin-ingestion', 'admin-bulk-importer', 'admin-users', 'admin-payments', 'admin-upi-settings', 'admin-telegram-bot', 'admin-pricing', 'admin-promos', 'admin-monetization', 'admin-analytics', 'admin-analytics-movie', 'admin-analytics-vip', 'admin-watch-pass', 'admin-finance', 'admin-transactions', 'admin-genres', 'admin-settings', 'admin-servers', 'admin-socials', 'admin-footer', 'admin-reset', 'admin-administrators', 'admin-security'].includes(currentTab) && (
             <AdminDashboardPage onNavigateTab={handleNavigate} />
           )}
           </AdminLayout>
         </Suspense>
+
+        {/* Supports instant live preview when Admin clicks "Reset & Preview Splash" */}
+        <StartupSplashOverlay onNavigate={handleNavigate} />
 
         {/* Real Media Player Overlay */}
         {activeMediaSource && (

@@ -36,7 +36,8 @@ import {
   Unlock,
   LayoutList,
   Navigation,
-  MessageSquarePlus
+  MessageSquarePlus,
+  Image as ImageIcon
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -204,6 +205,7 @@ const navGroups: NavGroup[] = [
       { id: 'admin-details-layout', label: 'Details Layout', icon: LayoutList, permission: 'settings' },
       { id: 'admin-bottom-nav', label: 'Bottom Navbar', icon: Navigation, permission: 'settings' },
       { id: 'admin-splash-banner', label: 'Startup Splash', icon: Sparkles, permission: 'settings' },
+      { id: 'admin-app-icon', label: 'App Icon', icon: ImageIcon, permission: 'settings' },
       { id: 'admin-footer', label: 'Footer', icon: LayoutTemplate, permission: 'settings' }
     ]
   },

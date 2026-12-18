@@ -33,14 +33,15 @@ async function sendWithEtagAndRamCache<T>(
   req: Request,
   res: Response,
   routeKey: string,
-  loader: () => Promise<T>
+  loader: () => Promise<T>,
+  cacheHeader: string = PUBLIC_CACHE_HEADER
 ): Promise<void> {
   const initialRev = getConfigRevisionSync();
   const initialEtag = `W/"rev-${initialRev}-${routeKey}"`;
 
   if (matchesIfNoneMatch(req.headers['if-none-match'], initialEtag)) {
     res.setHeader('ETag', initialEtag);
-    res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+    res.setHeader('Cache-Control', cacheHeader);
     res.status(304).end();
     return;
   }
@@ -50,7 +51,7 @@ async function sendWithEtagAndRamCache<T>(
   const finalEtag = `W/"rev-${finalRev}-${routeKey}"`;
 
   res.setHeader('ETag', finalEtag);
-  res.setHeader('Cache-Control', PUBLIC_CACHE_HEADER);
+  res.setHeader('Cache-Control', cacheHeader);
   res.json(payload);
 }
 
@@ -377,6 +378,7 @@ contentRouter.get('/settings', async (req, res, next) => {
         startupSplashConfig,
         upgradeOfferConfig,
         plansCatalog,
+        appBrandingIconUrl,
       ] = await Promise.all([
         adminService.getSettings(),
         footerConfigService.getFooterConfig(),
@@ -387,6 +389,7 @@ contentRouter.get('/settings', async (req, res, next) => {
         customizationConfigService.getResolvedStartupSplash(),
         customizationConfigService.getUpgradeOfferConfig(),
         planCatalogService.getAllPlans({ includeInactive: false }),
+        customizationConfigService.getAppBrandingIconUrl(),
       ]);
       const plansEnabled = settings.plans_enabled !== 'false';
       const rawApkUrl = (settings.apk_download_url || '').trim();
@@ -396,10 +399,23 @@ contentRouter.get('/settings', async (req, res, next) => {
           : 'https://flop-show-1.onrender.com/api/app/download-apk';
       const defaultMoviePrice = parseInt(settings.per_movie_price || '30', 10);
       const defaultSeriesPrice = parseInt(settings.per_series_price || '35', 10);
+      let socialLinks: Record<string, string> | undefined;
+      if (settings.social_links_json) {
+        try {
+          const parsed = JSON.parse(settings.social_links_json);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            socialLinks = parsed;
+          }
+        } catch {
+          // ignore malformed stored social links JSON
+        }
+      }
       return {
         plansEnabled,
         plans_enabled: plansEnabled,
         app_theme: settings.app_theme || 'flopshow-gold',
+        platformName: settings.platform_name || 'FLOPSHOW',
+        platformTagline: settings.platform_tagline || 'No noise. Just good stories.',
         maintenance_mode: settings.maintenance_mode === 'true',
         allow_guest_browsing: settings.allow_guest_browsing !== 'false',
         apkDownloadUrl: resolvedApkUrl,
@@ -409,6 +425,9 @@ contentRouter.get('/settings', async (req, res, next) => {
         supportEmail: (settings.support_email || 'support@flopshow.tv').trim(),
         supportPhone: (settings.support_phone || '+91 98120 00000').trim(),
         businessAddress: (settings.business_address || 'Rohtak, Haryana, India').trim(),
+        socialLinks,
+        appBrandingIconUrl: appBrandingIconUrl || '',
+        configRevision: getConfigRevisionSync(),
         cashfreeEnabled: settings.cashfree_enabled === 'true',
         cashfreeEnvironment: settings.cashfree_environment === 'sandbox' ? 'sandbox' : 'production',
         footerConfig,
@@ -420,7 +439,7 @@ contentRouter.get('/settings', async (req, res, next) => {
         upgradeOfferConfig,
         plansCatalog,
       };
-    });
+    }, 'no-cache, must-revalidate');
   } catch (err) {
     next(err);
   }

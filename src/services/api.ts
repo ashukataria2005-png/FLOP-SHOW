@@ -17,6 +17,7 @@ import {
 } from '../utils/customizationConfig';
 import { resolveMediaUrl } from '../utils/mediaUrl';
 import { optimizeTmdbImageUrl } from '../utils/tmdbImage';
+import { SocialLinks } from '../utils/socials';
 import {
   NormalizedSourceItem,
   ProviderConfig,
@@ -407,8 +408,9 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     ? null
     : (isAdminEndpoint ? adminTokenStorage.get() : tokenStorage.get());
 
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     'Accept': 'application/json',
     ...(typeof window !== 'undefined' &&
     ((window as any).__FLOPSHOW_ANDROID_APK__ || /; wv\)/i.test(navigator.userAgent || ''))
@@ -423,6 +425,13 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const method = String(options.method || 'GET').toUpperCase();
   const isGet = method === 'GET';
+  const cleanEndpointPath = endpoint.split('?')[0].toLowerCase();
+  const isSettingsGet =
+    isGet &&
+    (cleanEndpointPath === '/settings' ||
+      cleanEndpointPath === '/settings/public' ||
+      cleanEndpointPath === '/api/settings' ||
+      cleanEndpointPath === '/api/settings/public');
   const isEtagPublicGet = isGet && isPublicEtagCachedEndpoint(endpoint) && !endpoint.startsWith('/content/search');
   const shouldBustGet = isGet && isCacheBustedEndpoint(endpoint);
   const isAuthEndpoint =
@@ -452,7 +461,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     try {
       response = await fetch(requestUrl, {
         ...options,
-        cache: options.cache || (isGet ? (isEtagPublicGet ? 'default' : 'no-store') : undefined),
+        cache: options.cache || (isSettingsGet ? 'no-cache' : isGet ? (isEtagPublicGet ? 'default' : 'no-store') : undefined),
         credentials: options.credentials || (isAuthEndpoint ? 'include' : 'omit'),
         headers
       });
@@ -1002,6 +1011,9 @@ export const api = {
       supportEmail?: string;
       supportPhone?: string;
       businessAddress?: string;
+      socialLinks?: Partial<SocialLinks>;
+      appBrandingIconUrl?: string;
+      configRevision?: number | string;
       cashfreeEnabled?: boolean;
       cashfreeEnvironment?: 'production' | 'sandbox';
       footerConfig?: FooterConfig;
@@ -1015,6 +1027,9 @@ export const api = {
       const fallbackApkUrl = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
       try {
         const data = await request<any>('/settings');
+        if (data?.configRevision) {
+          setClientContentRevision(data.configRevision);
+        }
         const rawUrl = typeof data?.apkDownloadUrl === 'string' ? data.apkDownloadUrl.trim() : '';
         return {
           plansEnabled: data?.plansEnabled !== false && data?.plans_enabled !== false,
@@ -1025,6 +1040,9 @@ export const api = {
           supportEmail: typeof data?.supportEmail === 'string' && data.supportEmail.trim() ? data.supportEmail.trim() : 'support@flopshow.tv',
           supportPhone: typeof data?.supportPhone === 'string' && data.supportPhone.trim() ? data.supportPhone.trim() : '+91 98120 00000',
           businessAddress: typeof data?.businessAddress === 'string' && data.businessAddress.trim() ? data.businessAddress.trim() : 'Rohtak, Haryana, India',
+          socialLinks: data?.socialLinks && typeof data.socialLinks === 'object' ? data.socialLinks : undefined,
+          appBrandingIconUrl: typeof data?.appBrandingIconUrl === 'string' ? data.appBrandingIconUrl : '',
+          configRevision: data?.configRevision,
           cashfreeEnabled: Boolean(data?.cashfreeEnabled),
           cashfreeEnvironment: data?.cashfreeEnvironment === 'sandbox' ? 'sandbox' : 'production',
           footerConfig: data?.footerConfig ? normalizeFooterConfig(data.footerConfig) : DEFAULT_FOOTER_CONFIG,
@@ -3366,6 +3384,26 @@ export const api = {
       return request<{ success: boolean; message: string; config: StartupSplashConfig }>('/admin/splash-banner', {
         method: 'PUT',
         body: JSON.stringify({ config }),
+      });
+    },
+
+    async getAppIcon() {
+      return request<{ success: boolean; iconUrl: string }>('/admin/app-icon');
+    },
+
+    async updateAppIcon(iconUrl: string) {
+      return request<{ success: boolean; message: string; iconUrl: string }>('/admin/app-icon', {
+        method: 'PUT',
+        body: JSON.stringify({ iconUrl }),
+      });
+    },
+
+    async uploadAppIcon(file: File) {
+      const formData = new FormData();
+      formData.append('file', file);
+      return request<{ success: boolean; message: string; iconUrl: string; url: string }>('/admin/app-icon/upload', {
+        method: 'POST',
+        body: formData,
       });
     },
 

@@ -11,6 +11,7 @@ export const DETAILS_LAYOUT_CONFIG_KEY = 'details_page_layout';
 export const BOTTOM_NAV_CONFIG_KEY = 'bottom_nav_config';
 export const STARTUP_SPLASH_CONFIG_KEY = 'startup_splash_config';
 export const UPGRADE_OFFER_CONFIG_KEY = 'upgrade_offer_config';
+export const APP_BRANDING_ICON_KEY = 'app_branding_icon_url';
 
 export interface SeriesFreeEpisodeOverride {
   contentId: string;
@@ -352,6 +353,28 @@ function normalizeBottomNav(raw: unknown): BottomNavItemConfig[] {
     .map((item, idx) => ({ ...item, order: idx + 1 }));
 }
 
+function normalizeSplashPosterUrl(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/t/p/')) return `https://image.tmdb.org${trimmed}`;
+  if (/^\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(trimmed)) {
+    return `https://image.tmdb.org/t/p/original${trimmed}`;
+  }
+  return trimmed;
+}
+
+function normalizeAppBrandingIconUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, 1200);
+  if (trimmed.startsWith('/uploads/')) return trimmed.slice(0, 600);
+  if (/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.slice(0, 1_600_000);
+  }
+  return '';
+}
+
 function normalizeStartupSplash(raw: unknown): StartupSplashConfig {
   if (!isRecord(raw)) return { ...DEFAULT_STARTUP_SPLASH };
   const dur = Number(raw.durationSeconds);
@@ -360,7 +383,10 @@ function normalizeStartupSplash(raw: unknown): StartupSplashConfig {
     mode: raw.mode === 'custom' ? 'custom' : 'trending_1',
     customContentId: typeof raw.customContentId === 'string' ? raw.customContentId.trim().slice(0, 120) : '',
     customTitle: typeof raw.customTitle === 'string' ? raw.customTitle.trim().slice(0, 140) : '',
-    customPosterUrl: typeof raw.customPosterUrl === 'string' ? raw.customPosterUrl.trim().slice(0, 600) : '',
+    customPosterUrl:
+      typeof raw.customPosterUrl === 'string'
+        ? normalizeSplashPosterUrl(raw.customPosterUrl).slice(0, 600)
+        : '',
     customTargetRoute: typeof raw.customTargetRoute === 'string' ? raw.customTargetRoute.trim().slice(0, 200) : '',
     durationSeconds: Number.isFinite(dur) ? Math.max(2, Math.min(15, Math.round(dur))) : 5,
     showSkipButton: typeof raw.showSkipButton === 'boolean' ? raw.showSkipButton : true,
@@ -545,7 +571,7 @@ export const customizationConfigService = {
             resolvedSlug: top1.slug || top1.id,
             resolvedTitle: top1.title,
             resolvedSubtitle: 'Trending #1 on FLOPSHOW',
-            resolvedPosterUrl: top1.backdrop || top1.poster || '',
+            resolvedPosterUrl: normalizeSplashPosterUrl(top1.backdrop || top1.poster || ''),
             resolvedTargetRoute: `/title/${encodeURIComponent(top1.slug || top1.id)}`,
           };
         }
@@ -554,16 +580,43 @@ export const customizationConfigService = {
       }
     }
 
-    if (cfg.customContentId) {
-      const customItem = await contentRepository.findByIdOrSlug(cfg.customContentId).catch(() => null);
+    if (cfg.customContentId || cfg.customTitle) {
+      let customItem: any = null;
+      if (cfg.customContentId) {
+        customItem = await contentRepository.findByIdOrSlug(cfg.customContentId).catch(() => null);
+      }
+      if (!customItem) {
+        try {
+          const db = getAdapter();
+          const lookupId = (cfg.customContentId || '').trim();
+          const lookupTitle = (cfg.customTitle || '').trim();
+          const { rows } = await db.query(
+            `SELECT id, slug, title, poster, backdrop
+             FROM content
+             WHERE (? <> '' AND (id = ? OR slug = ? OR CAST(tmdb_id AS TEXT) = ?))
+                OR (? <> '' AND LOWER(title) = LOWER(?))
+             ORDER BY updated_at DESC
+             LIMIT 1;`,
+            [lookupId, lookupId, lookupId, lookupId, lookupTitle, lookupTitle]
+          );
+          customItem = (rows?.[0] as any) || null;
+        } catch {
+          // ignore lookup fallback failure
+        }
+      }
       if (customItem) {
+        const artwork =
+          normalizeSplashPosterUrl(cfg.customPosterUrl) ||
+          normalizeSplashPosterUrl(customItem.backdrop) ||
+          normalizeSplashPosterUrl(customItem.poster) ||
+          '';
         return {
           ...cfg,
           resolvedContentId: customItem.id,
           resolvedSlug: customItem.slug || customItem.id,
           resolvedTitle: cfg.customTitle || customItem.title,
           resolvedSubtitle: 'Featured Premiere',
-          resolvedPosterUrl: cfg.customPosterUrl || customItem.backdrop || customItem.poster || '',
+          resolvedPosterUrl: artwork,
           resolvedTargetRoute:
             cfg.customTargetRoute || `/title/${encodeURIComponent(customItem.slug || customItem.id)}`,
         };
@@ -574,9 +627,40 @@ export const customizationConfigService = {
       ...cfg,
       resolvedTitle: cfg.customTitle || 'Featured Premiere',
       resolvedSubtitle: 'Now Streaming',
-      resolvedPosterUrl: cfg.customPosterUrl || '',
+      resolvedPosterUrl: normalizeSplashPosterUrl(cfg.customPosterUrl) || '',
       resolvedTargetRoute: cfg.customTargetRoute || '',
     };
+  },
+
+  // 4B. App Branding Icon URL (Web Favicon, PWA Manifest, Download Card & Header Fallback)
+  async getAppBrandingIconUrl(): Promise<string> {
+    return getOrLoadCached('custom:app_branding_icon', async () => {
+      try {
+        const db = getAdapter();
+        const { rows } = await db.query(
+          `SELECT value FROM app_settings WHERE key = ? LIMIT 1;`,
+          [APP_BRANDING_ICON_KEY]
+        );
+        const raw = (rows?.[0] as { value?: unknown } | undefined)?.value;
+        return normalizeAppBrandingIconUrl(raw);
+      } catch {
+        return '';
+      }
+    });
+  },
+
+  async saveAppBrandingIconUrl(input: unknown): Promise<string> {
+    const normalized = normalizeAppBrandingIconUrl(input);
+    const db = getAdapter();
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;`,
+      [APP_BRANDING_ICON_KEY, normalized, new Date().toISOString()]
+    );
+    invalidateResponseCache();
+    await bumpConfigRevision().catch(() => {});
+    return normalized;
   },
 
   // 5. Upgrade Offer Config & Authoritative Server-Side Discount Calculation

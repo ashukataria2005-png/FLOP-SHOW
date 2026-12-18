@@ -1,9 +1,18 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface LogoProps {
   size?: 'sm' | 'md' | 'lg';
   onClick?: () => void;
   animated?: boolean;
+  iconUrlOverride?: string | null;
+}
+
+function readStoredAppIcon(): string {
+  try {
+    return localStorage.getItem('flopshow_app_icon_v1') || '';
+  } catch {
+    return '';
+  }
 }
 
 const LETTERS = [
@@ -17,7 +26,28 @@ const LETTERS = [
   { char: 'W', color: 'var(--brand-gold, #F5A623)' }
 ];
 
-export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = false }) => {
+export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = false, iconUrlOverride }) => {
+  const [storedIconUrl, setStoredIconUrl] = useState<string>(() => readStoredAppIcon());
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    const syncIcon = (e?: Event) => {
+      const detailUrl = (e as CustomEvent | undefined)?.detail?.iconUrl;
+      const next = typeof detailUrl === 'string' ? detailUrl : readStoredAppIcon();
+      setStoredIconUrl(next);
+      setImgError(false);
+    };
+    window.addEventListener('flopshow_app_icon_updated', syncIcon as EventListener);
+    window.addEventListener('storage', syncIcon);
+    return () => {
+      window.removeEventListener('flopshow_app_icon_updated', syncIcon as EventListener);
+      window.removeEventListener('storage', syncIcon);
+    };
+  }, []);
+
+  const effectiveCustomIcon = (iconUrlOverride !== undefined ? iconUrlOverride : storedIconUrl) || '';
+  const showCustomIcon = Boolean(effectiveCustomIcon.trim() && !imgError);
+
   const iconSizes = {
     sm: { box: 28, radius: 7, lensY: 17.0, lensX: 26, deltaX: -10, deltaY: 3.0 },
     md: { box: 36, radius: 9, lensY: 21.75, lensX: 34, deltaX: -14, deltaY: 3.75 },
@@ -75,39 +105,56 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md', onClick, animated = fal
       >
         {animated && <div className="cinematic-magnetic-aura" />}
 
-        {/* Base / Original Film Frame Logo */}
+        {/* Base / Original Film Frame Logo or Custom Uploaded App Icon */}
         <div
           className={animated ? 'cinematic-original-logo' : undefined}
           style={{
             width: config.box,
             height: config.box,
             borderRadius: config.radius,
-            background: 'linear-gradient(135deg, var(--brand-gold-light, #FFB944) 0%, var(--brand-gold, #F5A623) 50%, var(--brand-gold-dark, #D88914) 100%)',
+            background: showCustomIcon
+              ? '#12121A'
+              : 'linear-gradient(135deg, var(--brand-gold-light, #FFB944) 0%, var(--brand-gold, #F5A623) 50%, var(--brand-gold-dark, #D88914) 100%)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             boxShadow: '0 4px 14px var(--brand-gold-glow, rgba(245, 166, 35, 0.4))',
             position: animated ? 'absolute' : 'static',
             inset: 0,
-            zIndex: 2
+            zIndex: 2,
+            overflow: 'hidden',
           }}
         >
-          <svg width={config.box * 0.72} height={config.box * 0.72} viewBox="0 0 24 24" fill="none">
-            {/* Inner dark frame */}
-            <rect x="2" y="2" width="20" height="20" rx="3" fill="#0C0C10" />
-            {/* Left perforations */}
-            <rect x="4" y="4" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            <rect x="4" y="9" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            <rect x="4" y="14" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            <rect x="4" y="19" width="2.5" height="1" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            {/* Right perforations */}
-            <rect x="17.5" y="4" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            <rect x="17.5" y="9" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            <rect x="17.5" y="14" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            <rect x="17.5" y="19" width="2.5" height="1" rx="0.5" fill="var(--brand-gold, #F5A623)" />
-            {/* Central film viewing window */}
-            <rect x="8.5" y="5" width="7" height="14" rx="1.5" fill="var(--brand-gold, #F5A623)" />
-          </svg>
+          {showCustomIcon ? (
+            <img
+              src={effectiveCustomIcon}
+              alt="FLOPSHOW"
+              onError={() => setImgError(true)}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                borderRadius: config.radius,
+              }}
+            />
+          ) : (
+            <svg width={config.box * 0.72} height={config.box * 0.72} viewBox="0 0 24 24" fill="none">
+              {/* Inner dark frame */}
+              <rect x="2" y="2" width="20" height="20" rx="3" fill="#0C0C10" />
+              {/* Left perforations */}
+              <rect x="4" y="4" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              <rect x="4" y="9" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              <rect x="4" y="14" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              <rect x="4" y="19" width="2.5" height="1" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              {/* Right perforations */}
+              <rect x="17.5" y="4" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              <rect x="17.5" y="9" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              <rect x="17.5" y="14" width="2.5" height="2.5" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              <rect x="17.5" y="19" width="2.5" height="1" rx="0.5" fill="var(--brand-gold, #F5A623)" />
+              {/* Central film viewing window */}
+              <rect x="8.5" y="5" width="7" height="14" rx="1.5" fill="var(--brand-gold, #F5A623)" />
+            </svg>
+          )}
         </div>
 
         {animated && (

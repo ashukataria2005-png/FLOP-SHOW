@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Clock,
+  Eye,
   Film,
   Image as ImageIcon,
   Loader2,
@@ -25,11 +26,12 @@ import {
   adminLabelStyle,
   adminOptionStyle,
   adminPrimaryBtnStyle,
+  adminSecondaryBtnStyle,
   adminSelectStyle,
 } from './adminUiStyles';
 
 export const AdminSplashBannerPage: React.FC = () => {
-  const { showToast, catalog } = useApp();
+  const { showToast, catalog, setStartupSplashConfig } = useApp();
   const [config, setConfig] = useState<StartupSplashConfig>(DEFAULT_STARTUP_SPLASH);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -104,7 +106,13 @@ export const AdminSplashBannerPage: React.FC = () => {
       };
       const res = await api.admin.updateSplashBanner(payload);
       if (res?.config) {
-        setConfig({ ...DEFAULT_STARTUP_SPLASH, ...res.config });
+        const merged = { ...DEFAULT_STARTUP_SPLASH, ...res.config };
+        setConfig(merged);
+        setStartupSplashConfig(merged);
+        try {
+          localStorage.setItem('flopshow_startup_splash_v1', JSON.stringify(merged));
+          sessionStorage.removeItem('flopshow_startup_splash_seen_v1');
+        } catch {}
       }
       showToast(res?.message || 'Startup Splash banner saved live!', 'success');
     } catch (err: any) {
@@ -112,6 +120,19 @@ export const AdminSplashBannerPage: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleResetAndPreview = () => {
+    try {
+      sessionStorage.removeItem('flopshow_startup_splash_seen_v1');
+    } catch {}
+    const previewConfig: StartupSplashConfig = {
+      ...config,
+      enabled: true,
+      durationSeconds: Math.max(2, Math.min(15, Math.round(Number(config.durationSeconds) || 5))),
+    };
+    setStartupSplashConfig(previewConfig);
+    window.dispatchEvent(new CustomEvent('flopshow:preview-splash', { detail: { config: previewConfig } }));
   };
 
   if (loading) {
@@ -148,10 +169,20 @@ export const AdminSplashBannerPage: React.FC = () => {
           </p>
         </div>
 
-        <button type="button" onClick={handleSave} disabled={saving} style={adminPrimaryBtnStyle(saving)}>
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-          <span>{saving ? 'Saving...' : 'Save Splash Live'}</span>
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+          <button
+            type="button"
+            onClick={handleResetAndPreview}
+            style={adminSecondaryBtnStyle(false)}
+          >
+            <Eye size={15} />
+            <span>Reset &amp; Preview Splash</span>
+          </button>
+          <button type="button" onClick={handleSave} disabled={saving} style={adminPrimaryBtnStyle(saving)}>
+            {saving ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
+            <span>{saving ? 'Saving...' : 'Save Splash Live'}</span>
+          </button>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '22px', alignItems: 'start' }}>

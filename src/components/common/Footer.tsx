@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Logo } from './Logo';
+import { openExternalSocialUrl } from '../../utils/socials';
 import {
   DEFAULT_FOOTER_CONFIG,
   FooterColumnPosition,
@@ -75,6 +76,21 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) =>
 
   if (!activeConfig.visible) return null;
 
+  const resolveExternalHref = (rawHref: string): { isExternal: boolean; href: string } => {
+    const trimmed = (rawHref || '').trim();
+    if (!trimmed) return { isExternal: false, href: '' };
+    if (/^https?:\/\//i.test(trimmed)) return { isExternal: true, href: trimmed };
+    if (trimmed.startsWith('//')) return { isExternal: true, href: `https:${trimmed}` };
+    if (
+      /^(www\.|t\.me\/|telegram\.(me|org)\/|instagram\.com\/|facebook\.com\/|fb\.com\/|whatsapp\.com\/|wa\.me\/|youtube\.com\/|youtu\.be\/|x\.com\/|twitter\.com\/|linkedin\.com\/)/i.test(
+        trimmed
+      )
+    ) {
+      return { isExternal: true, href: `https://${trimmed}` };
+    }
+    return { isExternal: false, href: trimmed };
+  };
+
   const handleLinkClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
     item: FooterLinkItem
@@ -88,7 +104,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) =>
     ) {
       return;
     }
-    if (/^https?:\/\//i.test(href)) {
+    const resolvedExt = resolveExternalHref(href);
+    if (resolvedExt.isExternal) {
+      openExternalSocialUrl(resolvedExt.href, e);
       return;
     }
 
@@ -173,7 +191,6 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) =>
                     return (
                       <div
                         key={section.id}
-                        className="flex flex-col items-center justify-center text-center w-full"
                         style={{
                           display: 'flex',
                           flexDirection: 'column',
@@ -278,15 +295,17 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, configOverride }) =>
                             );
                           }
 
-                          const isExternal = /^https?:\/\//i.test(resolved.href);
+                          const resolvedExt = resolveExternalHref(resolved.href);
+                          const finalHref = resolvedExt.href;
+                          const isExternal = resolvedExt.isExternal;
                           return (
                             <a
                               key={item.id}
-                              href={resolved.href}
+                              href={finalHref}
+                              data-social-link={isExternal ? 'true' : undefined}
                               target={isExternal ? '_blank' : undefined}
                               rel={isExternal ? 'noopener noreferrer' : undefined}
-                              onClick={(e) => handleLinkClick(e, { ...item, href: resolved.href })}
-                              className="bg-white/[0.03] border border-white/10 hover:border-white/25 rounded-xl"
+                              onClick={(e) => handleLinkClick(e, { ...item, href: finalHref })}
                               style={{
                                 display: 'flex',
                                 alignItems: 'center',

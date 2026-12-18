@@ -1,4 +1,6 @@
+import React, { useEffect, useState } from 'react';
 import { Send, Star, ArrowUpRight, Zap } from 'lucide-react';
+import { getSavedSocials, normalizeSocialUrl, openExternalSocialUrl } from '../../utils/socials';
 
 interface TelegramPromoCardProps {
   channelUrl?: string;
@@ -7,16 +9,21 @@ interface TelegramPromoCardProps {
 export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
   channelUrl
 }) => {
-  // Configured invite link or fallback to official channel link
-  const defaultUrl = 'https://t.me/flopshow_official';
-  let targetUrl = channelUrl;
-  if (!targetUrl) {
-    try {
-      targetUrl = localStorage.getItem('flopshow_telegram_link') || defaultUrl;
-    } catch {
-      targetUrl = defaultUrl;
-    }
-  }
+  const [savedTg, setSavedTg] = useState<string>(() => getSavedSocials().telegram);
+
+  useEffect(() => {
+    const sync = () => {
+      setSavedTg(getSavedSocials().telegram);
+    };
+    window.addEventListener('flopshow_socials_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('flopshow_socials_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const targetUrl = normalizeSocialUrl(channelUrl || savedTg, 'telegram') || 'https://t.me/flopshow_official';
 
   return (
     <div
@@ -180,8 +187,12 @@ export const TelegramPromoCard: React.FC<TelegramPromoCardProps> = ({
         <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center' }}>
           <a
             href={targetUrl}
+            data-social-link="true"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => {
+              openExternalSocialUrl(targetUrl, e);
+            }}
             style={{
               display: 'inline-flex',
               alignItems: 'center',

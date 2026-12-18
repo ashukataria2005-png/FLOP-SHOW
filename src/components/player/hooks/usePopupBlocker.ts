@@ -10,6 +10,25 @@ const FIRST_PARTY_ALLOWED_HOSTS = [
   'flop-show.onrender.com',
 ];
 
+const SOCIAL_ALLOWED_HOSTS = [
+  'facebook.com',
+  'fb.com',
+  'm.facebook.com',
+  'l.facebook.com',
+  'fb.watch',
+  'instagram.com',
+  't.me',
+  'telegram.me',
+  'telegram.org',
+  'whatsapp.com',
+  'wa.me',
+  'youtube.com',
+  'youtu.be',
+  'x.com',
+  'twitter.com',
+  'linkedin.com',
+];
+
 export function isHostWhitelisted(hostname: string, allowedHosts: readonly string[]): boolean {
   const cleanHost = hostname.trim().toLowerCase();
   if (!cleanHost) return false;
@@ -70,6 +89,7 @@ export function usePopupBlocker(
     const combinedAllowedHosts = Array.from(
       new Set<string>([
         ...FIRST_PARTY_ALLOWED_HOSTS,
+        ...SOCIAL_ALLOWED_HOSTS,
         window.location.hostname.toLowerCase(),
         ...dynamicConfigHosts,
       ])
@@ -104,7 +124,7 @@ export function usePopupBlocker(
     const blockedWindowOpen = (url?: string | URL) => {
       if (typeof url === 'string' && isUrlWhitelisted(url) && !isDocumentFullscreen()) {
         // Allow only first-party downloads/app links explicitly opened outside iframe hijack
-        const isOwnApp = isHostWhitelisted(
+        const isOwnOrSocial = isHostWhitelisted(
           (() => {
             try {
               return new URL(url, window.location.origin).hostname;
@@ -112,9 +132,9 @@ export function usePopupBlocker(
               return '';
             }
           })(),
-          [...FIRST_PARTY_ALLOWED_HOSTS, window.location.hostname.toLowerCase()]
+          [...FIRST_PARTY_ALLOWED_HOSTS, ...SOCIAL_ALLOWED_HOSTS, window.location.hostname.toLowerCase()]
         );
-        if (isOwnApp) {
+        if (isOwnOrSocial) {
           return originalWindowOpen.call(window, url, '_blank');
         }
       }
@@ -144,8 +164,10 @@ export function usePopupBlocker(
       if (!anchor) return;
 
       const href = anchor.getAttribute('href') || '';
-      const isSponsorClick = Boolean(anchor.closest('[data-first-party-ad="true"]'));
-      if (isSponsorClick) return;
+      const isFirstPartyException =
+        Boolean(anchor.closest('[data-first-party-ad="true"]')) ||
+        Boolean(anchor.closest('[data-social-link="true"]'));
+      if (isFirstPartyException) return;
 
       const targetAttr = (anchor.getAttribute('target') || '').trim().toLowerCase();
       const isMiddleClick = e.type === 'auxclick' || e.button === 1;
@@ -195,7 +217,13 @@ export function usePopupBlocker(
         const parsed = new URL(destUrl, window.location.origin);
         // Never block SPA history mutations inside our own host
         if (parsed.origin === window.location.origin) return;
-        if (!isHostWhitelisted(parsed.hostname.toLowerCase(), [...FIRST_PARTY_ALLOWED_HOSTS, window.location.hostname.toLowerCase()])) {
+        if (
+          !isHostWhitelisted(parsed.hostname.toLowerCase(), [
+            ...FIRST_PARTY_ALLOWED_HOSTS,
+            ...SOCIAL_ALLOWED_HOSTS,
+            window.location.hostname.toLowerCase(),
+          ])
+        ) {
           if (e.cancelable && typeof e.preventDefault === 'function') {
             e.preventDefault();
           }

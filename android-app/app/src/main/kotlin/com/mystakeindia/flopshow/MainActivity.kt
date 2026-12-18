@@ -65,6 +65,24 @@ class MainActivity : Activity() {
             "api.codespecters.com",
             "vidprime.top"
         )
+        private val SOCIAL_EXTERNAL_HOST_SUFFIXES = listOf(
+            "facebook.com",
+            "fb.com",
+            "m.facebook.com",
+            "l.facebook.com",
+            "fb.watch",
+            "instagram.com",
+            "t.me",
+            "telegram.me",
+            "telegram.org",
+            "whatsapp.com",
+            "wa.me",
+            "youtube.com",
+            "youtu.be",
+            "x.com",
+            "twitter.com",
+            "linkedin.com"
+        )
     }
 
     @Volatile
@@ -115,6 +133,22 @@ class MainActivity : Activity() {
         return dynamicEmbedHostSuffixes.any { suffix ->
             host == suffix || host.endsWith(".$suffix")
         }
+    }
+
+    private fun isSocialExternalHostAllowed(hostRaw: String?): Boolean {
+        val host = hostRaw?.lowercase()?.trim() ?: return false
+        return SOCIAL_EXTERNAL_HOST_SUFFIXES.any { suffix ->
+            host == suffix || host.endsWith(".$suffix")
+        }
+    }
+
+    private fun openExternalUri(uri: Uri) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {}
     }
 
     private fun stopRefreshingSpinner() {
@@ -221,12 +255,10 @@ class MainActivity : Activity() {
                 val scheme = uri.scheme?.lowercase() ?: ""
                 val isMainFrame = request.isForMainFrame == true
 
-                // Only allow native UPI/mailto/tel intents when initiated directly in main app frame
-                if (scheme == "upi" || scheme == "mailto" || scheme == "tel") {
+                // Only allow native UPI/mailto/tel/social intents when initiated directly in main app frame
+                if (scheme in listOf("upi", "mailto", "tel", "tg", "fb", "instagram", "whatsapp")) {
                     if (!isMainFrame) return true
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Exception) {}
+                    openExternalUri(uri)
                     return true
                 }
 
@@ -235,10 +267,13 @@ class MainActivity : Activity() {
                     return true
                 }
 
-                // Main frame navigation guard: stay strictly inside app/auth/payment hosts
+                // Main frame navigation guard: stay inside app/auth/payment hosts OR open social links externally
                 if (isMainFrame) {
                     if (isTopLevelHostAllowed(uri.host)) {
                         return false
+                    }
+                    if (isSocialExternalHostAllowed(uri.host)) {
+                        openExternalUri(uri)
                     }
                     return true
                 }
@@ -282,8 +317,41 @@ class MainActivity : Activity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                // Strictly block all popup/new-tab windows from third-party embeds (e.g. NexStream)
-                // without applying iframe sandbox attributes that trigger provider anti-sandbox blocks.
+                // Allow explicitly user-tapped external social links outside active playback,
+                // while strictly blocking all popup/new-tab windows from third-party embeds.
+                if (isUserGesture && !isWebPlayerActive) {
+                    try {
+                        val hit = view?.hitTestResult
+                        val extra = hit?.extra?.trim()
+                        if (!extra.isNullOrEmpty() && (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
+                            val parsed = Uri.parse(extra)
+                            if (parsed.scheme?.lowercase() == "https" && isSocialExternalHostAllowed(parsed.host)) {
+                                openExternalUri(parsed)
+                                return false
+                            }
+                        }
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport
+                        if (transport != null) {
+                            val tempWebView = WebView(this@MainActivity)
+                            tempWebView.webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                    val targetUri = req?.url
+                                    if (targetUri != null && targetUri.scheme?.lowercase() == "https" && isSocialExternalHostAllowed(targetUri.host)) {
+                                        openExternalUri(targetUri)
+                                    }
+                                    try { v?.destroy() } catch (_: Exception) {}
+                                    return true
+                                }
+                            }
+                            transport.webView = tempWebView
+                            resultMsg.sendToTarget()
+                            mainHandler.postDelayed({
+                                try { tempWebView.destroy() } catch (_: Exception) {}
+                            }, 1500L)
+                            return true
+                        }
+                    } catch (_: Exception) {}
+                }
                 return false
             }
 
@@ -596,6 +664,19 @@ class MainActivity : Activity() {
             mainHandler.post {
                 val url = downloadUrl.takeIf { it.startsWith("http") } ?: FALLBACK_APK_URL
                 startOtaUpdateFlow(url)
+            }
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(rawUrl: String) {
+            mainHandler.post {
+                try {
+                    val parsed = Uri.parse(rawUrl.trim())
+                    val scheme = parsed.scheme?.lowercase() ?: ""
+                    if (scheme == "https" && isSocialExternalHostAllowed(parsed.host)) {
+                        openExternalUri(parsed)
+                    }
+                } catch (_: Exception) {}
             }
         }
     }

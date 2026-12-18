@@ -1,12 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Sparkles, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, Film, Sparkles, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { StartupSplashConfig } from '../../utils/customizationConfig';
 
 interface StartupSplashOverlayProps {
   onNavigate: (tab: string, param?: string) => void;
 }
 
 const SESSION_KEY = 'flopshow_startup_splash_seen_v1';
+
+function normalizeArtworkUrl(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/t/p/')) return `https://image.tmdb.org${trimmed}`;
+  if (/^\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(trimmed)) {
+    return `https://image.tmdb.org/t/p/original${trimmed}`;
+  }
+  return trimmed;
+}
 
 export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNavigate }) => {
   const {
@@ -18,12 +29,73 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
 
   const [visible, setVisible] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(5);
+  const [previewOverride, setPreviewOverride] = useState<StartupSplashConfig | null>(null);
+  const [imageError, setImageError] = useState(false);
   const initializedRef = useRef(false);
+  const activeConfig = previewOverride || startupSplashConfig;
 
   const isAdminPath =
     typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
 
+  const markSplashSeen = useCallback(() => {
+    try {
+      sessionStorage.setItem(SESSION_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const dismissSplash = useCallback(() => {
+    markSplashSeen();
+    setVisible(false);
+    setPreviewOverride(null);
+  }, [markSplashSeen]);
+
+  // Listen for manual Admin "Reset & Preview Splash" button triggers
   useEffect(() => {
+    const handlePreviewEvent = (e: Event) => {
+      const custom = e as CustomEvent<{ config?: StartupSplashConfig }>;
+      try {
+        sessionStorage.removeItem(SESSION_KEY);
+      } catch {}
+      initializedRef.current = false;
+      setImageError(false);
+      const nextCfg = custom.detail?.config || startupSplashConfig;
+      setPreviewOverride(nextCfg);
+      const dur = Math.max(2, Math.min(15, Number(nextCfg?.durationSeconds) || 5));
+      setSecondsLeft(dur);
+      setVisible(true);
+    };
+    window.addEventListener('flopshow:preview-splash', handlePreviewEvent);
+    return () => window.removeEventListener('flopshow:preview-splash', handlePreviewEvent);
+  }, [startupSplashConfig]);
+
+  // Find catalog match in case config was saved cleanly before resolvedPosterUrl arrived
+  const catalogMatch = React.useMemo(() => {
+    if (!catalog?.length || !activeConfig) return null;
+    if (activeConfig.mode === 'custom') {
+      const cid = (activeConfig.customContentId || '').trim().toLowerCase();
+      const ctitle = (activeConfig.customTitle || '').trim().toLowerCase();
+      if (cid || ctitle) {
+        return (
+          catalog.find((item) => {
+            const idMatch =
+              cid &&
+              (item.id.toLowerCase() === cid ||
+                String((item as any).slug || '').toLowerCase() === cid ||
+                String((item as any).tmdbId || '').toLowerCase() === cid);
+            const titleMatch = ctitle && item.title.trim().toLowerCase() === ctitle;
+            return Boolean(idMatch || titleMatch);
+          }) || null
+        );
+      }
+      return null;
+    }
+    return catalog[0] || null;
+  }, [catalog, activeConfig]);
+
+  useEffect(() => {
+    if (previewOverride) return;
     if (!startupSplashConfig?.enabled || isAdminPath || activeMediaSource || isInlinePlayerActive) {
       return;
     }
@@ -34,70 +106,101 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
         if (sessionStorage.getItem(SESSION_KEY) === '1') {
           return;
         }
-        sessionStorage.setItem(SESSION_KEY, '1');
       } catch {
         // Ignore storage errors
       }
     }
 
-    const poster =
-      startupSplashConfig.resolvedPosterUrl ||
-      startupSplashConfig.customPosterUrl ||
-      catalog?.[0]?.backdropUrl ||
-      catalog?.[0]?.posterUrl ||
-      '';
-    if (!poster) return;
+    const poster = normalizeArtworkUrl(
+      startupSplashConfig.mode === 'custom'
+        ? startupSplashConfig.customPosterUrl ||
+            startupSplashConfig.resolvedPosterUrl ||
+            catalogMatch?.backdropUrl ||
+            catalogMatch?.posterUrl
+        : startupSplashConfig.resolvedPosterUrl ||
+            startupSplashConfig.customPosterUrl ||
+            catalogMatch?.backdropUrl ||
+            catalogMatch?.posterUrl
+    );
+    const title =
+      startupSplashConfig.mode === 'custom'
+        ? startupSplashConfig.customTitle || startupSplashConfig.resolvedTitle || catalogMatch?.title || ''
+        : startupSplashConfig.resolvedTitle || startupSplashConfig.customTitle || catalogMatch?.title || '';
+
+    // Never silently bail out when enabled with a title even if artwork URL is temporarily unavailable
+    if (!poster && !title) return;
 
     initializedRef.current = true;
+    setImageError(false);
     const dur = Math.max(2, Math.min(15, Number(startupSplashConfig.durationSeconds) || 5));
     setSecondsLeft(dur);
     setVisible(true);
   }, [
+    previewOverride,
     startupSplashConfig?.enabled,
+    startupSplashConfig?.mode,
     startupSplashConfig?.resolvedPosterUrl,
     startupSplashConfig?.customPosterUrl,
+    startupSplashConfig?.resolvedTitle,
+    startupSplashConfig?.customTitle,
     startupSplashConfig?.durationSeconds,
     startupSplashConfig?.frequency,
     isAdminPath,
     activeMediaSource,
     isInlinePlayerActive,
-    catalog,
+    catalogMatch,
   ]);
+
+  // Only record 'seen' once the splash overlay has visibly mounted cleanly (prevents pre-render lockout)
+  useEffect(() => {
+    if (!visible || previewOverride) return;
+    if (startupSplashConfig?.frequency !== 'once_per_session') return;
+    const guardTimer = window.setTimeout(() => {
+      markSplashSeen();
+    }, 250);
+    return () => window.clearTimeout(guardTimer);
+  }, [visible, previewOverride, startupSplashConfig?.frequency, markSplashSeen]);
 
   useEffect(() => {
     if (!visible) return;
     if (secondsLeft <= 0) {
-      setVisible(false);
+      dismissSplash();
       return;
     }
     const timer = window.setTimeout(() => {
       setSecondsLeft((prev) => prev - 1);
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [visible, secondsLeft]);
+  }, [visible, secondsLeft, dismissSplash]);
 
-  if (!visible || isAdminPath || activeMediaSource || isInlinePlayerActive) {
+  if (!visible || (!previewOverride && isAdminPath) || activeMediaSource || isInlinePlayerActive) {
     return null;
   }
 
-  const poster =
-    startupSplashConfig.resolvedPosterUrl ||
-    startupSplashConfig.customPosterUrl ||
-    catalog?.[0]?.backdropUrl ||
-    catalog?.[0]?.posterUrl ||
-    '';
+  const poster = normalizeArtworkUrl(
+    activeConfig.mode === 'custom'
+      ? activeConfig.customPosterUrl ||
+          activeConfig.resolvedPosterUrl ||
+          catalogMatch?.backdropUrl ||
+          catalogMatch?.posterUrl
+      : activeConfig.resolvedPosterUrl ||
+          activeConfig.customPosterUrl ||
+          catalogMatch?.backdropUrl ||
+          catalogMatch?.posterUrl
+  );
   const title =
-    startupSplashConfig.resolvedTitle ||
-    startupSplashConfig.customTitle ||
-    catalog?.[0]?.title ||
+    (activeConfig.mode === 'custom'
+      ? activeConfig.customTitle || activeConfig.resolvedTitle || catalogMatch?.title
+      : activeConfig.resolvedTitle || activeConfig.customTitle || catalogMatch?.title) ||
     'Trending on FLOPSHOW';
   const subtitle =
-    startupSplashConfig.resolvedSubtitle ||
-    (startupSplashConfig.mode === 'trending_1' ? 'Trending #1 Tonight • Stream Ad-Free HD' : 'Featured Release');
+    activeConfig.resolvedSubtitle ||
+    (activeConfig.mode === 'trending_1' ? 'Trending #1 Tonight • Stream Ad-Free HD' : 'Featured Premiere');
 
   const handleOpenBannerTarget = () => {
-    setVisible(false);
-    const route = (startupSplashConfig.resolvedTargetRoute || startupSplashConfig.customTargetRoute || '').trim();
+    dismissSplash();
+    if (previewOverride && isAdminPath) return;
+    const route = (activeConfig.resolvedTargetRoute || activeConfig.customTargetRoute || '').trim();
     if (route) {
       if (route.startsWith('/title/') || route.startsWith('/movie/') || route.startsWith('/series/')) {
         const slug = route.split('/').filter(Boolean).pop();
@@ -115,36 +218,41 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
         return;
       }
     }
-    if (startupSplashConfig.resolvedSlug || startupSplashConfig.resolvedContentId) {
-      onNavigate('details', startupSplashConfig.resolvedSlug || startupSplashConfig.resolvedContentId);
+    if (activeConfig.resolvedSlug || activeConfig.resolvedContentId || activeConfig.customContentId) {
+      onNavigate(
+        'details',
+        activeConfig.resolvedSlug || activeConfig.resolvedContentId || activeConfig.customContentId
+      );
       return;
     }
-    if (catalog?.[0]) {
-      onNavigate('details', (catalog[0] as any).slug || catalog[0].id);
+    if (catalogMatch) {
+      onNavigate('details', (catalogMatch as any).slug || catalogMatch.id);
     }
   };
 
   return (
     <div
       role="dialog"
+      aria-modal="true"
       aria-label="Featured Premiere Splash"
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 2400,
-        backgroundColor: '#000000',
+        zIndex: 99999,
+        background: 'radial-gradient(circle at 50% 25%, #231C0D 0%, #09090D 58%, #000000 100%)',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'flex-end',
         overflow: 'hidden',
       }}
     >
-      {/* Background Image */}
-      {poster && (
+      {/* Background Image or Rich Cinematic Fallback */}
+      {poster && !imageError ? (
         <img
           src={poster}
           alt={title}
           onClick={handleOpenBannerTarget}
+          onError={() => setImageError(true)}
           style={{
             position: 'absolute',
             inset: 0,
@@ -154,24 +262,38 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
             cursor: 'pointer',
           }}
         />
+      ) : (
+        <div
+          onClick={handleOpenBannerTarget}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <Film size={96} color="rgba(245, 197, 24, 0.14)" />
+        </div>
       )}
       <div
         onClick={handleOpenBannerTarget}
         style={{
           position: 'absolute',
           inset: 0,
-          background: 'linear-gradient(to top, #000000 12%, rgba(0, 0, 0, 0.45) 55%, rgba(0, 0, 0, 0.55))',
+          background: 'linear-gradient(to top, #000000 14%, rgba(0, 0, 0, 0.48) 55%, rgba(0, 0, 0, 0.58))',
           cursor: 'pointer',
         }}
       />
 
       {/* Top Skip Pill */}
-      {startupSplashConfig.showSkipButton !== false && (
+      {activeConfig.showSkipButton !== false && (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            setVisible(false);
+            dismissSplash();
           }}
           style={{
             position: 'absolute',
@@ -183,12 +305,11 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onNa
             gap: '6px',
             padding: '8px 16px',
             borderRadius: '9999px',
-            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            backgroundColor: 'rgba(0, 0, 0, 0.82)',
             border: '1px solid rgba(255, 255, 255, 0.25)',
             fontSize: '12px',
             fontWeight: 800,
             color: '#FFFFFF',
-            backdropFilter: 'blur(8px)',
             cursor: 'pointer',
           }}
         >

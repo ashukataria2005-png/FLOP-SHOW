@@ -16,7 +16,7 @@ import {
   Twitter,
   Linkedin
 } from 'lucide-react';
-import { getSavedSocials, saveSocials, SocialLinks } from '../../utils/socials';
+import { getSavedSocials, normalizeSocialLinks, saveSocials, SocialLinks } from '../../utils/socials';
 
 interface AdminSettingsPageProps {
   section?: 'general' | 'socials';
@@ -53,6 +53,14 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
         if (res.settings.support_email) setSupportEmail(res.settings.support_email);
         if (res.settings.support_phone) setSupportPhone(res.settings.support_phone);
         if (res.settings.business_address) setBusinessAddress(res.settings.business_address);
+        if (res.settings.social_links_json) {
+          try {
+            const parsedSocials = JSON.parse(res.settings.social_links_json);
+            const normalized = normalizeSocialLinks(parsedSocials);
+            setSocials(normalized);
+            saveSocials(normalized);
+          } catch {}
+        }
         if (res.settings.default_resolution) setDefaultResolution(res.settings.default_resolution);
         if (res.settings.maintenance_mode !== undefined) setMaintenanceMode(res.settings.maintenance_mode === 'true');
         if (res.settings.allow_guest_browsing !== undefined) setAllowGuestBrowsing(res.settings.allow_guest_browsing === 'true');
@@ -78,11 +86,13 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ section = 
     try {
       setSaving(true);
       if (section === 'socials') {
-        saveSocials(socials);
+        const cleanedSocials = saveSocials(socials);
+        setSocials(cleanedSocials);
         await api.admin.updateSettings({
           support_email: supportEmail.trim(),
           support_phone: supportPhone.trim(),
           business_address: businessAddress.trim(),
+          social_links_json: JSON.stringify(cleanedSocials),
         });
         showToast('Socials & Community settings saved successfully!', 'success');
       } else {

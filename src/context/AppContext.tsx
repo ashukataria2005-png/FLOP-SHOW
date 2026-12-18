@@ -29,6 +29,7 @@ import {
   API_BASE_URL,
   setClientContentRevision,
 } from '../services/api';
+import { saveSocials, SocialLinks } from '../utils/socials';
 import {
   clearPendingCheckoutOrder,
   getPendingCheckoutOrder,
@@ -300,6 +301,9 @@ interface AppContextType {
   detailsPageLayout: DetailsLayoutBlock[];
   bottomNavConfig: BottomNavItemConfig[];
   startupSplashConfig: StartupSplashConfig;
+  setStartupSplashConfig: React.Dispatch<React.SetStateAction<StartupSplashConfig>>;
+  appBrandingIconUrl: string;
+  setAppBrandingIconUrl: (url: string) => void;
   upgradeOfferConfig: UpgradeOfferConfig;
   upgradeOfferStatus: UpgradeOfferUserStatus | null;
   refreshUpgradeOffer: () => Promise<UpgradeOfferUserStatus | null>;
@@ -547,6 +551,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [startupSplashConfig, setStartupSplashConfig] = useState<StartupSplashConfig>(() =>
     loadFromStorage<StartupSplashConfig>('flopshow_startup_splash_v1', DEFAULT_STARTUP_SPLASH)
   );
+  const [appBrandingIconUrl, setAppBrandingIconUrlState] = useState<string>(() =>
+    loadFromStorage<string>('flopshow_app_icon_v1', '')
+  );
+  const setAppBrandingIconUrl = (nextUrl: string) => {
+    const clean = typeof nextUrl === 'string' ? nextUrl.trim() : '';
+    setAppBrandingIconUrlState(clean);
+    saveToStorage('flopshow_app_icon_v1', clean);
+    try {
+      window.dispatchEvent(new CustomEvent('flopshow_app_icon_updated', { detail: { iconUrl: clean } }));
+    } catch {}
+  };
   const [upgradeOfferConfig, setUpgradeOfferConfig] = useState<UpgradeOfferConfig>(() =>
     loadFromStorage<UpgradeOfferConfig>('flopshow_upgrade_offer_cfg_v1', DEFAULT_UPGRADE_OFFER)
   );
@@ -581,9 +596,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     detailsPageLayout?: DetailsLayoutBlock[];
     bottomNavConfig?: BottomNavItemConfig[];
     startupSplashConfig?: StartupSplashConfig;
+    appBrandingIconUrl?: string;
+    socialLinks?: Partial<SocialLinks>;
     upgradeOfferConfig?: UpgradeOfferConfig;
     plansCatalog?: ManagedPlanItem[];
   }) => {
+    if (typeof pub.appBrandingIconUrl === 'string') {
+      setAppBrandingIconUrl(pub.appBrandingIconUrl);
+    }
+    if (pub.socialLinks && typeof pub.socialLinks === 'object') {
+      saveSocials(pub.socialLinks);
+    }
     if (pub.freeEpisodesConfig) {
       setFreeEpisodesConfig(pub.freeEpisodesConfig);
       saveToStorage('flopshow_free_episodes_v1', pub.freeEpisodesConfig);
@@ -1275,7 +1298,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
           applyPublicCustomizationSettings(pub);
         }),
-        4000
+        12000
       ),
       withStartupTimeout(
         api.content.getAdsConfig().then(ads => {
@@ -3077,6 +3100,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         detailsPageLayout,
         bottomNavConfig,
         startupSplashConfig,
+        setStartupSplashConfig,
+        appBrandingIconUrl,
+        setAppBrandingIconUrl,
         upgradeOfferConfig,
         upgradeOfferStatus,
         refreshUpgradeOffer,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, ShieldCheck, X } from 'lucide-react';
 import { API_BASE_URL } from '../../services/api';
+import { useApp } from '../../context/AppContext';
 
 interface HeaderApkDownloadButtonProps {
   apkDownloadUrl?: string;
@@ -10,6 +11,8 @@ interface HeaderApkDownloadButtonProps {
 export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = ({
   apkDownloadUrl,
 }) => {
+  const { appBrandingIconUrl } = useApp();
+  const [iconImgError, setIconImgError] = useState(false);
   const defaultEndpoint = `${API_BASE_URL.replace(/\/+$/, '')}/app/download-apk`;
   const effectiveApkUrl =
     apkDownloadUrl &&
@@ -100,17 +103,29 @@ export const HeaderApkDownloadButton: React.FC<HeaderApkDownloadButtonProps> = (
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <div
                   style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '10px',
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '11px',
                     backgroundColor: 'rgba(245, 166, 35, 0.16)',
+                    border: '1px solid rgba(245, 166, 35, 0.35)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     color: 'var(--brand-gold, #F5A623)',
+                    overflow: 'hidden',
+                    flexShrink: 0,
                   }}
                 >
-                  <Download size={18} />
+                  {appBrandingIconUrl && !iconImgError ? (
+                    <img
+                      src={appBrandingIconUrl}
+                      alt="App Icon"
+                      onError={() => setIconImgError(true)}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <Download size={18} />
+                  )}
                 </div>
                 <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0 }}>Download Official App APK?</h3>
               </div>

@@ -36,6 +36,7 @@ import { subscriptionService } from './services/subscriptionService.js';
 import { watchPassService } from './services/watchPassService.js';
 import { getOrLoadCached } from './services/responseCacheService.js';
 import { getConfigRevision, getConfigRevisionSync } from './services/configRevisionService.js';
+import { customizationConfigService } from './services/customizationConfigService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -116,12 +117,12 @@ export function createServer(): Express {
     exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type', 'X-Refreshed-Token']
   }));
   app.use(express.json({
-    limit: '512kb',
+    limit: '2mb',
     verify: (req: any, _res, buf) => {
       req.rawBody = buf.toString('utf8');
     },
   }));
-  app.use(express.urlencoded({ extended: true, limit: '512kb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(malformedPayloadErrorHandler);
   app.use(sanitizeRequestMiddleware);
   app.use(compression({
@@ -669,6 +670,105 @@ export function createServer(): Express {
   };
   app.get('/api/app/download-apk', apkDownloadHandler);
   app.head('/api/app/download-apk', apkDownloadHandler);
+
+  // Dynamic Web Favicon / PWA App Icon endpoint (reflects Admin uploaded icon immediately)
+  const DEFAULT_APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#F5A623"/><rect x="96" y="96" width="320" height="320" rx="48" fill="#121212"/><rect x="128" y="128" width="64" height="48" rx="12" fill="#F5A623"/><rect x="128" y="232" width="64" height="48" rx="12" fill="#F5A623"/><rect x="128" y="336" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="128" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="232" width="64" height="48" rx="12" fill="#F5A623"/><rect x="320" y="336" width="64" height="48" rx="12" fill="#F5A623"/><rect x="208" y="160" width="96" height="192" rx="16" fill="#F5A623"/></svg>`;
+
+  app.get('/api/app/icon', async (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    try {
+      const iconUrl = await customizationConfigService.getAppBrandingIconUrl();
+      if (iconUrl) {
+        const dataMatch = iconUrl.match(/^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i);
+        if (dataMatch) {
+          const buf = Buffer.from(dataMatch[2], 'base64');
+          res.setHeader('Content-Type', dataMatch[1]);
+          res.setHeader('Content-Length', String(buf.length));
+          res.status(200).send(buf);
+          return;
+        }
+        if (/^https?:\/\//i.test(iconUrl)) {
+          try {
+            const upstream = await fetch(iconUrl, { signal: AbortSignal.timeout(4500) });
+            if (upstream.ok) {
+              const contentType = upstream.headers.get('content-type') || 'image/png';
+              const ab = await upstream.arrayBuffer();
+              const buf = Buffer.from(ab);
+              res.setHeader('Content-Type', contentType);
+              res.setHeader('Content-Length', String(buf.length));
+              res.status(200).send(buf);
+              return;
+            }
+          } catch {
+            res.redirect(302, iconUrl);
+            return;
+          }
+        }
+        if (iconUrl.startsWith('/uploads/')) {
+          const rel = iconUrl.replace(/^\/uploads\//, '');
+          const candidate = path.resolve(uploadDir, rel);
+          if (candidate.startsWith(uploadDir) && fs.existsSync(candidate)) {
+            res.sendFile(candidate);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fallback to default SVG icon cleanly
+    }
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.status(200).send(DEFAULT_APP_ICON_SVG);
+  });
+
+  // Dynamic Web App Manifest for PWA Home Screen Install
+  app.get('/api/app/manifest.webmanifest', async (req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    try {
+      const [settings, iconUrl, rev] = await Promise.all([
+        adminService.getSettings().catch(() => ({} as Record<string, string>)),
+        customizationConfigService.getAppBrandingIconUrl(),
+        getConfigRevision().catch(() => 1),
+      ]);
+      const name = (settings.platform_name || 'FLOPSHOW').trim() || 'FLOPSHOW';
+      const proto = req.headers['x-forwarded-proto']?.toString().split(',')[0] || req.protocol || 'https';
+      const host = req.get('host') || 'flop-show-1.onrender.com';
+      const iconEndpoint = `${proto}://${host}/api/app/icon?v=${encodeURIComponent(String(rev))}`;
+      const mimeType = iconUrl.startsWith('data:image/webp')
+        ? 'image/webp'
+        : iconUrl.startsWith('data:image/jpeg') || iconUrl.startsWith('data:image/jpg')
+          ? 'image/jpeg'
+          : iconUrl
+            ? 'image/png'
+            : 'image/svg+xml';
+
+      res.json({
+        name,
+        short_name: name.slice(0, 14),
+        description: settings.platform_tagline || 'No noise. Just good stories.',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        background_color: '#07070A',
+        theme_color: '#07070A',
+        icons: [
+          { src: iconEndpoint, sizes: '192x192', type: mimeType, purpose: 'any maskable' },
+          { src: iconEndpoint, sizes: '512x512', type: mimeType, purpose: 'any maskable' },
+        ],
+      });
+    } catch {
+      res.json({
+        name: 'FLOPSHOW',
+        short_name: 'FLOPSHOW',
+        start_url: '/',
+        display: 'standalone',
+        background_color: '#07070A',
+        theme_color: '#07070A',
+      });
+    }
+  });
 
   // Silent internal client/player error logger (writes exclusively to server error_log)
   app.post('/api/logs/client-error', (req: Request, res: Response) => {

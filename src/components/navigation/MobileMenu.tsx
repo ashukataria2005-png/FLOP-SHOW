@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Logo } from '../common/Logo';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
-import { getSavedSocials, SocialLinks } from '../../utils/socials';
+import { getSavedSocials, normalizeSocialUrl, openExternalSocialUrl, SocialLinks } from '../../utils/socials';
 import {
   X,
   Compass,
@@ -718,17 +718,32 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({
           >
             {socialPlatforms.map(platform => {
               const Icon = platform.icon;
-              const hasUrl = Boolean(platform.url && platform.url.trim());
+              const platformKey = platform.name.toLowerCase().includes('telegram')
+                ? 'telegram'
+                : platform.name.toLowerCase().includes('instagram')
+                  ? 'instagram'
+                  : platform.name.toLowerCase().includes('facebook')
+                    ? 'facebook'
+                    : platform.name.toLowerCase().includes('youtube')
+                      ? 'youtube'
+                      : platform.name.toLowerCase().includes('linkedin')
+                        ? 'linkedin'
+                        : 'twitter';
+              const cleanUrl = normalizeSocialUrl(platform.url, platformKey);
+              const hasUrl = Boolean(cleanUrl);
               return (
                 <a
                   key={platform.name}
-                  href={hasUrl ? platform.url : '#'}
+                  href={hasUrl ? cleanUrl : '#'}
+                  data-social-link="true"
                   target={hasUrl ? '_blank' : undefined}
                   rel={hasUrl ? 'noopener noreferrer' : undefined}
                   onClick={e => {
                     if (!hasUrl) {
                       e.preventDefault();
+                      return;
                     }
+                    openExternalSocialUrl(cleanUrl, e);
                   }}
                   title={hasUrl ? `Open ${platform.name}` : `${platform.name} link not configured`}
                   style={{
